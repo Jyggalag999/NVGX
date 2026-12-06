@@ -107,6 +107,12 @@ DLL:</p>
 <li>Any Cartographer preset mod: everything in <code>Data\Config\Cartographer\</code> (<code>Settings.ini</code>, <code>NVR.ini</code>,
 <code>Lighting.ini</code>, <code>Fog.ini</code>, <code>GameSettings.ini</code> and the <code>*Presets</code> folders), e.g. Mojave Nights NVR and Mojave
 Nights Performance Mode.</li>
+<li>Presets made for New Vegas Reloaded or Vegas Shaders. NVGX reads the same settings file, so your old preset keeps
+working. Only the presets carry over: the New Vegas Reloaded and Vegas Shaders plugins themselves have to go (see
+Conflicts).</li>
+<li>Tale of Two Wastelands (TTW).</li>
+<li>Every mod with a Nexus page in A Blue Moon 2.0, the modlist NVGX is built and tested on. They're all safe to use
+with NVGX: <a href="tested-mods.html">the full list</a>, 805 mods.</li>
 <li>Cell keywords from <code>Data\KEYWORDS\*.ini</code> (all three formats: <code>[0]</code>, <code>[1]</code>, <code>[Keyword]</code>).</li>
 <li>No preset mod needed: without <code>Settings.ini</code> the graphics presets are on (Lighting, Fog and GameSettings off), and without
 <code>NVR.ini</code> there are just no location presets yet; weather presets and the Presets page still work and create the
@@ -134,9 +140,14 @@ folders and files on the first save.</li>
 <td>Use one or the other</td>
 </tr>
 <tr>
-<td>Other graphics extenders</td>
+<td>New Vegas Reloaded, Vegas Shaders and other graphics extenders</td>
 <td>Do the same job</td>
-<td>Disable or remove them. Keep the small <code>NewVegasReloaded.dll</code> that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game</td>
+<td>Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small <code>NewVegasReloaded.dll</code> that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game</td>
+</tr>
+<tr>
+<td>NV Forever</td>
+<td>NVGX is a 32-bit DLL made for the normal 32-bit <code>FalloutNV.exe</code>. NV Forever is 64-bit</td>
+<td>NVGX can't load into it at all. Use the normal game</td>
 </tr>
 <tr>
 <td>Standalone OcclusionCulling.dll</td>
