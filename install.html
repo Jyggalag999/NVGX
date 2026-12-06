@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html" class="on">Install</a><a href="showcase.html">Showcase</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l3" href="#mod-organizer-2-recommended">Mod Organizer 2 (recommended)</a><a class="l3" href="#vortex-or-manual-install">Vortex or manual install</a><a class="l3" href="#first-start">First start</a><a class="l3" href="#keeping-your-settings">Keeping your settings</a><a class="l3" href="#updating-nvgx-on-mo2">Updating NVGX on MO2</a><a class="l3" href="#dxvk-optional">DXVK (optional)</a><a class="l3" href="#if-something-goes-wrong">If something goes wrong</a></details></aside><article><p><a id="install"></a></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html" class="on">Install</a><a href="showcase.html">Showcase</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#compatibility">Compatibility</a><a class="l3" href="#mod-organizer-2-recommended">Mod Organizer 2 (recommended)</a><a class="l3" href="#vortex-or-manual-install">Vortex or manual install</a><a class="l3" href="#first-start">First start</a><a class="l3" href="#keeping-your-settings">Keeping your settings</a><a class="l3" href="#updating-nvgx-on-mo2">Updating NVGX on MO2</a><a class="l3" href="#dxvk-optional">DXVK (optional)</a><a class="l3" href="#if-something-goes-wrong">If something goes wrong</a></details></aside><article><p><a id="install"></a></p>
 <h1><img src="assets/docs-images-headers-install.png" alt="Install" /></h1>
 <blockquote class="warn">
 <p><strong>Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.</strong> Run one graphics extender at a time. NVGX
@@ -7,13 +7,18 @@ closes the game until you disable one of them.</p>
 </blockquote>
 <p><strong>You need:</strong> Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
 <a href="requirements.html">requirements page</a> lists the rest.</p>
-<p><strong>Works with:</strong> Tale of Two Wastelands, the presets you already have for New Vegas Reloaded or Vegas Shaders, and
-<a href="tested-mods.html">805 tested mods</a>. <strong>Doesn't work with:</strong> the New Vegas Reloaded or Vegas Shaders plugins
-themselves (remove them, NVGX replaces them), or NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV
-Forever is 64-bit, so it can't load there.</p>
-<p><strong>Download:</strong> on the <a href="https://github.com/Jyggalag999/NVGX/releases">Releases</a> page, get
-<code>NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip</code>. That one file is the whole mod. You don't need &quot;Source code&quot;. The preset
-converter and DXVK zips are optional extras.</p>
+<h2 id="compatibility"><img src="assets/docs-images-headers-compatibility.png" alt="Compatibility" /></h2>
+<ul>
+<li><strong>Works with</strong> Tale of Two Wastelands.</li>
+<li><strong>Works with</strong> the presets you already have for New Vegas Reloaded or Vegas Shaders. NVGX reads the same settings files.</li>
+<li><strong>Tested with</strong> the <a href="tested-mods.html">805 mods</a> in A Blue Moon 2.0.</li>
+<li><strong>Doesn't work with</strong> the New Vegas Reloaded or Vegas Shaders plugins themselves. Disable them, NVGX replaces them. If one
+is still installed, NVGX shows a message and closes the game.</li>
+<li><strong>Doesn't work with</strong> NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV Forever is 64-bit, so it
+can't load there.</li>
+</ul>
+<p><strong>Download:</strong> from the <a href="https://www.nexusmods.com/newvegas/mods/100877?tab=files">Files tab on Nexus</a>. The main file,
+<code>NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip</code>, is the whole mod. The preset converter and DXVK zips are optional extras.</p>
 <h3 id="mod-organizer-2-recommended">Mod Organizer 2 (recommended)</h3>
 <p>Don't unzip anything yourself, MO2 does it.</p>
 <blockquote>
