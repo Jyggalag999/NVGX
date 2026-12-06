@@ -262,7 +262,7 @@ void CommandManager::PluginCommands::GetLocationName(double* result) {
 	if (InterfaceManager->IsActive(Menu::MenuType::kMenuType_Console)) {
 		const char* worldName = NULL;
 		const char* regionName = NULL;
-		const char* cellName = Player->parentCell->GetEditorName();
+		const char* cellName = Player->parentCell ? Player->parentCell->GetEditorName() : NULL;
 
 		std::string s = "Worldspace: ";
 		if (TESWorldSpace* currentWS = Player->GetWorldSpace()) worldName = currentWS->GetEditorName();
@@ -277,7 +277,7 @@ void CommandManager::PluginCommands::GetLocationName(double* result) {
 		else
 			s += "(no region)";
 		s += ", Cell: ";
-		s += cellName;
+		s += cellName ? cellName : "(no editor id)";
 		Pointers::Functions::PrintToConsole(s.c_str());
 	}
 	*result = 1;

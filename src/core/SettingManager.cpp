@@ -1253,8 +1253,10 @@ void SettingManager::SetSettingWeather(const char* Section, const char* Key, flo
 	char ColorNode[8];
 
 	SplitString(Section, ".", &Values);
+	if (Values.size() < 3 || !DataHandler) return;	// expects Weathers.<editor id>.<page>
 	WeatherName = Values[1].c_str();
 	Weather = (TESWeather*)DataHandler->GetFormByName(WeatherName, TESForm::FormType::kFormType_Weather);
+	if (!Weather) return;
 	SettingsWeather = GetSettingsWeather(WeatherName);
 	if (!SettingsWeather) {
 		Config.CreateWeatherSection(WeatherName, Weather);
@@ -1354,7 +1356,8 @@ void SettingManager::FillMenuSections(StringList* Sections, const char* ParentSe
 	}
 	else {
 		if (strlen(ParentSection) == 8) {
-			DataHandler->FillNames(Sections, TESForm::FormType::kFormType_Weather);
+			Sections->clear();
+			if (DataHandler) DataHandler->FillNames(Sections, TESForm::FormType::kFormType_Weather);
 			std::sort(Sections->begin(), Sections->end());
 		}
 		else {
@@ -1386,6 +1389,7 @@ void SettingManager::FillMenuSettings(Configuration::SettingList* Settings, cons
 	else {
 		// handle generated values from game data for weather sections
 		SplitString(Section, ".", &Values);
+		if (Values.size() < 3) return;	// expects Weathers.<editor id>.<page>
 		SettingsWeather = GetSettingsWeather(Values[1].c_str());
 		if (SettingsWeather) {
 			if (Values[2] == "Main") {
@@ -1429,7 +1433,8 @@ void SettingManager::FillMenuSettings(Configuration::SettingList* Settings, cons
 			}
 		}
 		else {
-			TESWeather* Weather = (TESWeather*)DataHandler->GetFormByName(Values[1].c_str(), TESForm::FormType::kFormType_Weather);
+			TESWeather* Weather = DataHandler ? (TESWeather*)DataHandler->GetFormByName(Values[1].c_str(), TESForm::FormType::kFormType_Weather) : NULL;
+			if (!Weather) return;
 			if (Values[2] == "Main") {
 				CreateNode(&Node, Section, "CloudSpeedLower", Weather->GetCloudSpeedLower(), 0);
 				Settings->push_back(Node);
@@ -1609,6 +1614,8 @@ SettingsWaterStruct* SettingManager::GetSettingsWater(const char* PlayerLocation
 
 SettingsColoringStruct* SettingManager::GetSettingsColoring(const char* PlayerLocation) {
 
+	if (!PlayerLocation) return NULL;	// forms without an editor ID give a null name
+
 	SettingsColoringMap::iterator v = SettingsColoring.find(std::string(PlayerLocation));
 	if (v == SettingsColoring.end())
 		return NULL;
@@ -1618,6 +1625,8 @@ SettingsColoringStruct* SettingManager::GetSettingsColoring(const char* PlayerLo
 }
 
 SettingsWeatherStruct* SettingManager::GetSettingsWeather(const char* WeatherName) {
+
+	if (!WeatherName) return NULL;	// weathers without an editor ID give a null name
 
 	SettingsWeatherMap::iterator v = SettingsWeather.find(std::string(WeatherName));
 	if (v == SettingsWeather.end())
@@ -1629,6 +1638,7 @@ SettingsWeatherStruct* SettingManager::GetSettingsWeather(const char* WeatherNam
 
 void SettingManager::SetSettingsWeather(TESWeather* Weather) {
 
+	if (!Weather) return;
 	TESWeatherEx* WeatherEx = (TESWeatherEx*)Weather;
 	SettingsWeatherStruct* SettingsWeather = GetSettingsWeather(WeatherEx->GetEditorName());
 

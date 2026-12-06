@@ -64,6 +64,8 @@ now sit on the pages of the effects they belong to.
 3.4 adds an aurora, a fantasy night sky and sun glare (all off by default), fixes flickering sun shadows, and removes a
 speed-up that could break first-person arm animations after using a door.
 
+3.4.1 fixes a crash when the menu's Weathers page was drawn.
+
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
 
@@ -190,6 +192,11 @@ so the launcher saw your real card and could pick different settings.
 **You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
 [requirements page](docs/REQUIREMENTS.md) lists the rest.
 
+**Works with:** Tale of Two Wastelands, the presets you already have for New Vegas Reloaded or Vegas Shaders, and
+[805 tested mods](docs/TESTED_MODS.md). **Doesn't work with:** the New Vegas Reloaded or Vegas Shaders plugins
+themselves (remove them, NVGX replaces them), or NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV
+Forever is 64-bit, so it can't load there.
+
 **Download:** on the [Releases](https://github.com/Jyggalag999/NVGX/releases) page, get
 `NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`. That one file is the whole mod. You don't need "Source code". The preset
 converter and DXVK zips are optional extras.
@@ -309,10 +316,11 @@ called "Jyggs NVR Unofficial Vibecode Slop (Optimization Edition)".
 All the real heavy lifting is theirs: New Vegas Reloaded / TESReloaded by Alessio Tamburini (Alenet), maintained by Llde,
 with the NVR team and everyone in [License.md](License.md), and the 4.4.1 release by pr0bability. The performance base is
 CountessAshe and Winston's Boutique fork, itself a port of
-[NVR UNOFFICIAL Optimized](https://github.com/adeesababa/NVR-Unofficial-Optimized). [WallSoGB](https://github.com/WallSoGB)'s
+[NVR UNOFFICIAL Optimized](https://github.com/adeesababa/NVR-Unofficial-Optimized) by Winston (adeesababa). [WallSoGB](https://github.com/WallSoGB)'s
 IDA database made the engine digging possible. [DXVK](https://github.com/doitsujin/dxvk) is by Philip Rebohle and
 contributors (zlib/libpng license, see `DXVK (optional)/LICENSE-DXVK.txt`). Most of the 2.0 looks come from the NVR fork
-NVR Unofficial Optimized (p84) and from Vegas Shaders by adeesababa, the lightning bolts are made from the Resource Boy
+NVR Unofficial Optimized (p84) and from [Vegas Shaders](https://github.com/adeesababa/VegasShaders), both by Winston
+(adeesababa), an absolute based badass. The lightning bolts are made from the Resource Boy
 lightning pack, and the thunder, wind and snow step sounds are CC0 recordings; the details are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). Dear ImGui, toml11 and the rest of `lib/` keep their own licenses.
 

@@ -1,9 +1,12 @@
 #include "Coloring.h"
 
 void ColoringEffect::UpdateConstants() {
-	SettingsColoringStruct* scs = TheSettingManager->GetSettingsColoring(Player->parentCell->GetEditorName());
-	if (!scs && TheShaderManager->GameState.isExterior) scs = TheSettingManager->GetSettingsColoring(Player->GetWorldSpace()->GetEditorName());
+	SettingsColoringStruct* scs = Player->parentCell ? TheSettingManager->GetSettingsColoring(Player->parentCell->GetEditorName()) : NULL;
+	if (!scs && TheShaderManager->GameState.isExterior) {
+		if (TESWorldSpace* ws = Player->GetWorldSpace()) scs = TheSettingManager->GetSettingsColoring(ws->GetEditorName());
+	}
 	if (!scs) scs = TheSettingManager->GetSettingsColoring("Default");
+	if (!scs) return;	// no Default section: keep the last constants
 
 	Constants.Data.x = scs->Strength;
 	Constants.Data.y = scs->BaseGamma;

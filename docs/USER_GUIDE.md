@@ -997,7 +997,7 @@ highlights, while keeping the game's face colours.
 PBR) has to be on.
 
 Hits close to you spatter your first-person weapon, gloves and hands. The blood runs, dries, fades and washes off in
-water. Ported from Vegas Shaders by adeesababa. Bare hands get spots only, without the running drips, and only with the
+water. Ported from Vegas Shaders by Winston (adeesababa). Bare hands get spots only, without the running drips, and only with the
 Skin shader on; with it off they stay clean.
 
 - `PerHit`: how much each hit adds.

@@ -4930,7 +4930,8 @@ public:
 								if (FormType == TESForm::FormType::kFormType_Weather) {
 									for (TList<TESWeather>::Iterator Itr = weathers.Begin(); !Itr.End() && Itr.Get(); ++Itr) {
 										TESWeatherEx* Weather = (TESWeatherEx*)Itr.Get();
-										List->push_back(Weather->GetEditorName());
+										const char* Name = Weather->GetEditorName();
+										if (Name) List->push_back(Name);
 									}
 								}
 							}
@@ -4940,7 +4941,8 @@ public:
 								if (FormType == TESForm::FormType::kFormType_Weather) {
 									for (TList<TESWeather>::Iterator Itr = weathers.Begin(); !Itr.End() && Itr.Get(); ++Itr) {
 										TESWeatherEx* Weather = (TESWeatherEx*)Itr.Get();
-										if (!strcmp(EditorName, Weather->GetEditorName())) {
+										const char* Name = Weather->GetEditorName();
+										if (Name && !strcmp(EditorName, Name)) {
 											Form = Weather;
 											break;
 										}
