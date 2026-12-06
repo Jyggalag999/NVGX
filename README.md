@@ -200,10 +200,15 @@ so the launcher saw your real card and could pick different settings.
 **You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
 [requirements page](docs/REQUIREMENTS.md) lists the rest.
 
-**Works with:** Tale of Two Wastelands, the presets you already have for New Vegas Reloaded or Vegas Shaders, and
-[805 tested mods](docs/TESTED_MODS.md). **Doesn't work with:** the New Vegas Reloaded or Vegas Shaders plugins
-themselves (remove them, NVGX replaces them), or NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV
-Forever is 64-bit, so it can't load there.
+![Compatibility](docs/images/headers/compatibility.png)
+
+- **Works with** Tale of Two Wastelands.
+- **Works with** the presets you already have for New Vegas Reloaded or Vegas Shaders. NVGX reads the same settings files.
+- **Tested with** the [805 mods](docs/TESTED_MODS.md) in A Blue Moon 2.0.
+- **Doesn't work with** the New Vegas Reloaded or Vegas Shaders plugins themselves. Disable them, NVGX replaces them. If one
+  is still installed, NVGX shows a message and closes the game.
+- **Doesn't work with** NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV Forever is 64-bit, so it
+  can't load there.
 
 **Download:** on the [Releases](https://github.com/Jyggalag999/NVGX/releases) page, get
 `NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`. That one file is the whole mod. You don't need "Source code". The preset
