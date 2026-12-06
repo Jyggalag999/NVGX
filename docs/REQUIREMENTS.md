@@ -4,6 +4,10 @@
 What NVGX needs, what it replaces and what it clashes with. "Checked" below means checked against the other plugin's
 source code, which is not the same as tested in game.
 
+> **Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.** Run one graphics extender at a time. NVGX
+> replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
+> closes the game until you disable one of them.
+
 <a id="required"></a>
 ![Required](images/headers/requirements-required.png)
 
@@ -67,7 +71,7 @@ DLL:
 |---|---|---|
 | Cartographer.esp | Does the same job; both would fight | If the DLL sees `Cartographer.esp` loaded, the built-in Locations stays off and shows a warning in the log and menu. Disable the ESP to use the built-in version (preset mods keep working) |
 | Atlas | Also swaps graphics settings per location | Use one or the other |
-| New Vegas Reloaded, Vegas Shaders and other graphics extenders | Do the same job | Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small `NewVegasReloaded.dll` that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game |
+| New Vegas Reloaded, Vegas Shaders and other graphics extenders | Do the same job | Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small `NewVegasReloaded.dll` that ships with NVGX, since some mods look for that file name. If New Vegas Reloaded or Vegas Shaders is installed too, under any file name, NVGX shows a message naming it and closes the game |
 | NV Forever | NVGX is a 32-bit DLL made for the normal 32-bit `FalloutNV.exe`. NV Forever is 64-bit | NVGX can't load into it at all. Use the normal game |
 | Standalone OcclusionCulling.dll | NVGX has occlusion culling built in | The built-in one is skipped (and logged) while the standalone DLL is loaded. Use one |
 

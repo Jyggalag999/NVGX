@@ -5,6 +5,10 @@ adds new looks and tools.
 
 **Website:** https://jyggalag999.github.io/NVGX/
 
+> **Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.** Run one graphics extender at a time. NVGX
+> replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
+> closes the game until you disable one of them.
+
 I love what a graphics extender does for this game, I just didn't love what it cost on my modlist. In the casinos it
 spent 14 to 17 ms of CPU time on its own work every frame, and outdoors its shadow maps alone took about 5 ms of GPU
 time. So NVGX goes after that
@@ -188,6 +192,10 @@ so the launcher saw your real card and could pick different settings.
 
 <a id="install"></a>
 ![Install](docs/images/headers/install.png)
+
+> **Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.** Run one graphics extender at a time. NVGX
+> replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
+> closes the game until you disable one of them.
 
 **You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
 [requirements page](docs/REQUIREMENTS.md) lists the rest.

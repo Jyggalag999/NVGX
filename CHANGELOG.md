@@ -10,6 +10,7 @@ NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.
 
 - Fixed: a crash when drawing the menu's Weathers page, caused by a weather with no editor name or by the weather list not being ready yet. Such weathers are now skipped.
 - Fixed: the same kind of crash in other places that read a weather, cell or worldspace by its editor ID: loading weathers with Weather mode on, the Coloring effect in cells with no editor ID, the location console command, and weather menu pages for a weather that can't be found.
+- New: if New Vegas Reloaded or Vegas Shaders is installed next to NVGX, NVGX now shows a message naming the file and closes the game before it can crash. Disable one of them and start again. Before, only a full New Vegas Reloaded under its own file name was caught.
 - Docs: NVGX works with Tale of Two Wastelands and with your existing New Vegas Reloaded and Vegas Shaders presets, but not alongside those plugins themselves, and not with NV Forever (NVGX is a 32-bit DLL). New page listing the 805 mods from A Blue Moon 2.0 that are tested with NVGX.
 
 <a id="34-2026-12-05"></a>

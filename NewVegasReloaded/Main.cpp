@@ -42,6 +42,54 @@ static void CheckOldDllName() {
 	ExitProcess(0);
 }
 
+// A plugin's FileDescription from its version resource, or "" when it has none.
+static std::string FileDescription(const char* path) {
+	DWORD handle = 0;
+	const DWORD size = GetFileVersionInfoSizeA(path, &handle);
+	if (!size) return "";
+	std::vector<char> data(size);
+	void* text = nullptr;
+	UINT length = 0;
+	if (!GetFileVersionInfoA(path, 0, size, data.data())
+		|| !VerQueryValueA(data.data(), "\\StringFileInfo\\040904b0\\FileDescription", &text, &length) || !length) return "";
+	return std::string((const char*)text);
+}
+
+static bool ContainsNoCase(std::string text, std::string part) {
+	for (char& c : text) c = (char)tolower((unsigned char)c);
+	for (char& c : part) c = (char)tolower((unsigned char)c);
+	return text.find(part) != std::string::npos;
+}
+
+// Vegas Shaders (VegasShaders.dll) and other New Vegas Reloaded builds under another file name patch the same game
+// code as NVGX and crash next to it. NewVegasReloaded.dll itself is handled by CheckOldDllName. Matches by file name
+// or by the FileDescription those builds keep, so unrelated plugins are never caught.
+static void CheckOtherExtenders() {
+	std::string found;
+	WIN32_FIND_DATAA f;
+	HANDLE h = FindFirstFileA("Data\\NVSE\\Plugins\\*.dll", &f);
+	if (h == INVALID_HANDLE_VALUE) return;
+	do {
+		if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+		const std::string name = f.cFileName;
+		if (!_stricmp(name.c_str(), "NVGX.dll") || !_stricmp(name.c_str(), "NewVegasReloaded.dll")) continue;
+		const std::string desc = FileDescription(("Data\\NVSE\\Plugins\\" + name).c_str());
+		if (ContainsNoCase(desc, "NVGX")) continue;	// a renamed NVGX copy or stub
+		if (!_stricmp(name.c_str(), "VegasShaders.dll") || ContainsNoCase(desc, "Vegas Shaders") || ContainsNoCase(desc, "New Vegas Reloaded")) {
+			Logger::Log("[Startup] ERROR: another graphics extender is installed: %s (%s), exiting", name.c_str(), desc.c_str());
+			found += "    Data\\NVSE\\Plugins\\" + name + (desc.empty() ? "" : "  (" + desc + ")") + "\n";
+		}
+	} while (FindNextFileA(h, &f));
+	FindClose(h);
+	if (found.empty()) return;
+	const std::string text = "Another graphics extender is installed next to NVGX:\n\n" + found +
+		"\nNew Vegas Reloaded, Vegas Shaders and NVGX patch the same game code, and the game crashes with more than one. "
+		"Disable either NVGX or the other one in your mod manager (or delete its DLL), then start the game again.\n\n"
+		"Your presets made for New Vegas Reloaded or Vegas Shaders keep working in NVGX.";
+	MessageBoxA(NULL, text.c_str(), "NVGX", MB_OK | MB_ICONERROR);
+	ExitProcess(0);
+}
+
 // Clears the compiled shader/effect cache when the DLL version changes, so users don't have to delete the
 // Cache folders by hand after an update. version.txt in Shaders\Cache holds the version that built the cache.
 // Files only (folders stay; ShaderManager creates missing ones). Locked files are logged and skipped.
@@ -202,6 +250,7 @@ extern "C" {
 			MenuInput::SetNvseDataInterface(Interface->QueryInterface(kInterface_Data));
 
 			CheckOldDllName();
+			CheckOtherExtenders();
 
 			StartupTrace::Stage("Loading settings (toml)");
 			SettingManager::Initialize();
