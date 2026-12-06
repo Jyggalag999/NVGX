@@ -210,9 +210,8 @@ so the launcher saw your real card and could pick different settings.
 - **Doesn't work with** NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV Forever is 64-bit, so it
   can't load there.
 
-**Download:** on the [Releases](https://github.com/Jyggalag999/NVGX/releases) page, get
-`NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`. That one file is the whole mod. You don't need "Source code". The preset
-converter and DXVK zips are optional extras.
+**Download:** from the [Files tab on Nexus](https://www.nexusmods.com/newvegas/mods/100877?tab=files). The main file,
+`NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`, is the whole mod. The preset converter and DXVK zips are optional extras.
 
 ### Mod Organizer 2 (recommended)
 
