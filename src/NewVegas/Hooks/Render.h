@@ -7,8 +7,6 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex);
 
 extern HRESULT(__thiscall* SetSamplerState)(NiDX9RenderState*, UInt32, D3DSAMPLERSTATETYPE, UInt32, UInt8);
 HRESULT __fastcall SetSamplerStateHook(NiDX9RenderState* This, UInt32 edx, UInt32 Sampler, D3DSAMPLERSTATETYPE Type, UInt32 Value, UInt8 Save);
-extern bool(__thiscall* SetShaderConstantArrayVS)(NiD3DVertexShader*, NiShaderConstantMapEntry*, const void*, UInt32, UInt32, UInt16*);
-bool __fastcall SetShaderConstantArrayVSHook(NiD3DVertexShader* This, UInt32 edx, NiShaderConstantMapEntry* Entry, const void* Source, UInt32 Count, UInt32 RegsPer, UInt16* Reorder);
 
 extern void(__thiscall* RenderWorldSceneGraph)(Main*, Sun*, UInt8, UInt8, UInt8);
 void __fastcall RenderWorldSceneGraphHook(Main* This, UInt32 edx, Sun* SkySun, UInt8 IsFirstPerson, UInt8 WireFrame, UInt8 Arg4);

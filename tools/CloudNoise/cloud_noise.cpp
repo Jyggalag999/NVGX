@@ -260,17 +260,12 @@ static float FbI(float x, float y, int p, int oct, uint32_t seed) { return Fb(x,
 
 struct MapRecipe { const char* name; int kind; uint32_t seed; };
 enum { K_CELLS, K_SPARSE, K_STREETS, K_BANDS, K_CLUSTERS, K_BROKEN, K_OVERCAST, K_OVERCAST_SOFT, K_TOWERS, K_MACKEREL, K_FRONTAL };
-// 16 maps, each pattern clearly its own (see the notes at CloudLooks.toml).
+// The procedural maps of CloudLooks.toml (see the notes there). The seed fixes a map's pattern: keep it with its name.
 static const MapRecipe MapTable[] = {
 	{ "scattered_cells_a", K_CELLS, 1 }, { "scattered_cells_b", K_CELLS, 2 },
-	{ "sparse_puffs_a", K_SPARSE, 3 }, { "sparse_puffs_b", K_SPARSE, 4 },
 	{ "streets_a", K_STREETS, 5 }, { "streets_b", K_STREETS, 6 },
-	{ "bands_a", K_BANDS, 7 },
-	{ "clusters_a", K_CLUSTERS, 8 }, { "clusters_b", K_CLUSTERS, 9 },
 	{ "broken_a", K_BROKEN, 10 }, { "broken_b", K_BROKEN, 11 },
 	{ "overcast_low", K_OVERCAST, 12 }, { "overcast_soft", K_OVERCAST_SOFT, 13 },
-	{ "towers_a", K_TOWERS, 14 },
-	{ "mackerel_a", K_MACKEREL, 15 },
 	{ "frontal_edge_a", K_FRONTAL, 16 },
 };
 
@@ -445,6 +440,7 @@ static std::vector<std::vector<uint8_t>> MipChain2D(std::vector<uint8_t> top, in
 }
 
 // bc1 false: A8R8G8B8 (smooth cloud edges: BC1's 4 x 4 blocks showed as stair-steps on them); true: BC1 (the 4K maps, and the MapsBC1 copies for the A/B).
+static bool WriteLookMap(const std::string& file, std::vector<uint8_t> texels, int size, bool report, bool bc1, bool writeCov);
 static bool MakeLookMap(const std::string& file, const MapRecipe& m, int size, bool report, bool bc1, bool writeCov) {
 	const int extra = size >= 4096 ? 2 : 0;
 	std::vector<uint8_t> texels((size_t)size * size * 4);
@@ -456,6 +452,10 @@ static bool MakeLookMap(const std::string& file, const MapRecipe& m, int size, b
 			t[0] = Byte(o[0]); t[1] = Byte(o[1]); t[2] = Byte(o[2]); t[3] = 255;	// RGBA order: the BC1 encoder reads r g b
 		}
 	});
+	return WriteLookMap(file, std::move(texels), size, report, bc1, writeCov);
+}
+// texels: size x size RGBA (r coverage, g type, b density).
+static bool WriteLookMap(const std::string& file, std::vector<uint8_t> texels, int size, bool report, bool bc1, bool writeCov) {
 	// CPU coverage copy for Lightning / VolumetricClouds::CoverAt: <map>.cov, 64 x 64 bytes of R (coverage), row 0 = v 0.
 	// Written for the shipped maps only (the game reads Maps\<name>.cov for both qualities; same pattern at both sizes).
 	if (writeCov) {
@@ -489,6 +489,40 @@ static bool MakeLookMap(const std::string& file, const MapRecipe& m, int size, b
 		std::printf("  BC1 error vs source (level 0): mean abs r %.2f g %.2f b %.2f of 255, worst %llu\n", err[0] / n, err[1] / n, err[2] / n, (unsigned long long)worst.load());
 	}
 	return WriteDds2D(file, size, size, 0x31545844u /* DXT1 */, 0, (uint32_t)blocks[0].size(), blocks);
+}
+
+// ---- maps from satellite scenes (tools\CloudSat\sat_to_map.py) ----
+// A binary 8 bit PGM (P5, maxval 255) of exactly size x size.
+static bool ReadPgm(const std::string& path, int size, std::vector<uint8_t>& out) {
+	FILE* f = std::fopen(path.c_str(), "rb");
+	if (!f) return false;
+	int w = 0, h = 0, top = 0;
+	bool ok = std::fscanf(f, "P5 %d %d %d", &w, &h, &top) == 3 && w == size && h == size && top == 255 && std::fgetc(f) != EOF;
+	if (ok) { out.resize((size_t)size * size); ok = std::fread(out.data(), 1, out.size(), f) == out.size(); }
+	std::fclose(f);
+	return ok;
+}
+// cloud_noise --frommap <out root> <name> <pgm folder>: <name>_1024_r|g|b.pgm -> Maps\<name>.dds + .cov, <name>_4096_* -> Maps4K\<name>.dds,
+// in the formats of --library (Maps\ A8R8G8B8, Maps4K\ BC1).
+static int MakeFromMap(const std::string& root, const std::string& name, const std::string& folder) {
+	for (int pass = 0; pass < 2; pass++) {
+		const int size = pass == 0 ? 1024 : 4096;
+		std::vector<uint8_t> channel[3];
+		for (int c = 0; c < 3; c++) {
+			const std::string in = folder + "\\" + name + "_" + std::to_string(size) + "_" + "rgb"[c] + ".pgm";
+			if (!ReadPgm(in, size, channel[c])) { std::printf("cannot read %s\n", in.c_str()); return 1; }
+		}
+		std::vector<uint8_t> texels((size_t)size * size * 4);
+		for (size_t i = 0; i < (size_t)size * size; i++) {
+			for (int c = 0; c < 3; c++) texels[i * 4 + c] = channel[c][i];
+			texels[i * 4 + 3] = 255;
+		}
+		const std::string maps = root + (pass == 0 ? "\\Maps" : "\\Maps4K");
+		const std::string cmd = "mkdir \"" + maps + "\" 2>nul"; std::system(cmd.c_str());
+		std::printf("map %s %d^2\n", name.c_str(), size);
+		if (!WriteLookMap(maps + "\\" + name + ".dds", std::move(texels), size, true, pass == 1, pass == 0)) { std::puts("write failed"); return 1; }
+	}
+	return 0;
 }
 
 // ---- shape sets ----
@@ -771,6 +805,8 @@ int main(int argc, char** argv) {
 	// cloud_noise --shapes <out folder> <seed>                         CloudShape.dds + CloudDetail.dds of another seed (0 = the default pair)
 	// cloud_noise --library <out root> [0|1|2]    the whole look library: 16 weather maps, 3 shape sets, 3 cirrus textures (0 = 2K, 1 = 4K, 2 = both)
 	// cloud_noise --sheet <out.png>               contact sheet of the library's patterns, for looking at them
+	// cloud_noise --frommap <out root> <name> <pgm folder>   a map from tools\CloudSat\sat_to_map.py's channels
+	if (argc == 5 && !std::strcmp(argv[1], "--frommap")) return MakeFromMap(argv[2], argv[3], argv[4]);
 	if (argc >= 3 && !std::strcmp(argv[1], "--library")) return MakeLibrary(argv[2], argc > 3 ? std::atoi(argv[3]) : 2, argc > 4 ? argv[4] : "");
 	if (argc >= 3 && !std::strcmp(argv[1], "--sheet")) { const bool ok = MakeSheet(argv[2]); std::puts(ok ? "done" : "write failed"); return ok ? 0 : 1; }
 	if (argc >= 4 && !std::strcmp(argv[1], "--map")) {
@@ -782,7 +818,7 @@ int main(int argc, char** argv) {
 		const bool ok = MakeShape(folder + "\\CloudShape.dds", seed) && MakeDetail(folder + "\\CloudDetail.dds", seed);
 		std::puts(ok ? "done" : "write failed"); return ok ? 0 : 1;
 	}
-	if (argc != 2) { std::puts("usage: cloud_noise <output folder>   |   --library <out root> [0|1|2]   |   --sheet <out.png>   |   --map <out.dds> <seed> [cells] [cellWeight]   |   --shapes <folder> <seed>"); return 2; }
+	if (argc != 2) { std::puts("usage: cloud_noise <output folder>   |   --library <out root> [0|1|2]   |   --sheet <out.png>   |   --map <out.dds> <seed> [cells] [cellWeight]   |   --shapes <folder> <seed>   |   --frommap <out root> <name> <pgm folder>"); return 2; }
 	const std::string out = argv[1];
 
 	// Shape: Perlin-Worley, then eroded by a lower-frequency Worley fbm.

@@ -183,7 +183,7 @@ void WetWorldEffect::UpdateMask(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 	Effect->SetTechnique(Effect->GetTechnique(0));
 	SetCT();
 	UINT Passes = 0;
-	if (SUCCEEDED(Effect->Begin(&Passes, NULL))) {
+	if (SUCCEEDED(BeginEffect(&Passes))) {
 		for (UINT p = 0; p < Passes; p++) {
 			// pass 0 reads the ortho map into temp, then the passes ping-pong (s0 is the previous pass); the last one ends in the mask
 			Device->SetRenderTarget(0, (p & 1) ? MaskSurface : TempSurface);
@@ -192,7 +192,7 @@ void WetWorldEffect::UpdateMask(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 			Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			Effect->EndPass();
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetRenderTarget(0, RenderTarget);
 }

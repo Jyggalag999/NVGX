@@ -61,7 +61,7 @@ HDRScreenshot = false       # Save screenshots in fbx (use with DXVK HDR)
 AnisotropicFilter = 0                # [0-16] Forces this anisotropic filtering level on the first texture sampler at startup. 0 or 1: the game's own filtering.
 
 [_Main.Main.Compat]
-OriginalBehaviour = false  # true = stock NVR behaviour: every feature we added (the New features switches and the performance items) is forced off, whatever its own setting says. Restart to be safe.
+OriginalBehaviour = false  # true = stock NVR behaviour: every feature we added (the switches we added and the performance items) is forced off, whatever its own setting says. Restart to be safe.
 
 [_Main.Main.Performance]
 FrameChain = true           # Effects hand the image to the next effect without copying the whole frame after every pass. false = the original copies.
@@ -73,6 +73,11 @@ MergedPointShadows = true   # The shadows of all twelve lamps are worked out in 
 CubeMapFaceCulling = true   # When drawing a lamp's shadow map, objects that cannot reach a side of it are skipped for that side.
 SkipUnusedCubeMap = true    # The 12th lamp's shadow map is never used by the shaders, so it is not drawn.
 CubeMapCameraCulling = true # A side of a lamp's shadow map that no pixel on screen can read this frame (it faces away from the view) is not drawn.
+LampShadowSplit = false     # Lamp shadow maps keep the things that stand still in a saved layer and redraw only what moves (actors, swinging lamps, animated signs) on top. Same picture. Uses about 36 MB of video memory with 6 shadow lamps. Live.
+LampShadowSplitStableFrames = 30    # Lamp shadow split: a moved object counts as standing still again after this many frames without change.
+LampShadowSplitRebuildFaces = 6     # Lamp shadow split: how many sides of the saved layers may be redrawn from scratch in one frame (over this, that side is drawn the usual way).
+LampShadowSplitRefreshFrames = 600  # Lamp shadow split: every layer is fully redrawn about once per this many frames, one side at a time (safety net). 0 = never.
+LampShadowSplitPool = 0     # Lamp shadow split: how many lamps keep a saved layer (0 = as many as there are shadow lamps, at most 12; 6 MB each at 512).
 StaggeredSunShadows = false # CHANGES THE PICTURE (default off, live). Middle sun-shadow cascade redrawn 1 frame in 4, far cascade 1 in 8 (needs MSAA shadow atlas; LOD cascade unchanged). Distant shadows can lag or pop, moving characters in the middle cascade can flicker.
 SkipRedundantConstants = true # Default on, live. Shader-constant uploads that set exactly what the graphics device already holds are skipped (the game sends many repeats). Saves CPU in busy interiors, nothing where the GPU is the limit. A CONSTANT FILTER line in the log (with the profiler on) shows how many were skipped. Turn off if anything ever renders wrong.
 PartialShadowAtlasUpdate = true # On frames where the far (LOD) sun shadow cascade is not redrawn (LimitFrequency), only the other three cascades are resolved and blurred; the LOD one already holds its blurred result from the last update.
@@ -82,7 +87,6 @@ PerformancePreset = true    # ON (default) = trades small picture losses for FPS
 SkipEmptyLayers = true      # Terrain layers whose blend weight is exactly 0 skip their texture lookups.
 IsoHeightTaps = true        # Picture: parallax height lookups on terrain use one isotropic footprint instead of the real gradients (fewer taps; a little more flicker below the frame). On by default.
 ParallaxLite = true         # Picture: cheaper parallax on terrain and objects (fewer steps, a secant step instead of the contact refinement, two shadow taps instead of four, a smoother fade-out). On by default.
-BatchBoneUploads = true     # Skinned meshes (NPCs, creatures, arms) upload their bone matrices to the GPU in one call per mesh part instead of one per bone. Fewer device calls in crowds. Needs a restart to switch on; after that the setting can be flipped live for A/B tests.
 PortalLightPriority = false # Picture: in interiors with a room/portal graph, shadow-casting lamp slots go to lamps in the rooms you can see (or at a doorway into them), not to lamps behind walls. Fewer lamp shadow cubemaps where hidden lamps used to take slots. Which lamps cast shadows changes, so it is off until you have looked at it. Cells without rooms are unchanged.
 PortalCullUnshadowed = false # Only with PortalLightPriority: lamps behind walls also stay out of the unshadowed tracked lights.
 HiddenObjectCulling = true  # Picture: the extra lamp-only passes of objects that drew 0 pixels a few frames ago are skipped (they can show up a few frames late when turning a corner). Fewer draw calls in lamp-lit interiors; adds little when [_Main.Main.Occlusion] is on. Needs a restart to switch on.
@@ -96,6 +100,7 @@ ToggleKey = 210             # Only with DevTools: on/off key while playing, Dire
 AnimThrottle = false        # Picture/behaviour: NPCs the main view does not draw (behind cover or outside the view, 512+ units away) update their bone positions every 2nd frame (AnimInterval). Animations, AI and movement still run every frame; their shadows can lag a frame. Off here (the original plugin has it on).
 MaxQueriesPerFrame = 500    # Occlusion tests issued per frame at most. More = hides faster, a little more GPU work.
 MaxAnswerAge = 4            # Oldest test answer, in frames, that may still count.
+Governor = false            # Per place: switch culling on and off for a short while after you arrive, and leave it off only where it clearly makes frames longer. Same picture either way. Also governs [_Main.Main.Performance] HiddenObjectCulling.
 
 [_Main.Main.OcclusionTuning]
 # The rest of the original plugin's INI keys (same defaults, except where noted). Applied at once when changed; DevTools needs a restart.
@@ -456,6 +461,7 @@ HorizonBias = 0.0                   # [0-45] Degrees a neighbouring surface must
 NoEdgeOutline = true                # No thin light outline round things.
 Temporal = true                     # Keeps the occlusion from frame to frame (follows the camera) to hide grain.
 DebugView = 0                       # 0 off, 1 the occlusion alone, 3 normals, 4 depth, 11 edge mask.
+CompactPrep = false                 # Half-size work buffer for the occlusion (two channels instead of four, same values). Needs a restart.
 
 [_Shaders.AmbientLight.Status]
 Enabled = false                     # Ambient light: half-resolution occlusion (GTAO) that replaces Ambient Occlusion while on.
@@ -508,7 +514,7 @@ MipBias = -0.5                         # [-1.5-0.0] Texture mip bias while the j
 Enabled = false                        # Temporal anti-aliasing (native D3D9 path; no FSR, DLSS or upscaling): blends each frame with the last, reprojected for camera motion, with sub-pixel jitter. Dithered shapes (terrain blending, LOD fades) are smoothed by it.
 
 [_Shaders.HandBlood.Main]
-PerHit = 0.35                        # [0-1] Blood added to your weapon, gloves and hands by each hit on someone close to you (more the closer). Ported from Vegas Shaders.
+PerHit = 0.35                        # [0-1] Blood added to your weapon and gloves (and bare hands, with the Skin shader on: spots only) by each hit on someone close to you (more the closer). Ported from Vegas Shaders.
 Reach = 220.0                        # [10-1000] Game units from the camera to the middle of the body: hits this close count (point blank, melee).
 DryTime = 90.0                       # [1-3600] Seconds until the blood has dried dark and matte.
 FadeTime = 600.0                     # [0-36000] Seconds it takes to wear off (most of it in about twice this). 0: it stays. Water washes it off.
@@ -589,7 +595,7 @@ Enabled = false                      # Sandstorm: while the weather is a sandsto
 Enabled = false                      # Sand piles up in sandstorms: on the ground, on object tops and on walls facing the wind. Drawn by the Snow accumulation effect, which must be on; footprints and drifts also need its Depth.
 Increase = 0.5                       # [0.01-240] Game hours of full sandstorm until the sand cover is complete.
 Decrease = 24.0                      # [0.01-2400] Game hours after the storm until the sand is gone. Sand does not melt, it only thins out.
-RainWash = 4.0                       # [0-100] Rain removes the sand this many times faster. 0: rain keeps it.
+RainWash = 24.0                      # [0-100] Rain removes the sand this many times faster (24: gone in about one game hour). 0: rain keeps it.
 ColorR = 1.0                         # [0-2] Tint over the sand's own colour (red). 1: as photographed.
 ColorG = 1.0                         # [0-2] Tint over the sand's own colour (green).
 ColorB = 1.0                         # [0-2] Tint over the sand's own colour (blue).
@@ -1177,7 +1183,7 @@ Strength = 1.0                      # [0-1] Mix of the weather's colours (0) and
 KeepLightningFlash = true           # Add the weather's lightning flash on top of the table's sunlight, ambient and lowest cloud layer.
 # The tables: one per time of day of the weather record (the game blends Sunrise -> Day -> HighNoon -> Day -> Sunset -> Night).
 # Each colour is R, G, B in 0-255. All zero = empty: the first time the tables are used they are copied from the current
-# weather (menu: New features -> Sky colours, or Copy from current weather), so turning the switch off looks the same until you
+# weather (menu: Shaders -> SkyColors, or Copy from current weather), so turning the switch off looks the same until you
 # edit a colour. Stormy colours for storm weathers come from their weather presets (Weather_<id>): the tables are not per weather
 # unless a weather preset sets them. Cloud0-3 = the vanilla cloud layers (the weather's cloud texture colours).
 
@@ -1401,6 +1407,57 @@ Cloud3R = 0.0                       # [0-255] high noon (around 12:00): vanilla 
 Cloud3G = 0.0                       # [0-255] (green)
 Cloud3B = 0.0                       # [0-255] (blue)
 
+[_Shaders.Aurora.Main]
+Intensity = 1.0                     # [0.0-8.0] Aurora: brightness of the northern lights. Scaled by night: none by day, full once it is dark.
+Speed = 1.0                         # [0.0-10.0] How fast the curtains drift, fold and shimmer. 0 = still.
+Activity = 0.6                      # [0.0-1.0] How lively the show is. Low = a few calm arcs; high = deep folds, swirls, bright rays overhead and a pink lower edge.
+Substorm = 0.5                      # [0.0-1.0] How much the activity rises and falls by itself over a few minutes. 0 = steady.
+Height = 0.35                       # [0.05-1.0] How high the curtains hang. Lower = closer overhead and larger across the sky.
+Thickness = 1.2                     # [0.2-3.0] How tall the curtains are, as a share of their height.
+BandScale = 1.0                     # [0.2-4.0] Size of the pattern: higher = more, narrower curtains across the sky.
+Steps = 32                          # [8-48] Samples up through each curtain. More = smoother, slower.
+HorizonFade = 0.06                  # [0.0-0.5] How far above the horizon the aurora fades in (it fades into the haze below that).
+CloudFade = 1.0                     # [0.0-1.0] Hides the aurora behind the game's own cloud layer (volumetric clouds cover it anyway). 0 = drawn over them. Not used with the fantasy night sky.
+GroundLight = 0.25                  # [0.0-4.0] Faint aurora-coloured light on the landscape. 0 = none.
+Colors = 0                          # [0-6] Colour set: 0 your colours below, 1 classic green, 2 red storm, 3 violet, 4 ice blue, 5 radioactive, 6 shifting between them.
+WaterReflection = true              # The aurora shows in the water (needs the Water shaders on).
+ColorLowR = 70.0                    # [0-255] Main colour, the lower part of the curtains (red)
+ColorLowG = 255.0                   # [0-255] (green)
+ColorLowB = 150.0                   # [0-255] (blue)
+ColorHighR = 150.0                  # [0-255] Colour of the faint tops (red)
+ColorHighG = 50.0                   # [0-255] (green)
+ColorHighB = 190.0                  # [0-255] (blue)
+ColorFringeR = 255.0                # [0-255] Colour of the thin lower edge (red)
+ColorFringeG = 70.0                 # [0-255] (green)
+ColorFringeB = 150.0                # [0-255] (blue)
+
+[_Shaders.Aurora.Status]
+Enabled = false                     # Aurora: northern lights in the night sky, behind the clouds. Off by default; off with Compat.OriginalBehaviour. Turn it on per weather with a preset.
+
+[_Shaders.FantasySky.Main]
+Brightness = 1.0                    # [0.0-4.0] Fantasy night sky: overall brightness.
+Nebula = 1.0                        # [0.0-3.0] Strength of the coloured gas clouds. 0 = stars and galaxy only.
+Stars = 1.0                         # [0.0-3.0] How many stars.
+Galaxy = 1.0                        # [0.0-3.0] Brightness of the galaxy band and how crowded its stars are.
+HorizonBlend = 0.12                 # [0.0-0.5] Height over the horizon at which the new sky has fully taken over from the game's.
+Rotation = 1.0                      # [0.0-20.0] How fast the sky turns: 1 = once a game day. 0 = still.
+Moons = true                        # Two moons, a large reddish one and a small pale one, up in the east in the evening and down in the west by morning.
+MoonSize = 1.0                      # [0.2-3.0] Size of those two moons.
+ShootingStars = true                # A shooting star now and then.
+KeepMoon = true                     # Keeps the game's own moon visible through the new sky. false = only the two new moons.
+Style = 0                           # [0-5] Sky style: 0 nebulae in your two colours below, 1 galaxy core, 2 violet void, 3 ember storm, 4 frozen light, 5 radiation.
+Speed = 1.0                         # [0.0-10.0] How fast the gas flows, folds and changes. 0 = still.
+WaterReflection = true              # The fantasy sky shows in the water (needs the Water shaders on).
+ColorAR = 60.0                      # [0-255] First nebula colour (red)
+ColorAG = 150.0                     # [0-255] (green)
+ColorAB = 235.0                     # [0-255] (blue)
+ColorBR = 175.0                     # [0-255] Second nebula colour (red)
+ColorBG = 80.0                      # [0-255] (green)
+ColorBB = 215.0                     # [0-255] (blue)
+
+[_Shaders.FantasySky.Status]
+Enabled = false                     # Fantasy night sky: replaces the night sky with nebulae, a galaxy, coloured stars and two moons. Covers the game's own cloud layers at night (volumetric clouds still show). Off by default; off with Compat.OriginalBehaviour.
+
 [_Shaders.SkyDither.Main]
 Strength = 1.0                      # [0.0-4.0] Sky dither: breaks up the bands in the sky's smooth gradients with a faint, ever-changing noise just before the picture goes to the screen. In steps of the screen's 256 brightness levels: 1 hides the banding.
 AtToneMap = true                    # Also adds the noise inside the game's tonemap shader, where the HDR picture is rounded to 8 bits (the bands are made there). Invisible on textured surfaces.
@@ -1409,6 +1466,19 @@ Pattern = 0                         # 0 = a new noise pattern every frame. 1 = o
 
 [_Shaders.SkyDither.Status]
 Enabled = false                     # Sky dither: hides banding in the sky gradients. Very cheap. Off by default; off with Compat.OriginalBehaviour.
+
+[_Shaders.SunGlare.Main]
+Intensity = 1.0                     # [0.0-4.0] Sun glare: overall strength. It follows the sun's height and colour and is hidden by hills, buildings and volumetric clouds.
+Glow = 1.0                          # [0.0-4.0] The soft glow round the sun. 0 = none.
+Starburst = 1.0                     # [0.0-4.0] The spikes the lens aperture makes. 0 = none.
+Spikes = 6                          # [4-16] Number of spikes (even numbers look right).
+Ghosts = 0.5                        # [0.0-4.0] Faint coloured discs mirrored through the middle of the picture. 0 = none.
+Ring = 0.3                          # [0.0-4.0] A thin coloured ring round the sun. 0 = none.
+Streak = 0.0                        # [0.0-4.0] A horizontal blue streak through the sun, as film lenses make. 0 = none.
+WeatherGlare = true                 # Weaker where the weather's own sun glare is low (overcast, rain, dust).
+
+[_Shaders.SunGlare.Status]
+Enabled = false                     # Sun glare: glow, spikes and lens ghosts when the sun is in view. Off by default; off with Compat.OriginalBehaviour.
 
 [_Shaders.Snow.Main]
 Flakes = 0.5                         # Not used by NVGX (Oblivion Reloaded leftover); changing it does nothing.
@@ -1452,7 +1522,7 @@ TrailDistance = 1100.0              # [200-3000] Deep trails are drawn this clos
 TrailSteps = 10                     # [4-16] Steps of the depth search per pixel of a print. More = cleaner walls, more cost.
 TrailRim = 0.3                      # [0-1] Snow pushed up beside a print. 0 = none.
 TrailDebug = false                  # Test only: colours the near prints by depth and sun.
-Debug = 0                           # Test use only: 1 = the snow overlay shows the depth map as colours (r depth, g inside the map, b global amount), 2 = the raw map texel; the log gets a status line every 5 s.
+Debug = 0                           # Test use only: 1 = the snow overlay shows the depth map as colours (r depth, g inside the map, b global amount), 2 = the raw map texel, 3 = which test leaves a spot bare (red ground height test, green faces up, blue open sky, magenta water); the log gets a status line every 5 s.
 
 [_Shaders.SnowAccumulation.Status]
 Enabled = true                       # Snow accumulation on the floor during snowstorms.
@@ -1575,6 +1645,7 @@ CoverageCloudy = 0.38                  # [0-1] The same in cloudy weather.
 CoverageRainy = 0.95                   # [0-1] The same in rain: also flatter, greyer clouds.
 CoverageSnow = 0.9                     # [0-1] The same in snow.
 CoverageScale = 1.0                    # [0-2] Multiplies the final coverage. Meant for weather and time presets: more (above 1) or less (below 1) cloud than the weather gives, without changing the four values above. Blends with presets.
+MinSkyFill = 0.25                      # [0-0.8] The least share of the sky around you that has cloud, so it is never empty: a weather or cloud style with less gets more. 0 = no minimum.
 Density = 0.8                          # [0.05-5] How thick the clouds are: higher is more solid and darker underneath, lower more see-through.
 ShapeSize = 7000.0                     # [500-50000] Size of the big cloud shapes, in metres per tile of the shape noise. Larger: bigger, fewer clouds.
 DetailSize = 500.0                     # [50-10000] Size of the wisps that wear away the edges, in metres.
@@ -1818,7 +1889,7 @@ WetRoughness = 0.45                 # [0.45-1] GGX alpha of damp ground: higher 
 Enabled = true                      # Water ripples on surfaces, and puddles based on physical terrain pockets during rainy weathers. 
 
 [_OurFeatures.Main.Toggles]
-# On/off keys of the features we added that had no key of their own (the New features page writes them). All off by default
+# On/off keys of the features we added that had no key of their own (each is under Switches on its effect's menu page). All off by default
 # (stock NVR picture; the user turns them on; SnowDetection is the exception, on), and Compat.OriginalBehaviour = true forces them all off.
 SkyTint = false             # Sky tint (Shaders.Sky.Main Tint* keys). Tint 1,1,1 = no change.
 LutSlots = false            # LUT extras: NightFile / InteriorFile slots, HDRCompat, and alternate LUT key names read from other presets.
@@ -1860,6 +1931,7 @@ RenderDistance = 60000               # Picture: contact shadows only near the ca
 
 [_Preset.Performance.Shaders.ShadowsExteriors.Ortho]
 Resolution = 1                       # Picture: coarser ortho map (256 instead of 512).
+LimitFrequency = 2                   # Picture: the ortho map is redrawn less often. Removes a spike every 4th frame; it can lag while moving.
 
 [_Preset.Performance.Main.Main.Performance]
 IsoHeightTaps = true                 # Picture: terrain parallax height lookups use one isotropic footprint (cheaper, slightly more flicker).

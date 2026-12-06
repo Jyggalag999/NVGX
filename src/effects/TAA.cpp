@@ -143,7 +143,7 @@ void TAAEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget
 	SetCT();
 	UINT passes = 0;
 	bool ok = false;
-	if (SUCCEEDED(Effect->Begin(&passes, NULL))) {
+	if (SUCCEEDED(BeginEffect(&passes))) {
 		ok = passes >= 2;
 		for (UINT p = 0; p < passes; p++) {
 			const bool last = p == passes - 1;
@@ -165,7 +165,7 @@ void TAAEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget
 			// the resolved frame (before sharpening) becomes the history
 			if (p == 0) Device->StretchRect(chained ? TheTextureManager->RenderedSurface : RenderTarget, NULL, HistorySurface, NULL, D3DTEXF_NONE);
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetRenderTarget(0, RenderTarget);
 

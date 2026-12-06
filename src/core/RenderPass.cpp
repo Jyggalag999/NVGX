@@ -1,5 +1,6 @@
 #include "RenderPass.h"
 #include "ShadowBoneUpload.h"
+#include "OptCounters.h"
 
 
 void RenderPass::RenderAccum() {
@@ -13,11 +14,14 @@ void RenderPass::RenderAccum() {
 	// Render normal geometry
 	while (!GeometryList.empty()) {
 		NiGeometry* Geo = GeometryList.top();
-		if (!Geo) continue;
+		if (!Geo) { GeometryList.pop(); continue; }
 
 		UpdateConstants(Geo);
-		PixelShader->SetCT();
-		VertexShader->SetCT();
+		{
+			OPT_FROM(FromRenderPass);
+			PixelShader->SetCT();
+			VertexShader->SetCT();
+		}
 
 		RenderGeometry(Geo);
 		GeometryList.pop();

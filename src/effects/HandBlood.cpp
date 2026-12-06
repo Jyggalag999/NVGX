@@ -115,6 +115,12 @@ void HandBloodShaders::BeginFirstPerson(IDirect3DDevice9* Device) {
 
 // Every pass bound while the first-person model draws (the constants are written again in case something overwrote them).
 void HandBloodShaders::OnBind(IDirect3DDevice9* Device, const char* PixelShader, const char* VertexShader, const char* Geometry) {
+	// c16-c17 for our skin shaders (bare hands): written for every skin pass, zero outside first person
+	SkinShaders* skin = TheShaderManager->Shaders.Skin;
+	if (CompiledIn() && skin && skin->Enabled && PixelShader && !strncmp(PixelShader, "SKIN", 4)) {
+		static const float off[8] = {};
+		TheRenderManager->device->SetPixelShaderConstantF(16, firstPerson && set ? draw : off, 2);
+	}
 	if (!firstPerson) return;
 #ifdef NVR_DEV
 	if (CompiledIn()) {	// which shaders draw the weapon, gloves and hands

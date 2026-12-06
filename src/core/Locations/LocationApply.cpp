@@ -392,6 +392,8 @@ void LocationManager::Update() {
 	const bool menuOpen = TheGameMenuManager && TheGameMenuManager->Enabled;
 	if (menuOpen && !MenuWasOpen) TakeEditBaseline();
 	MenuWasOpen = menuOpen;
+	// unsaved preset edits are only shown while the menu is open
+	while (!menuOpen && !Previews.empty()) EndPreview(std::string(Previews.begin()->second.Path));
 
 	TESObjectCELL* cell = Player ? Player->parentCell : nullptr;
 	if (!cell) return;
@@ -492,6 +494,7 @@ void LocationManager::Update() {
 void LocationManager::Reload() {
 	if (!Active()) return;
 	Log("reload");
+	Previews.clear();	// the files are read again; an open editor puts its unsaved text back
 	Config.Load("Data", [](const std::string& asMessage) { Logger::Log("[Locations] %s", asMessage.c_str()); });
 	for (int i = 0; i < FeatureCount; i++) HaveLastStack[i] = false;
 	LastTarget = nullptr;
@@ -927,6 +930,193 @@ void LocationManager::ApplyWeatherLayer(bool abForce) {
 	}
 }
 
+/* ---------------------------------------------------------------- live preset edits (menu preset editor) */
+
+void LocationManager::DropFromBlend(const std::string& asId) {
+	NvrBlends.erase(std::remove_if(NvrBlends.begin(), NvrBlends.end(), [&](const NvrBlend& b) { return Lower(b.Section + ":" + b.Key) == asId; }), NvrBlends.end());
+}
+
+Preset* LocationManager::FindPreset(const std::string& asPath, int& arFeature) {
+	for (int f = 0; f < FeatureCount; f++)
+		for (auto& item : Config.Features[f].Presets)
+			if (!_stricmp(item.second.path.c_str(), asPath.c_str())) { arFeature = f; return &item.second; }
+	return nullptr;
+}
+
+void LocationManager::PreviewPreset(const std::string& asPath, const std::string& asText) {
+	const std::string id = Lower(asPath);
+	auto it = Previews.find(id);
+	if (it != Previews.end() && it->second.Text == asText) return;
+	int feature = -1;
+	Preset* preset = FindPreset(asPath, feature);
+	if (!preset) return;
+	if (it == Previews.end()) it = Previews.emplace(id, PresetPreview{ asPath, preset->ini, std::string() }).first;
+	it->second.Text = asText;
+	IniFile ini;
+	ini.Parse(asText);
+	ReplacePreset(*preset, feature, ini);
+}
+
+void LocationManager::EndPreview(const std::string& asPath) {
+	auto it = Previews.find(Lower(asPath));
+	if (it == Previews.end()) return;
+	const IniFile original = it->second.Original;
+	Previews.erase(it);
+	int feature = -1;
+	if (Preset* preset = FindPreset(asPath, feature)) ReplacePreset(*preset, feature, original);
+}
+
+bool LocationManager::CommitPreview(const std::string& asPath, const std::string& asText) {
+	int feature = -1;
+	if (!FindPreset(asPath, feature)) return false;
+	PreviewPreset(asPath, asText);
+	Previews.erase(Lower(asPath));
+	return true;
+}
+
+bool LocationManager::PresetActive(const std::string& asPath) {
+	int feature = -1;
+	const Preset* preset = FindPreset(asPath, feature);
+	if (!preset) return false;
+	auto in = [&](const std::vector<std::string>& aNames) {
+		for (const std::string& n : aNames) if (!_stricmp(n.c_str(), preset->name.c_str())) return true;
+		return false;
+	};
+	const Resolution& r = Status.Features[feature];
+	if (r.valid && in(r.stack)) return true;
+	return feature == FeatureNVR && SlotMode && (in(Status.SlotPresetsB) || in(Status.LocationSlotPresetsB));
+}
+
+// What the presets give here now. Time slots: with the presets of slot aiSlot (SlotDefs index, else no slot presets).
+Resolution LocationManager::ResolveNvrNow(int aiSlot) {
+	std::vector<std::string> extra = WeatherNames;
+	std::string slotName;
+	if (SlotMode) {
+		if (aiSlot >= 0 && aiSlot < (int)SlotDefs.size()) slotName = SlotDefs[aiSlot].Name;
+		const std::vector<std::string> slotNames = SlotPresetNames(Config, FeatureNVR, Status.Weather, CurrentTarget.Name, slotName);
+		extra.insert(extra.end(), slotNames.begin(), slotNames.end());
+	}
+	return Resolve(Config, FeatureNVR, CurrentTarget.Name, CurrentTarget.Interior, extra, slotName);
+}
+
+/*
+* Writes only the keys whose resolved value the new preset content changes (slot A or B), so menu edits and blends of
+* other keys are left alone. A key no preset sets any more goes back to the user's own value.
+*/
+void LocationManager::ReplaceNvrPreset(Preset& aPreset, const IniFile& aIni) {
+	typedef std::unordered_map<std::string, const ResolvedValue*> ValueMap;
+	auto map = [](const Resolution& aRes) {
+		ValueMap m;
+		if (aRes.valid) for (const ResolvedValue& v : aRes.values) m[Lower(v.section + ":" + v.key)] = &v;
+		return m;
+	};
+	auto find = [](const ValueMap& aMap, const std::string& asId) {
+		auto it = aMap.find(asId);
+		return it == aMap.end() ? nullptr : it->second;
+	};
+
+	const Resolution oldA = ResolveNvrNow(SlotA), oldB = ResolveNvrNow(SlotB);
+	aPreset.ini = aIni;
+	const Resolution newA = ResolveNvrNow(SlotA), newB = ResolveNvrNow(SlotB);
+
+	const ValueMap before[2] = { map(oldA), map(oldB) }, after[2] = { map(newA), map(newB) };
+	std::unordered_set<std::string> changed;
+	for (int i = 0; i < 2; i++) {
+		for (const auto& kv : after[i]) {
+			const ResolvedValue* was = find(before[i], kv.first);
+			if (!was || was->value != kv.second->value) changed.insert(kv.first);
+		}
+		for (const auto& kv : before[i]) if (!after[i].count(kv.first)) changed.insert(kv.first);
+	}
+	if (changed.empty()) return;
+
+	NoteExtras(newA);
+	NoteExtras(newB);
+	const bool unsaved = TheSettingManager->hasUnsavedChanges;
+	unsigned count = 0;
+	for (const std::string& id : changed) {
+		ResolvedValue own;	// the user's value, for a cache no preset sets the key in
+		auto owned = ExtraOwned.find(id);
+		if (owned != ExtraOwned.end()) { own.section = owned->second.Section; own.key = owned->second.Key; own.value = owned->second.Value; }
+		const ResolvedValue* a = find(after[0], id);
+		const ResolvedValue* b = find(after[1], id);
+		if (!a && owned != ExtraOwned.end()) a = &own;
+		if (!b && owned != ExtraOwned.end()) b = &own;
+		if (!a) a = b;
+		if (!b) b = a;
+		if (!a) continue;	// no value anywhere: it stays as it is
+
+		NotePresetKey(a->section, a->key);
+		const int type = TheSettingManager->GetSettingType(a->section.c_str(), a->key.c_str());
+		float value, valueB;
+		if (type == SettingManager::Configuration::NodeType::String) count += ApplyStringSetting(a->section, a->key, a->value);
+		else if (type >= 0 && ParseValue(a->value, value)) {
+			DropFromBlend(id);
+			if (SlotMode && type == SettingManager::Configuration::NodeType::Float) {
+				if (!ParseValue(b->value, valueB)) valueB = value;
+				auto it = SlotIndex.find(id);
+				if (it == SlotIndex.end()) {
+					SlotKey k = {};
+					k.Section = a->section;
+					k.Key = a->key;
+					it = SlotIndex.emplace(id, SlotKeys.size()).first;
+					SlotKeys.push_back(k);
+				}
+				SlotKey& k = SlotKeys[it->second];
+				k.OldA = k.NewA = value;
+				k.OldB = k.NewB = valueB;
+				k.Held = false;
+				value = k.Written = k.Snap = Lerp(value, valueB, TimeT);
+			}
+			if (TheSettingManager->GetSettingF(a->section.c_str(), a->key.c_str()) != value) {
+				TheSettingManager->SetSettingF(a->section.c_str(), a->key.c_str(), value);	// one rebuild per frame (FlushPendingReload)
+				count++;
+			}
+		}
+		// the key is the user's again (time slots keep it: other slots may still need it)
+		if (!SlotMode && !after[0].count(id)) ExtraOwned.erase(id);
+	}
+	TheSettingManager->hasUnsavedChanges = unsaved;	// preset values are not an edit of the settings file
+	Status.Features[FeatureNVR] = newA;
+	Status.Applied[FeatureNVR] = newA.valid;
+	if (!SlotMode) LastStack[FeatureNVR] = newA.stack;
+}
+
+void LocationManager::ReplacePreset(Preset& aPreset, int aiFeature, const IniFile& aIni) {
+	// no applied location to update (loading, Locations off): only the loaded copy changes
+	if (!Active() || !CurrentTarget.Form || CurrentTarget.Form != LastTarget || HookTarget) { aPreset.ini = aIni; return; }
+	if (aiFeature == FeatureNVR) { ReplaceNvrPreset(aPreset, aIni); return; }
+
+	const Feature feature = (Feature)aiFeature;
+	auto values = [&]() {
+		std::string out;
+		const Resolution r = Resolve(Config, feature, CurrentTarget.Name, CurrentTarget.Interior);
+		if (r.valid) for (const ResolvedValue& v : r.values) out += v.section + ":" + v.key + "=" + v.value + "\n";
+		return out;
+	};
+	const std::string before = values();
+	aPreset.ini = aIni;
+	if (values() == before) return;
+
+	TESObjectCELL* cell = Player ? Player->parentCell : nullptr;
+	const bool blending = Blending;
+	Blending = false;	// write the new values now
+	HaveLastStack[feature] = false;
+	if (feature == FeatureLighting && cell && TargetForm(cell) == LastTarget) {
+		RestoreLighting();	// seed again from the cell, so a removed key shows what is below
+		ApplyLighting(cell, CurrentTarget, true);
+		memcpy(ImgFrom, ImgTo, sizeof(ImgFrom));
+		memcpy(TmplFrom, TmplTo, sizeof(TmplFrom));
+		RefreshPending = true;
+	}
+	else if (feature == FeatureFog) {
+		ApplyFog(CurrentTarget, true);
+		memcpy(FogFrom, FogTo, sizeof(FogFrom));
+	}
+	else if (feature == FeatureGameSettings) ApplyGameSettings(CurrentTarget);
+	Blending = blending;
+}
+
 /* ---------------------------------------------------------------- time slots (Phase 3) and weather x time (Phase 4) */
 
 bool LocationManager::SlotModeWanted(const Target& aTarget) {
@@ -1010,7 +1200,8 @@ void LocationManager::SnapshotSlots() {
 	SnapValid = SlotMode && !SlotKeys.empty();
 	SnapSteady = SnapValid && !Blending;
 	if (!SnapValid) return;
-	for (SlotKey& k : SlotKeys) k.Snap = SlotEval(k.OldA, k.OldB, k.NewA, k.NewB, TimeT, Blending ? BlendT : 1.0f);
+	for (SlotKey& k : SlotKeys) k.Snap = k.Held ? TheSettingManager->GetSettingF(k.Section.c_str(), k.Key.c_str())
+		: SlotEval(k.OldA, k.OldB, k.NewA, k.NewB, TimeT, Blending ? BlendT : 1.0f);
 }
 
 /*
@@ -1086,7 +1277,7 @@ void LocationManager::StartSlotTrack() {
 			k.Section = v.section;
 			k.Key = v.key;
 			auto p = prev.find(id);
-			if (p != prev.end() && follow) { k.OldA = p->second.NewA; k.OldB = p->second.NewB; }
+			if (p != prev.end() && follow && !p->second.Held) { k.OldA = p->second.NewA; k.OldB = p->second.NewB; }
 			else if (p != prev.end()) k.OldA = k.OldB = p->second.Snap;
 			else k.OldA = k.OldB = TheSettingManager->GetSettingF(v.section.c_str(), v.key.c_str());
 			k.Written = k.Snap = Lerp(k.OldA, k.OldB, t);
@@ -1193,6 +1384,7 @@ void LocationManager::UpdateSlots(float afDt, bool abBlendEnded) {
 void LocationManager::WriteSlotValues(bool abForce) {
 	const float bt = Blending ? BlendT : 1.0f;
 	for (SlotKey& k : SlotKeys) {
+		if (k.Held) continue;
 		float v = SlotEval(k.OldA, k.OldB, k.NewA, k.NewB, TimeT, bt);
 		float scale = fabsf(v) > 1.0f ? fabsf(v) : 1.0f;
 		if (!abForce && fabsf(v - k.Written) <= 1e-5f * scale) continue;
@@ -1438,6 +1630,11 @@ void LocationManager::NoteMenuEdit(const char* asSection, const char* asKey) {
 	e.Value = LiveText(e.Section, e.Key, type);
 	e.Target = EditTarget(asSection, asKey);
 	PendingEdits[Lower(e.Target + "|" + e.Section + ":" + e.Key)] = e;
+	// The edit wins over a running blend and the time slot track until the presets are applied again.
+	const std::string id = Lower(e.Section + ":" + e.Key);
+	DropFromBlend(id);
+	auto slot = SlotIndex.find(id);
+	if (slot != SlotIndex.end()) SlotKeys[slot->second].Held = true;
 }
 
 std::string LocationManager::SaveDestination() const {

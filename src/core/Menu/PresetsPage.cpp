@@ -5,9 +5,11 @@
 #include "MenuWidgets.h"
 #include "../Locations/IniDocument.h"
 #include "LocationsWindow.h"
+#include "MenuUI.h"
 #include "../../../lib/imgui/imgui.h"
 #include <map>
 #include <set>
+#include <cfloat>
 #include <algorithm>
 #include <cmath>
 
@@ -48,6 +50,7 @@ namespace {
 	bool							gOpenNew = false;
 	bool							gOpenDelete = false;
 	bool							gAddOpen = false;
+	bool							gEditing = false;	// an NVR preset is open: the settings window's sidebar and pages edit it
 	char							gAddSection[64] = {};
 	char							gAddKey[64] = {};
 	char							gAddValue[128] = {};
@@ -67,6 +70,7 @@ namespace {
 
 	void Select(const std::string& path, const std::string& label, int feature, const std::string& preset) {
 		gSel.path = path; gSel.label = label; gSel.feature = feature; gSel.preset = preset;
+		gEditing = feature == FeatureNVR && !preset.empty();	// NVR presets open in the settings pages
 		gAddSection[0] = gAddKey[0] = gAddValue[0] = 0;
 	}
 
@@ -94,8 +98,12 @@ namespace {
 		if (!f.doc.Save(f.path, &err)) { SetStatus("Save failed: " + err, true); return; }
 		f.orig = f.doc;
 		f.missing = false;
-		ReloadConfig();
-		SetStatus("Saved " + FileName(f.path) + " and reloaded the presets.", false);
+		// a preset's values are on already; Settings.ini and the feature files need the presets read again
+		if (Data().LocCommitPreview(f.path, f.doc.Text())) SetStatus("Saved " + FileName(f.path) + ".", false);
+		else {
+			ReloadConfig();
+			SetStatus("Saved " + FileName(f.path) + " and reloaded the presets.", false);
+		}
 		Logger::Log("[Presets] saved %s", f.path.c_str());
 	}
 
@@ -276,43 +284,6 @@ namespace {
 		return true;
 	}
 
-	// "Add NVR settings": the menu's Shaders sections (Shaders.<effect>.<group>), searchable by section and key names.
-	struct PickSection { std::string full, label, blob; };
-	std::vector<PickSection>	gPickSections;
-	bool						gPickOpen = false;
-	char						gPickFilter[64] = {};
-	std::string					gPickSel;			// full section path
-	std::vector<MenuNode>		gPickKeys;			// its keys, menu order
-	std::set<std::string>		gPickChecked;		// lowercase keys
-
-	void BuildPickSections() {
-		if (!gPickSections.empty()) return;
-		std::vector<std::string> effects;
-		Data().MenuSections(effects, "Shaders");
-		for (const std::string& e : effects) {
-			std::vector<std::string> groups;
-			Data().MenuSections(groups, ("Shaders." + e).c_str());
-			for (const std::string& g : groups) {
-				PickSection ps;
-				ps.full = "Shaders." + e + "." + g;
-				std::vector<MenuNode> keys;
-				Data().MenuSettings(keys, ps.full);
-				if (keys.empty()) continue;
-				ps.label = e + " / " + g;
-				ps.blob = Lower(ps.full);
-				for (const MenuNode& n : keys) ps.blob += " " + Lower(n.Key);
-				gPickSections.push_back(std::move(ps));
-			}
-		}
-	}
-
-	void PickSelect(const std::string& full) {
-		gPickSel = full;
-		gPickChecked.clear();
-		gPickKeys.clear();
-		if (!full.empty()) Data().MenuSettings(gPickKeys, full);
-	}
-
 	// Adds the keys of an NVR menu section with their live values, in menu order (only = lowercase key names, null = all).
 	// Keys already in the file stay as they are; keys the Performance preset sets are skipped (presets cannot change them).
 	int AddNvrKeys(IniDocument& doc, const std::string& section, const std::set<std::string>* only, int* skipped) {
@@ -327,81 +298,6 @@ namespace {
 			added++;
 		}
 		return added;
-	}
-
-	void AddPicked(OpenFile& f, bool all) {
-		int skipped = 0;
-		const int added = AddNvrKeys(f.doc, gPickSel, all ? nullptr : &gPickChecked, &skipped);
-		gPickChecked.clear();
-		std::string m = "Added " + std::to_string(added) + (added == 1 ? " key" : " keys") + " to [" + gPickSel + "] with their current values";
-		if (skipped) m += " (" + std::to_string(skipped) + " skipped: set by the Performance preset)";
-		SetStatus(m + ". Save to apply.", false);
-	}
-
-	void DrawPicker(OpenFile& f) {
-		const ImGuiStyle& style = ImGui::GetStyle();
-		const float s = MenuBackend::Scale();
-		ImGui::Spacing();
-		ImGui::SetNextItemWidth(-FLT_MIN);
-		ImGui::InputTextWithHint("##pf", "search NVR settings (effect, group or key name)", gPickFilter, sizeof(gPickFilter));
-		const std::string filter = Lower(gPickFilter);
-		std::set<std::string> fileSections;
-		for (const std::string& x : f.doc.Sections()) fileSections.insert(Lower(x));
-		const float h = 300.0f * s;
-		if (!ImGui::BeginTable("##pick", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) return;
-		ImGui::TableSetupColumn("sections", ImGuiTableColumnFlags_WidthStretch, 0.42f);
-		ImGui::TableSetupColumn("keys", ImGuiTableColumnFlags_WidthStretch, 0.58f);
-		ImGui::TableNextRow();
-
-		ImGui::TableNextColumn();
-		ImGui::BeginChild("##ps", ImVec2(0, h), ImGuiChildFlags_None);
-		int shown = 0;
-		for (const PickSection& ps : gPickSections) {
-			if (!filter.empty() && ps.blob.find(filter) == std::string::npos) continue;
-			shown++;
-			const bool inFile = fileSections.count(Lower(ps.full)) > 0;
-			ImGui::PushID(ps.full.c_str());
-			const float x0 = ImGui::GetCursorPosX();
-			ImGui::SetNextItemAllowOverlap();
-			if (ImGui::Selectable("##s", gPickSel == ps.full)) PickSelect(ps.full);
-			ImGui::SameLine(x0 + style.ItemSpacing.x * 0.5f);
-			if (inFile) ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Accent());
-			if (MenuWidgets::Ellipsized(ps.label)) Tip(ps.full);
-			if (inFile) ImGui::PopStyleColor();
-			ImGui::PopID();
-		}
-		if (!shown) Muted("Nothing matches.");
-		ImGui::EndChild();
-
-		ImGui::TableNextColumn();
-		const float btnH = ImGui::GetFrameHeightWithSpacing();
-		ImGui::BeginChild("##pk", ImVec2(0, h - btnH), ImGuiChildFlags_None);
-		if (gPickSel.empty()) Muted("Pick a section on the left. Sections already in this preset are in the accent colour.");
-		for (const MenuNode& n : gPickKeys) {
-			ImGui::PushID(n.Key);
-			const bool present = f.doc.Get(gPickSel, n.Key) != nullptr;
-			const bool over = !present && Data().IsPresetOverridden(n.Section, n.Key);
-			bool c = present || gPickChecked.count(Lower(n.Key)) > 0;
-			ImGui::BeginDisabled(present || over);
-			if (MenuWidgets::Checkbox(n.Key, &c)) { if (c) gPickChecked.insert(Lower(n.Key)); else gPickChecked.erase(Lower(n.Key)); }
-			ImGui::EndDisabled();
-			if (!n.Description.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) Tip(n.Description);
-			ImGui::SameLine();
-			ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
-			MenuWidgets::Ellipsized(present ? std::string("in the file") : over ? std::string("set by the Performance preset") : "= " + LiveText(n));
-			ImGui::PopStyleColor();
-			ImGui::PopID();
-		}
-		ImGui::EndChild();
-		ImGui::BeginDisabled(gPickSel.empty() || gPickChecked.empty());
-		if (MenuWidgets::Button(("Add selected (" + std::to_string(gPickChecked.size()) + ")").c_str())) AddPicked(f, false);
-		ImGui::EndDisabled();
-		ImGui::SameLine();
-		ImGui::BeginDisabled(gPickSel.empty());
-		if (MenuWidgets::Button("Add whole section")) AddPicked(f, true);
-		ImGui::EndDisabled();
-		Tip("Adds every key of the section that is not in the file yet, with its current value.");
-		ImGui::EndTable();
 	}
 
 	/* ------------------------------------------------------------ left pane */
@@ -501,6 +397,21 @@ namespace {
 		}
 	}
 
+	void DuplicatePreset(const LocationConfig& cfg) {
+		const FeatureConfig& fc = cfg.Features[gFeature];
+		std::string name = gSel.preset + " copy";
+		for (int n = 2; cfg.PresetExists((Feature)gFeature, name); n++) name = gSel.preset + " copy " + std::to_string(n);
+		auto it = fc.Presets.find(Lower(gSel.preset));
+		if (it != fc.Presets.end()) CreatePreset(cfg, gFeature, name, &it->second);
+	}
+
+	std::vector<const Preset*> SortedPresets(const FeatureConfig& fc) {
+		std::vector<const Preset*> list;
+		for (const auto& kv : fc.Presets) list.push_back(&kv.second);
+		std::sort(list.begin(), list.end(), [](const Preset* a, const Preset* b) { return Lower(a->name) < Lower(b->name); });
+		return list;
+	}
+
 	void DrawLeft(const LocationConfig& cfg) {
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const float pad = style.FramePadding.x + 2.0f;
@@ -525,9 +436,7 @@ namespace {
 		const std::string filter = Lower(gFilter);
 
 		const Resolution& r = Data().LocStatus().Features[gFeature];
-		std::vector<const Preset*> list;
-		for (const auto& kv : fc.Presets) list.push_back(&kv.second);
-		std::sort(list.begin(), list.end(), [](const Preset* a, const Preset* b) { return Lower(a->name) < Lower(b->name); });
+		const std::vector<const Preset*> list = SortedPresets(fc);
 
 		ImGui::BeginChild("##plist", ImVec2(0, -(ImGui::GetFrameHeight() + style.ItemSpacing.y)), ImGuiChildFlags_Borders);
 		const float badgeW = MenuWidgets::BadgeWidth("default");
@@ -568,13 +477,7 @@ namespace {
 		const bool enabled[3] = { true, havePreset, havePreset };
 		switch (MenuWidgets::ToolbarButtons(labels, 3, enabled)) {
 		case 0: gNewName[0] = 0; gNewFrom = 0; gOpenNew = true; break;
-		case 1: {
-			std::string name = gSel.preset + " copy";
-			for (int n = 2; cfg.PresetExists((Feature)gFeature, name); n++) name = gSel.preset + " copy " + std::to_string(n);
-			auto it = fc.Presets.find(Lower(gSel.preset));
-			if (it != fc.Presets.end()) CreatePreset(cfg, gFeature, name, &it->second);
-			break;
-		}
+		case 1: DuplicatePreset(cfg); break;
 		case 2: gOpenDelete = true; break;
 		}
 		DrawModals(cfg, list);
@@ -705,13 +608,9 @@ namespace {
 
 		// Add NVR settings / Add section row
 		ImGui::Separator();
-		if (nvr) {
-			if (MenuWidgets::Button(gPickOpen ? "Close NVR settings" : "Add NVR settings...")) { gPickOpen = !gPickOpen; if (gPickOpen) { BuildPickSections(); gAddSectionOpen = false; } }
-			Tip("Pick an NVR effect section and add its settings to this preset with their current values.");
-			if (!gAddSectionOpen) ImGui::SameLine();
-		}
 		if (!gAddSectionOpen) {
 			if (MenuWidgets::Button("Add section...")) { gAddSectionOpen = true; gAddKeyIn.clear(); gAddSection[0] = gAddKey[0] = gAddValue[0] = 0; }
+			Tip("Add a section and key by name (for keys no page shows).");
 		}
 		else {
 			const float avail = ImGui::GetContentRegionAvail().x;
@@ -731,7 +630,6 @@ namespace {
 			ImGui::SameLine();
 			if (MenuWidgets::Button("Cancel", ImVec2(bw, 0))) gAddSectionOpen = false;
 		}
-		if (nvr && gPickOpen) DrawPicker(f);
 		ImGui::EndChild();
 	}
 
@@ -832,6 +730,11 @@ namespace {
 
 	/* ------------------------------------------------------------ right pane */
 
+	void DrawNotActive(const std::string& path) {
+		if (!gSel.preset.empty() && !Data().LocPresetActive(path))
+			Muted("This preset is not active here; force its weather/location to see changes.");
+	}
+
 	void DrawRight(const LocationConfig& cfg) {
 		if (gSel.path.empty()) { Muted("Pick a preset or a file on the left."); return; }
 		OpenFile& f = Open(gSel.path);
@@ -855,10 +758,10 @@ namespace {
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MenuTheme::AccentHover());
 		if (MenuWidgets::Button("Save", ImVec2(btnW, 0))) SaveFile(f);
 		ImGui::PopStyleColor(2);
-		Tip("Write this file, then reload the presets so the change shows in the current location.");
+		Tip("Write this file. Preset values are in the game already; Settings.ini and feature files are read again.");
 		ImGui::SameLine();
 		if (MenuWidgets::Button("Revert", ImVec2(btnW, 0))) RevertFile(f);
-		Tip("Throw away unsaved edits to this file.");
+		Tip("Throw away unsaved edits to this file; the game goes back to the file's values.");
 		ImGui::EndDisabled();
 
 		ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
@@ -866,6 +769,7 @@ namespace {
 		ImGui::PopStyleColor();
 		Tip(f.path + "\n\nEdits go to the mod that provides the file; new files go to MO2's overwrite folder.");
 		if (f.missing) ImGui::TextColored(MenuTheme::Warning(), "The file does not exist (Save creates it).");
+		DrawNotActive(f.path);
 		MenuWidgets::StatusLine(gStatus, gStatusError);
 
 		const bool havePreset = !gSel.preset.empty() && gSel.feature >= 0;
@@ -880,6 +784,67 @@ namespace {
 
 		if (gSubTab == 1 && havePreset) DrawUsedBy(cfg);
 		else DrawValues(f);
+	}
+}
+
+namespace {
+	void DrawEditor(const LocationConfig& cfg) {
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const float s = MenuBackend::Scale();
+		OpenFile& f = Open(gSel.path);
+		const bool dirty = f.Dirty();
+		gFeature = FeatureNVR;
+
+		if (MenuWidgets::Button("< Presets")) { gEditing = false; return; }
+		Tip("Back to the list of preset types and presets. Unsaved edits are kept while the game runs.");
+
+		// right end: Duplicate, Delete, unsaved marker, Save, Revert
+		const float pad = style.FramePadding.x * 2.0f + 20.0f * s;
+		const float dupW = ImGui::CalcTextSize("Duplicate").x + pad, delW = ImGui::CalcTextSize("Delete").x + pad;
+		const float saveW = std::max(ImGui::CalcTextSize("Revert").x, ImGui::CalcTextSize("Save").x) + pad;
+		const char* unsavedText = "Unsaved changes";
+		const float right = dupW + delW + saveW * 2.0f + style.ItemSpacing.x * 4.0f + (dirty ? ImGui::CalcTextSize(unsavedText).x + style.ItemSpacing.x : 0.0f);
+		const float tabsW = ImGui::CalcTextSize("SettingsUsed by").x + style.FramePadding.x * 4.0f + 60.0f * s;
+
+		ImGui::SameLine(0.0f, 16.0f * s);
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushFont(MenuBackend::FontSemiBold());
+		const float nameW = std::min(ImGui::CalcTextSize(gSel.label.c_str()).x + 1.0f, std::max(60.0f * s, ImGui::GetContentRegionAvail().x - right - tabsW));
+		MenuWidgets::Ellipsized(gSel.label, nameW);
+		ImGui::PopFont();
+		Tip(f.path + "\n\nEdits go to the mod that provides the file; new files go to MO2's overwrite folder.");
+		ImGui::SameLine(0.0f, 16.0f * s);
+		if (MenuWidgets::TabButton("Settings", gSubTab == 0)) gSubTab = 0;
+		ImGui::SameLine();
+		if (MenuWidgets::TabButton("Used by", gSubTab == 1)) gSubTab = 1;
+
+		ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - right));
+		bool duplicate = false;
+		if (MenuWidgets::Button("Duplicate", ImVec2(dupW, 0))) duplicate = true;
+		ImGui::SameLine();
+		if (MenuWidgets::Button("Delete", ImVec2(delW, 0))) gOpenDelete = true;
+		ImGui::SameLine();
+		if (dirty) { ImGui::AlignTextToFramePadding(); ImGui::TextColored(MenuTheme::Warning(), "%s", unsavedText); ImGui::SameLine(); }
+		ImGui::BeginDisabled(!dirty);
+		ImGui::PushStyleColor(ImGuiCol_Button, MenuTheme::AccentDim());
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, MenuTheme::AccentHover());
+		if (MenuWidgets::Button("Save", ImVec2(saveW, 0))) SaveFile(f);
+		ImGui::PopStyleColor(2);
+		Tip("Write this file. Preset values are in the game already; Settings.ini and feature files are read again.");
+		ImGui::SameLine();
+		if (MenuWidgets::Button("Revert", ImVec2(saveW, 0))) RevertFile(f);
+		Tip("Throw away unsaved edits to this file; the game goes back to the file's values.");
+		ImGui::EndDisabled();
+
+		if (f.missing) ImGui::TextColored(MenuTheme::Warning(), "The file does not exist (Save creates it).");
+		DrawNotActive(f.path);
+		MenuWidgets::StatusLine(gStatus, gStatusError);
+
+		if (gSubTab == 1) DrawUsedBy(cfg);
+		else MenuUI::DrawPresetBody(f.doc, [&f] { DrawValues(f); });
+
+		DrawModals(cfg, SortedPresets(cfg.Features[FeatureNVR]));
+		if (duplicate) DuplicatePreset(cfg);	// last: it reloads the files, which replaces cfg's contents
 	}
 }
 
@@ -905,6 +870,19 @@ void OpenFile(const std::string& path, const std::string& label, int feature, co
 	gSubTab = 0;
 }
 
+void PushPreviews() {
+	for (auto& kv : gOpen) {
+		auto& f = kv.second;
+		if (f.Dirty()) Data().LocPreviewPreset(f.path, f.doc.Text());
+		else Data().LocEndPreview(f.path);
+	}
+}
+
+void DiscardEdits() {
+	gOpen.clear();
+	gStatus.clear();
+}
+
 int UnsavedCount() {
 	int n = 0;
 	for (auto& kv : gOpen) if (kv.second.Dirty()) n++;
@@ -920,6 +898,11 @@ void Draw() {
 	const LocationConfig& cfg = Data().LocConfig();
 	const float s = MenuBackend::Scale();
 	const ImGuiStyle& style = ImGui::GetStyle();
+
+	if (gEditing && gSel.feature == FeatureNVR && !gSel.preset.empty() && cfg.Features[FeatureNVR].Active()) {
+		DrawEditor(cfg);
+		return;
+	}
 
 	const ImVec2 avail = ImGui::GetContentRegionAvail();
 	const float maxLeft = std::max(160.0f, std::min(520.0f * s, avail.x * 0.55f));
@@ -976,7 +959,7 @@ namespace {
 		return ok;
 	}
 
-	// Creates Weather_<current weather>.ini (refuses if it exists), adds two sections through the picker path, changes one bool,
+	// Creates Weather_<current weather>.ini (refuses if it exists), adds two sections with their current values, changes one bool,
 	// int and float through the typed path, saves (the save reloads the presets).
 	bool DevRun(std::vector<std::string>& lines) {
 		const LocationConfig& cfg = Data().LocConfig();
@@ -1051,7 +1034,6 @@ namespace {
 		}
 		gOpen.erase(Lower(gDevPath));
 		gSel = Selection();
-		gPickOpen = false;
 		ReloadConfig();
 		lines.push_back((ok ? "deleted " : "could not delete ") + gDevPath);
 		gDevPath.clear();
@@ -1065,12 +1047,10 @@ bool DevTest(const std::string& mode, std::vector<std::string>& lines) {
 	if (mode == "run") return DevRun(lines);
 	if (mode == "check") return DevCheck(lines);
 	if (mode == "cleanup") return DevCleanup(lines);
-	if (mode == "show" || mode == "showempty") {	// the page as a user sees it: the test preset selected, the picker open on clouds
+	if (mode == "show" || mode == "showempty") {	// the page as a user sees it: the test preset open on the clouds page
 		if (gDevPath.empty()) { lines.push_back("run first"); return false; }
 		OpenFile(gDevPath, FileName(gDevPath), FeatureNVR, FileName(gDevPath).substr(0, FileName(gDevPath).size() - 4));
-		gPickOpen = true;
-		BuildPickSections();
-		PickSelect(mode == "show" ? "Shaders.VolumetricClouds.Main" : "");
+		MenuUI::SelectPresetPage(mode == "show" ? "Shaders.VolumetricClouds" : "@FileKeys");
 		LocationsWindow::ShowTab(0);
 		Data().OpenLocationsWindow();
 		return true;

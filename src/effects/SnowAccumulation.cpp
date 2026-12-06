@@ -146,7 +146,7 @@ void SnowAccumulationEffect::UpdateConstants() {
 		else if (snow && level < 1.0f) Constants.SnowAccumulationAnimator.Start(increaseRate * (1.0f - level), 1);	// and keeps building
 		Logger::Log("SnowAccumulation: game time jump (%s %.2f h), cover set to %.2f (%s)", TimeJump.forward > 0.0f ? "forwards" : "backwards or first frame", TimeJump.forward, level, snow ? "snowing" : "not snowing");
 		if (Sand.Enabled) {	// the sand likewise (a sandstorm now: piled up over the skipped hours)
-			if (TimeJump.forward > 0.0f) sandAmount += storm > 0.0f ? TimeJump.forward / Sand.Increase : -TimeJump.forward / Sand.Decrease;
+			if (TimeJump.forward > 0.0f) sandAmount += storm > 0.0f ? TimeJump.forward / Sand.Increase : -TimeJump.forward * (TheShaderManager->GameState.isRainy ? Sand.RainWash : 1.0f) / Sand.Decrease;
 			else sandAmount = storm > 0.0f ? 1.0f : 0.0f;
 			sandAmount = std::clamp(sandAmount, 0.0f, 1.0f);
 		}
@@ -318,7 +318,7 @@ void SnowAccumulationEffect::UpdateSettings(){
 	Depth.TrailSteps = std::clamp(TheSettingManager->GetSettingI(depth, "TrailSteps"), 4, 16);
 	Depth.TrailRim = std::clamp(TheSettingManager->GetSettingF(depth, "TrailRim"), 0.0f, 1.0f);
 	Depth.TrailDebug = TheSettingManager->GetSettingI(depth, "TrailDebug") != 0;
-	Depth.Debug = std::clamp(TheSettingManager->GetSettingI(depth, "Debug"), 0, 2);
+	Depth.Debug = std::clamp(TheSettingManager->GetSettingI(depth, "Debug"), 0, 3);
 	if (Depth.Enabled && !wasOn) refillNext = true;	// switched on: start from the global amount
 
 	const char* sand = "Shaders.SandAccumulation.Main";

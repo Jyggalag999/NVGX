@@ -1,8 +1,6 @@
 #define WaitForDebugger 0
-#define HookDevice 0
 
 #include "../src/NewVegas/Hooks/Hooks.h"
-#include "../src/core/Device/Hook.h"
 #include "../src/core/Occlusion/Occlusion.h"
 #include "../src/core/Menu/MenuInput.h"
 #include "../src/core/StormAudio.h"
@@ -186,9 +184,6 @@ extern "C" {
 	#if WaitForDebugger
 		while (!IsDebuggerPresent()) Sleep(10);
 	#endif
-#endif
-#if HookDevice
-		AttachDeviceHooks();
 #endif
 
 		Logger::Initialize("NVGX.log");

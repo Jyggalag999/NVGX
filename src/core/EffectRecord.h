@@ -17,6 +17,8 @@ public:
 	virtual void			Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface, UINT techniqueIndex, bool ClearRenderTarget, IDirect3DSurface9* SourceBuffer);
 	void					ClearSampler(const char* TextureName, size_t Length);
 	void					DisposeEffect();
+	HRESULT					BeginEffect(UINT* Passes);	// Effect->Begin / End for every NVR effect pass loop
+	HRESULT					EndEffect();
 	bool					LoadEffect();
 
 	bool 					IsLoaded();

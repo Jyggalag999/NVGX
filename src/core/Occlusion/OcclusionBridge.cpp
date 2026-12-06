@@ -24,6 +24,7 @@ namespace {
 		c.culling = I(kMain, "Culling", 1, 0, 1) != 0;
 		c.toggleKey = I(kMain, "ToggleKey", d.toggleKey, 0, 255);
 		c.animThrottle = I(kMain, "AnimThrottle", 0, 0, 1) != 0;
+		c.governor = I(kMain, "Governor", 0, 0, 1) != 0;
 		c.maxQueries = I(kMain, "MaxQueriesPerFrame", d.maxQueries, 0, 4000);
 		c.maxAnswerAge = I(kMain, "MaxAnswerAge", d.maxAnswerAge, 1, 12);
 

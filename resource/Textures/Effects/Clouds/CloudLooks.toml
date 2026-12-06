@@ -1,7 +1,7 @@
 # Cloud looks library (read once at start; see VolumetricClouds.cpp). Textures: Maps\*.dds, Shapes\<set>\CloudShape.dds + CloudDetail.dds, Cirrus\*.dds.
-# All of them are made by tools\CloudNoise\cloud_noise.cpp (cloud_noise --library <folder>): the 16 weather maps, the shape sets billow / soft / crisp
-# and the cirrus textures. LookQuality 1 reads Maps4K\ and Shapes4K\ (optional download, same names) first.
-# The maps are made for WeatherTile 4 (a look's WeatherTile multiplies the Main WeatherSize, 30000 m): cells then come out as big as the old 512 map's.
+# tools\CloudNoise\cloud_noise.cpp makes the shape sets billow / soft / crisp, the cirrus textures and the weather maps (cloud_noise --library <folder>),
+# except sat_*.dds, which are built from satellite scenes (tools\CloudSat). LookQuality 1 reads Maps4K\ and Shapes4K\ (optional download, same names) first.
+# The maps are made for WeatherTile 4 (a look's WeatherTile multiplies the Main WeatherSize, 22000 m): cells then come out as big as the old 512 map's.
 #
 # Keys (all optional):
 #   WeatherMap   file in Maps\            ShapeSet  billow | soft | crisp (empty = the default textures = billow)
@@ -35,29 +35,6 @@ Base = 1.1
 Thickness = 1.2
 CumulusShape = 0.3
 
-[Look.sparse_puffs]            # a few small puffs, lots of blue
-MidStrength = 0.8
-MidBands = 0.8
-WeatherMap = "sparse_puffs_a.dds"
-ShapeSet = "billow"
-WeatherTile = 4.0
-ShapeSize = 0.8
-Thickness = 0.7
-CumulusShape = 0.2
-Cirrus = "streaks"
-CirrusDensity = 0.8
-
-[Look.lone_clouds]             # widely spaced soft clouds, high
-MidStrength = 0.9
-MidBands = 0.2
-WeatherMap = "sparse_puffs_b.dds"
-ShapeSet = "soft"
-WeatherTile = 3.0
-ShapeSize = 1.2
-Base = 1.2
-Thickness = 0.8
-Cirrus = "wisps"
-
 [Look.streets]                 # rows of cumulus along the wind
 WeatherMap = "streets_a.dds"
 ShapeSet = "billow"
@@ -76,29 +53,6 @@ Thickness = 1.0
 ShapeSize = 1.3
 Cirrus = "streaks"
 CirrusDensity = 0.7
-
-[Look.bands]                   # wide diagonal bands with clear sky between
-WeatherMap = "bands_a.dds"
-ShapeSet = "soft"
-WeatherTile = 5.0
-Thickness = 0.9
-Density = 1.1
-Cirrus = "streaks"
-
-[Look.clusters]                # groups of clouds with gaps
-WeatherMap = "clusters_a.dds"
-ShapeSet = "billow"
-WeatherTile = 4.0
-ShapeSize = 1.2
-Thickness = 1.2
-
-[Look.heaped_clusters]         # big crisp heaps in groups
-WeatherMap = "clusters_b.dds"
-ShapeSet = "crisp"
-WeatherTile = 6.0
-ShapeSize = 0.9
-Thickness = 1.3
-Density = 1.1
 
 [Look.broken_a]                # wide holes, bigger billows
 WeatherMap = "broken_a.dds"
@@ -140,32 +94,6 @@ Darkness = 0.4
 WeatherTint = 1.2
 Tint = [0.94, 0.96, 1.0]
 
-[Look.towers]                  # few tall storm towers, near-black bases (40-70 sRGB at noon) with lighter tops
-WeatherMap = "towers_a.dds"
-ShapeSet = "crisp"
-WeatherTile = 5.0
-Base = 0.9
-Thickness = 1.9
-Density = 1.4
-CumulusShape = 0.3
-TypeBias = 0.3
-Darkness = 0.9
-WeatherTint = 1.3
-Tint = [0.84, 0.9, 1.0]
-
-[Look.mackerel]                # a high rippled deck
-MidStrength = 1.0
-MidAltitude = 6000
-MidBands = 1.0
-WeatherMap = "mackerel_a.dds"
-ShapeSet = "soft"
-WeatherTile = 4.0
-Base = 1.5
-Thickness = 0.5
-ShapeSize = 0.6
-Cirrus = "mackerel"
-CirrusDensity = 0.8
-
 [Look.frontal_edge]            # one side of the sky cloudy, the other clear
 MidStrength = 0.7
 MidBands = 0.6
@@ -177,11 +105,31 @@ TypeBias = -0.1
 Cirrus = "streaks"
 CirrusDensity = 1.0
 
+[Look.sat_cumulus_a]           # fair-weather cumulus placed as in a satellite scene (NASA MODIS)
+MidStrength = 0.5
+MidBands = 0.4
+WeatherMap = "sat_cumulus_a.dds"
+ShapeSet = "billow"
+WeatherTile = 8.0
+Thickness = 0.9
+CumulusShape = 0.2
+Cirrus = "wisps"
+CirrusDensity = 0.5
+
+[Look.sat_cumulus_b]           # bigger heaps placed as in a satellite scene (NASA MODIS)
+WeatherMap = "sat_cumulus_b.dds"
+ShapeSet = "billow"
+WeatherTile = 6.0
+ShapeSize = 1.5
+Base = 1.1
+Thickness = 1.2
+CumulusShape = 0.3
+
 [Pools]                        # by weather type (shuffle bag per weather: every look shows once per cycle, so no look repeats before the others have shown)
-Pleasant = ["fair_cumulus", "big_puffs", "sparse_puffs", "lone_clouds", "streets", "fine_streets", "mackerel", "frontal_edge"]
-Cloudy   = ["broken_a", "broken_big", "bands", "clusters", "heaped_clusters", "fine_streets", "mackerel", "frontal_edge", "towers"]
-Rainy    = ["overcast_low", "overcast_soft"]      # towers (isolated storm cells with a clear sky between) is not a rain deck: Cloudy pool
+Pleasant = ["fair_cumulus", "sat_cumulus_a", "big_puffs", "sat_cumulus_b", "streets", "fine_streets", "frontal_edge"]
+Cloudy   = ["broken_a", "broken_big", "sat_cumulus_a", "sat_cumulus_b", "fine_streets", "frontal_edge"]
+Rainy    = ["overcast_low", "overcast_soft"]
 Snow     = ["overcast_soft", "broken_a", "broken_big"]
 
 # [Weather."NVWastelandClear"]  # by editor id (or form id, e.g. "0015E8D5"): replaces the type pool
-# Pool = ["fair_cumulus", "sparse_puffs"]
+# Pool = ["fair_cumulus", "sat_cumulus_a"]

@@ -47,7 +47,7 @@ float4x4 TESR_CloudsReflectInvVP;    // the water reflection camera's clip space
 float4x4 TESR_CloudsHistoryViewProj; // the view-projection the cloud history was drawn with
 float4 TESR_CloudsReflectData;       // x: strength in the reflection, yz: its size (texels), w: the depth of the far plane
 float4 TESR_CloudsTint;        // xyz: the weather's cloud colour now (linear, brightness 1), w: WeatherTint 0..1
-float4 TESR_CloudsBlend;       // x: cloud look fade 0..1 (0: only look A's textures are sampled), y: 1 when the two looks' shape sets differ
+float4 TESR_CloudsBlend;       // x: cloud look fade 0..1 (0: only look A's textures are sampled), y: 1 when the two looks' shapes differ, zw: 1 / look B's shape and weather map tile
 float4 TESR_CloudsCirrus;      // x: cirrus density of look A (0 = no cirrus), y: of look B, z: altitude (m), w: texture tile (m)
 float4 TESR_CloudsMid;         // mid layer: x strength (0 = none), y altitude (m), z tile (m), w bands 0..1
 float4 TESR_CloudsMid2;        // x: share of the mid layer in the cloud shadows, y: 1 = debug (the mid layer alone), z: MarchSpacing
@@ -130,7 +130,7 @@ float CloudDensity(float3 p, float h, float lod, bool cheap) {
 	// A look fade is running: the weather map of the look fading in too (a branch on a constant: free when not fading)
 	// (the test uses the map's own alpha, 1 in every map: a branch on a pure constant takes a boolean register, and ps_3_0 has too few for the unrolled marches)
 	float blend = TESR_CloudsBlend.x * weather.a;
-	[branch] if (blend > 0.0) weather = lerp(weather, tex2Dlod(TESR_CloudWeatherB, float4(p.xy / WeatherTile, 0.0, 0.0)), TESR_CloudsBlend.x);
+	[branch] if (blend > 0.0) weather = lerp(weather, tex2Dlod(TESR_CloudWeatherB, float4(p.xy * TESR_CloudsBlend.w, 0.0, 0.0)), TESR_CloudsBlend.x);
 	// Rain overhead: while it rains (or snows) the weather map is filled in around the player (full inside 2.5 km, fading out by 6 km),
 	// so the rain always falls from cloud and the sky right above is never a gap. p carries the wind offset: so does the player's spot.
 	// No branch (too few boolean registers in the unrolled marches): 0 when it does not rain.
@@ -141,9 +141,10 @@ float CloudDensity(float3 p, float h, float lod, bool cheap) {
 	if (local <= 0.0) return 0.0;
 	// Turbulence: the shape is read through a slow, large distortion, so the noise's cells do not line up into rows
 	float3 s = p / ShapeTile;
-	s += (tex3Dlod(TESR_NoiseVolume, float4(s * 0.5, lod)).rga - 0.5) * (0.15 * TESR_CloudsLook.z * lerp(1.0, 0.4, Cumulus));
+	float3 twist = (tex3Dlod(TESR_NoiseVolume, float4(s * 0.5, lod)).rga - 0.5) * (0.15 * TESR_CloudsLook.z * lerp(1.0, 0.4, Cumulus));
+	s += twist;
 	float shape = tex3Dlod(TESR_CloudShape, float4(s, lod + TESR_CloudsLook.y)).r;
-	[branch] if (blend * TESR_CloudsBlend.y > 0.0) shape = lerp(shape, tex3Dlod(TESR_CloudShapeB, float4(s, lod + TESR_CloudsLook.y)).r, TESR_CloudsBlend.x);
+	[branch] if (blend * TESR_CloudsBlend.y > 0.0) shape = lerp(shape, tex3Dlod(TESR_CloudShapeB, float4(p * TESR_CloudsBlend.z + twist, lod + TESR_CloudsLook.y)).r, TESR_CloudsBlend.x);
 	float base = saturate(Remap(shape * HeightProfile(h, type), 1.0 - local, 1.0, 0.0, 1.0)) * local;
 	// CumulusShape: the base stays flat and crisp but the cloud needs a stronger core the higher it goes, so it narrows
 	// as it rises into rounded domes. (Worked out always and blended: ps_3_0's bool registers are scarce.)

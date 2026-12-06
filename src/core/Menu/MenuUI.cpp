@@ -5,6 +5,7 @@
 #include "MenuWidgets.h"
 #include "PresetsPage.h"
 #include "LocationsWindow.h"
+#include "../Locations/IniDocument.h"
 #include "../OurFeatures.h"
 #include "../../../lib/imgui/imgui.h"
 #include <set>
@@ -46,6 +47,8 @@ namespace {
 		ConfigNode	node;
 		bool		hasDefault = false;
 		bool		preset = false;	// value comes from the Performance preset: shown, not editable
+		bool		inPreset = false;	// preset editor: the INI sets this key (else the row shows the value in the game now)
+		std::string	live;			// preset editor: the value in the game now
 		std::string	def;
 		char		text[80] = {};	// edit buffer for string settings
 	};
@@ -76,7 +79,8 @@ namespace {
 	constexpr const char* kStyle = "@Style";
 	constexpr const char* kSun = "@Sun";	// Sun page: the sun disk and god ray colour (Sky.Main SunDiskForce keys)
 	constexpr const char* kKeybinds = "@Keybinds";
-	constexpr const char* kOur = "@OurFeatures";	// "New features" overview page (the toml page OurFeatures.Main opens it too)
+	constexpr const char* kFileKeys = "@FileKeys";	// preset editor: every key of the INI as text (add / remove any key)
+	constexpr const char* kToggles = "OurFeatures.Main.Toggles";	// on/off keys without a section of their own: shown on their effect's page
 	constexpr const char* kSkyColors = "@SkyColors";	// Sky colours page (Shaders.SkyColors: presets own the weather colours)
 	constexpr const char* kWeather = "@Weather";	// Weather page; a "Weathers.<id>" selection shows on it too
 
@@ -107,6 +111,15 @@ namespace {
 	bool						gStockNow = false;			// Compat.OriginalBehaviour, refreshed with the shader cache
 
 	struct ClickMemory { ImGuiID id = 0; double time = -10; float startValue = 0; } gClick;
+
+	// Preset editor: the same sidebar and pages, reading and writing a preset INI instead of the settings (DrawPresetBody).
+	Locations::IniDocument*		gPreset = nullptr;			// set only while the preset editor is being drawn
+	const void*					gPresetDoc = nullptr;		// the file shown last
+	std::string					gPresetSelected;			// its page (the settings window keeps its own gSelected)
+	std::string					gPresetText;				// the INI text the model was built from
+	std::string					gPresetForced;				// SelectPresetPage: the page to open the next file on
+	bool						gModelIsPreset = false;
+	char						gPresetSearch[64] = {};
 
 	// ------------------------------------------------------------------ helpers
 
@@ -147,23 +160,47 @@ namespace {
 	bool GetDefaultValue(const ConfigNode& node, std::string& out, bool preset = false) { return Data().DefaultValue(node, preset, out); }
 
 	bool IsChanged(const Cell& c) {
+		if (gPreset) return c.present && c.inPreset;	// the dot marks what the preset sets
 		if (!c.present || !c.hasDefault) return false;
 		if (c.node.Type == NodeType::String) return c.def != c.node.Value;
 		const double a = atof(c.node.Value), b = atof(c.def.c_str());
 		return fabs(a - b) > 1e-5 * std::max(1.0, fabs(b));
 	}
 
-	// Writes a new value into the settings. LoadSettings runs once per frame afterwards (gNeedLoad).
+	bool ParseBool(const std::string& v) {
+		const std::string l = Lower(v);
+		return l == "true" || l == "yes" || l == "on" || atof(l.c_str()) != 0.0;
+	}
+
+	// The text a preset INI gets: bool true/false, int %d, float %.6g, text as it is.
+	std::string PresetValue(unsigned type, const std::string& value) {
+		char t[64];
+		if (type == NodeType::Boolean) return ParseBool(value) ? "true" : "false";
+		if (type == NodeType::Integer) snprintf(t, sizeof(t), "%d", (int)floor(atof(value.c_str()) + 0.5));
+		else if (type == NodeType::Float) snprintf(t, sizeof(t), "%.6g", atof(value.c_str()));
+		else return value;
+		return t;
+	}
+
+	// Writes a new value into the settings (preset editor: into the INI). LoadSettings runs once per frame afterwards (gNeedLoad).
 	void Commit(Cell& c, const std::string& value) {
 		ConfigNode n = c.node;
 		strncpy(n.Value, value.c_str(), sizeof(n.Value) - 1);
 		n.Value[sizeof(n.Value) - 1] = 0;
+		if (gPreset) {
+			gPreset->Set(n.Section, n.Key, PresetValue(n.Type, n.Value));
+			c.inPreset = true;
+			strcpy(c.node.Value, n.Value);
+			strncpy(c.text, n.Value, sizeof(c.text) - 1);
+			return;
+		}
+		bool live = false;	// a drag writes every tick: most numbers need no full reload
 		if (c.preset) Data().SetPresetSetting(n);
-		else Data().SetSetting(n);
+		else if (!(live = Data().SetLiveSetting(n))) Data().SetSetting(n);
 		if (!strcmp(n.Key, "Quality") || !strcmp(n.Key, "PerformancePreset")) gModelDirty = true; // some sections appear or hide with the quality level
 		strcpy(c.node.Value, n.Value);
 		strncpy(c.text, n.Value, sizeof(c.text) - 1);
-		gNeedLoad = true;
+		if (!live) gNeedLoad = true;
 	}
 
 	std::string FormatNumber(double v, bool isInt) {
@@ -178,9 +215,9 @@ namespace {
 		return it != gShaderEnabled.end() && it->second;
 	}
 
-	// The effects of the New features page are forced off by Compat.OriginalBehaviour: their switches show that instead of looking on.
+	// The features we added are forced off by Compat.OriginalBehaviour: their switches show that instead of looking on.
 	bool IsStockForced(const std::string& name) {
-		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither" };
+		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither", "Aurora", "FantasySky", "SunGlare" };
 		if (!gStockNow) return false;
 		for (const char* n : names) if (name == n) return true;
 		return false;
@@ -208,6 +245,24 @@ namespace {
 		for (auto& row : t.rows)
 			for (Cell& c : row)
 				if (c.present) c.hasDefault = GetDefaultValue(c.node, c.def, c.preset);
+	}
+
+	Cell MakeCell(const MenuNode& node) {
+		Cell cell;
+		cell.present = true;
+		cell.node = node;
+		cell.preset = Data().IsPresetOverridden(cell.node.Section, cell.node.Key);
+		if (gPreset) {
+			cell.live = cell.node.Value;
+			if (const std::string* v = gPreset->Get(cell.node.Section, cell.node.Key)) {
+				cell.inPreset = true;
+				const std::string shown = cell.node.Type == NodeType::Boolean ? std::string(ParseBool(*v) ? "1" : "0") : *v;
+				strncpy(cell.node.Value, shown.c_str(), sizeof(cell.node.Value) - 1);
+				cell.node.Value[sizeof(cell.node.Value) - 1] = 0;
+			}
+		}
+		strncpy(cell.text, cell.node.Value, sizeof(cell.text) - 1);
+		return cell;
 	}
 
 	// sections = (display name, full section path). Sections with identical keys share one table.
@@ -241,13 +296,7 @@ namespace {
 			t.rows.resize(t.keys.size());
 			for (size_t k = 0; k < t.keys.size(); k++) {
 				t.rows[k].resize(g.names.size());
-				for (size_t c = 0; c < g.names.size(); c++) {
-					Cell& cell = t.rows[k][c];
-					cell.present = true;
-					cell.node = g.lists[c][k];
-					cell.preset = Data().IsPresetOverridden(cell.node.Section, cell.node.Key);
-					strncpy(cell.text, cell.node.Value, sizeof(cell.text) - 1);
-				}
+				for (size_t c = 0; c < g.names.size(); c++) t.rows[k][c] = MakeCell(g.lists[c][k]);
 			}
 			FillDefaults(t);
 			for (const auto& row : t.rows) for (const Cell& c : row) t.anyPreset = t.anyPreset || c.preset;
@@ -283,6 +332,27 @@ namespace {
 		m.tables = std::move(split);
 	}
 
+	// The switches of features that have no section of their own, on the page of the effect they belong to.
+	void AddToggleTable(Model& m, const std::string& path) {
+		Table t;
+		t.title = "Switches";
+		t.cols = { "Switches" };
+		int n;
+		const OurFeatures::Feature* f = OurFeatures::Table(n);
+		for (int i = 0; i < n; i++) {
+			const OurFeatures::KeyRef& k = f[i].keys[0];
+			if (path != f[i].page || strcmp(k.section, kToggles)) continue;
+			MenuNode node;
+			if (!Data().FillNode(node, k.section, k.key)) continue;
+			t.keys.push_back(node.Key);
+			t.rows.push_back({ MakeCell(node) });
+		}
+		if (t.keys.empty()) return;
+		FillDefaults(t);
+		for (const auto& row : t.rows) for (const Cell& c : row) t.anyPreset = t.anyPreset || c.preset;
+		m.tables.insert(m.tables.begin(), std::move(t));
+	}
+
 	void BuildItemModel(const std::string& path) {
 		gModel = Model();
 		gModel.path = path;
@@ -297,6 +367,7 @@ namespace {
 		}
 		AddTables(gModel, secs);
 		if (path == "Shaders.Sandstorm") SplitSandstormTable(gModel);
+		AddToggleTable(gModel, path);
 
 		if (IsShaderPath(path)) {
 			ConfigNode status;
@@ -338,37 +409,28 @@ namespace {
 			std::vector<std::string> items;
 			Data().MenuSections(items, cat.c_str());
 			for (const std::string& i : items) {
-				if (cat == "Shaders" && i == "SkyColors") continue;	// no effect behind it (no switch): its page is Sky colours (New features, Look)
+				if (cat == "Shaders" && i == "SkyColors") { c.items.push_back({ kSkyColors, i, false, false }); continue; }	// its own page, no effect to switch
 				c.items.push_back({ cat + "." + i, i, cat == "Shaders" && i != "StormAudio" && i != "SandAccumulation", cat == "Weathers" });	// no effect of their own to switch (sound only; sand is drawn by SnowAccumulation)
 			}
 			gCategories.push_back(std::move(c));
 		}
 
-		// "New features": the toml category OurFeatures only holds the on/off keys of features that had none; its menu entry is
-		// the Overview page, placed right after Shaders.
-		auto ours = std::find_if(gCategories.begin(), gCategories.end(), [](const Category& c) { return c.name == "OurFeatures"; });
-		if (ours != gCategories.end()) {
-			Category c;
-			c.name = "New features";
-			c.items.push_back({ kOur, "Overview", false, false });
-			gCategories.erase(ours);
-			auto after = std::find_if(gCategories.begin(), gCategories.end(), [](const Category& x) { return x.name == "Shaders"; });
-			gCategories.insert(after == gCategories.end() ? gCategories.end() : after + 1, std::move(c));
-		}
+		// The toml category OurFeatures only holds switches shown on their effects' pages: no sidebar entry.
+		gCategories.erase(std::remove_if(gCategories.begin(), gCategories.end(), [](const Category& c) { return c.name == "OurFeatures"; }), gCategories.end());
 
 		// Search index over the defaults (names only, no value lookups).
 		std::vector<std::pair<std::string, std::string>> idx;
 		Data().SearchIndex(idx);
 		for (auto& e : idx) {
-			if (e.first == "OurFeatures.Main") continue;	// replaced by the Overview entry below
-			gSearchIndex.push_back({ e.first, e.second });
+			if (e.first.compare(0, 11, "OurFeatures") == 0) continue;
+			gSearchIndex.push_back({ e.first == "Shaders.SkyColors" ? std::string(kSkyColors) : e.first, e.second });
 		}
 		{
-			std::string blob = "overview|stock nvr|new features|";
 			int n;
-			const OurFeatures::Feature* t = OurFeatures::Table(n);
-			for (int i = 0; i < n; i++) blob += Lower(t[i].name) + "|" + Lower(t[i].keys[0].key) + "|";
-			gSearchIndex.push_back({ kOur, blob });
+			const OurFeatures::Feature* f = OurFeatures::Table(n);
+			for (int i = 0; i < n; i++)
+				for (SearchEntry& s : gSearchIndex)
+					if (s.path == f[i].page) s.blob += "|" + Lower(f[i].name) + "|" + Lower(f[i].keys[0].key);
 		}
 
 		RefreshShaderCache();
@@ -482,7 +544,7 @@ namespace {
 	void DrawCell(Cell& c, const std::string& id, bool readOnly, bool badgeSlot) {
 		ImGui::PushID(id.c_str());
 		const ImGuiStyle& style = ImGui::GetStyle();
-		const float resetW = ImGui::CalcTextSize("Reset").x + style.FramePadding.x * 2.0f;
+		const float resetW = ImGui::CalcTextSize(gPreset ? "Remove" : "Reset").x + style.FramePadding.x * 2.0f;
 		const float badgeW = MenuWidgets::BadgeWidth("PRESET");
 		const float x0 = ImGui::GetCursorPosX();
 		const float availW = ImGui::GetContentRegionAvail().x;
@@ -495,7 +557,10 @@ namespace {
 			ImGui::SameLine();
 		}
 
-		ImGui::BeginDisabled(readOnly);
+		const bool locked = readOnly || (gPreset && c.preset);	// presets cannot change what the Performance preset sets
+		const bool faded = gPreset && !c.inPreset;
+		if (faded) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
+		ImGui::BeginDisabled(locked);
 		switch (c.node.Type) {
 		case NodeType::Boolean: {
 			bool b = atoi(c.node.Value) != 0;
@@ -513,11 +578,33 @@ namespace {
 			break;
 		}
 		ImGui::EndDisabled();
+		if (faded) ImGui::PopStyleVar();
+		if (gPreset) {
+			std::string tip = c.preset ? std::string("Set by the Performance preset: location presets cannot change it.")
+				: c.inPreset ? std::string("Set by this preset. In the game now: ") + PresetValue(c.node.Type, c.live)
+				: std::string("Not in this preset (this is the value in the game now). Change it to add it.");
+			if (!c.node.Description.empty()) tip += "\n\n" + c.node.Description;
+			Tip(tip);
+			ImGui::SameLine();
+			ImGui::SetCursorPosX(x0 + availW - resetW);	// not SameLine(x): inside a table that adds the column offset twice
+			if (c.preset) ImGui::Dummy(ImVec2(resetW, 0));
+			else if (c.inPreset) {
+				if (MenuWidgets::Button("Remove", ImVec2(resetW, 0))) { gPreset->Remove(c.node.Section, c.node.Key); gEditId.clear(); }
+				Tip("Take this setting out of the preset.");
+			}
+			else {
+				if (MenuWidgets::Button("Add", ImVec2(resetW, 0))) Commit(c, c.node.Value);
+				Tip("Add this setting to the preset with the value shown.");
+			}
+			ImGui::PopID();
+			return;
+		}
 		Tip(c.preset ? std::string("Value used while the Performance preset is on. Edits change the preset's value; Reset goes back to the preset default.\n\n") + c.node.Description : c.node.Description);
 
 		// The Reset slot sits at the right edge of the column and is always reserved, so controls start at the
 		// same x in every row and nothing jumps when a row changes.
-		ImGui::SameLine(x0 + availW - resetW);
+		ImGui::SameLine();
+		ImGui::SetCursorPosX(x0 + availW - resetW);	// not SameLine(x): inside a table that adds the column offset twice
 		if (!readOnly && IsChanged(c)) {
 			if (MenuWidgets::Button("Reset", ImVec2(resetW, 0))) {
 				if (c.preset) {
@@ -538,6 +625,17 @@ namespace {
 		ImGui::PopID();
 	}
 
+	bool NeedsRestart(const char* section, const char* key) {
+		int n;
+		const OurFeatures::Feature* f = OurFeatures::Table(n);
+		for (int i = 0; i < n; i++) {
+			if (!f[i].restart) continue;
+			for (const OurFeatures::KeyRef& k : f[i].keys)
+				if (k.section && !strcmp(k.section, section) && !strcmp(k.key, key)) return true;
+		}
+		return false;
+	}
+
 	void DrawTable(Table& t, int tableIndex, bool readOnly) {
 		if (!t.title.empty()) ImGui::SeparatorText(t.title.c_str());
 
@@ -554,7 +652,7 @@ namespace {
 		for (const std::string& k : t.keys) keyW = std::max(keyW, ImGui::CalcTextSize(k.c_str()).x);
 		const float labelW = std::min(std::max(keyW + dot + pad, total * 0.30f), total * 0.50f);
 		// Value columns: never narrower than 170*scale; when they do not fit the table scrolls sideways.
-		const float overhead = ImGui::CalcTextSize("Reset").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x * 2.0f + pad
+		const float overhead = ImGui::CalcTextSize(gPreset ? "Remove" : "Reset").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x * 2.0f + pad
 			+ (t.anyPreset ? MenuWidgets::BadgeWidth("PRESET") + style.ItemSpacing.x : 0.0f);
 		bool anyNumber = false;
 		for (const auto& row : t.rows) for (const Cell& c : row) anyNumber = anyNumber || (c.present && c.node.Type != NodeType::Boolean);
@@ -582,6 +680,8 @@ namespace {
 		if (multi) MenuWidgets::TableHeadersRow();
 
 		for (size_t k = 0; k < t.keys.size(); k++) {
+			if (gSelected == "Shaders.Tonemapping" && t.keys[k] == "TonemappingMode") continue;	// shown as named pickers at the top (DrawTonemapModes)
+			if ((gSelected == "Shaders.FantasySky" && t.keys[k] == "Style") || (gSelected == "Shaders.Aurora" && t.keys[k] == "Colors")) continue;	// DrawNamedChoices
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
 
@@ -598,16 +698,16 @@ namespace {
 				ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(p.x + dot * 0.4f, p.y + ImGui::GetFrameHeight() * 0.5f), dot * 0.28f, ImGui::GetColorU32(MenuTheme::Accent()));
 			}
 			ImGui::Indent(dot);
-			// "new" badge: this setting belongs to one of the new features (not stock NVR). No origin shown in the menu (credits live in the docs).
-			const OurFeatures::Feature* ours = nullptr;
-			for (const Cell& c : t.rows[k]) if (c.present) { ours = OurFeatures::FindByKey(c.node.Section, c.node.Key); break; }
-			const float badgeSpace = ours ? MenuWidgets::BadgeWidth("new") + style.ItemSpacing.x : 0.0f;
+			// "restart" badge: the on/off switch of a feature that only changes at startup.
+			bool restart = false;
+			for (const Cell& c : t.rows[k]) if (c.present) { restart = NeedsRestart(c.node.Section, c.node.Key); break; }
+			const float badgeSpace = restart ? MenuWidgets::BadgeWidth("restart") + style.ItemSpacing.x : 0.0f;
 			const bool cut = MenuWidgets::Ellipsized(t.keys[k], ImGui::GetContentRegionAvail().x - badgeSpace);
 			Tip(cut ? t.keys[k] + (desc.empty() ? "" : "\n\n" + desc) : desc);
-			if (ours) {
+			if (restart) {
 				ImGui::SameLine();
-				MenuWidgets::Badge("new");
-				Tip(std::string("Not stock NVR: ") + ours->name + ". It has its own switch on the New features page.");
+				MenuWidgets::Badge("restart", true);
+				Tip("Changing this needs a restart of the game.");
 			}
 			ImGui::Unindent(dot);
 
@@ -730,27 +830,101 @@ namespace {
 		ImGui::Spacing();
 	}
 
+	// one number setting shown as a list of names; label null = the tonemapper's per-column labels
+	void DrawNamedKey(const char* name, const char* const* kModes, int count, const char* title) {
+		for (Table& t : gModel.tables) {
+			const auto key = std::find(t.keys.begin(), t.keys.end(), std::string(name));
+			if (key == t.keys.end()) continue;
+			std::vector<Cell>& row = t.rows[key - t.keys.begin()];
+			for (size_t c = 0; c < row.size() && c < t.cols.size(); c++) {
+				Cell& cell = row[c];
+				const std::string& col = t.cols[c];
+				if (!cell.present || (!title && col == "Night")) continue;
+				const char* label = title ? title : col == "Main" ? "Tonemapper (exteriors)" : col == "Interiors" ? "Tonemapper (interiors)" : col.c_str();
+				const int v = (int)floor(atof(cell.node.Value) + 0.5);
+				const bool known = v >= 0 && v < count;
+				ImGui::PushID(("tmmode" + col).c_str());
+				ImGui::AlignTextToFramePadding();
+				ImGui::TextUnformatted(label);
+				ImGui::SameLine(ImGui::GetFontSize() * 11.0f);
+				ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+				ImGui::BeginDisabled(gModel.readOnly || (gPreset && cell.preset));
+				if (ImGui::BeginCombo("##mode", known ? kModes[v] : "(unknown mode)")) {
+					for (int i = 0; i < count; i++)
+						if (ImGui::Selectable(kModes[i], i == v)) Commit(cell, std::to_string(i));
+					ImGui::EndCombo();
+				}
+				ImGui::EndDisabled();
+				Tip(cell.node.Description);
+				if (!gPreset && !gModel.readOnly && IsChanged(cell)) {
+					ImGui::SameLine();
+					const int d = (int)floor(atof(cell.def.c_str()) + 0.5);
+					if (MenuWidgets::Button("Reset")) Commit(cell, cell.def);
+					Tip(std::string("Back to the default: ") + (d >= 0 && d < count ? kModes[d] : cell.def.c_str()));
+				}
+				ImGui::PopID();
+			}
+		}
+	}
+
+	// Tonemapping page: the tonemapper as named pickers under the page title, instead of a 0-11 number in the table.
+	// Only Main (exteriors, day and night) and Interiors are read by Tonemapping.cpp; Night's mode is unused, so it is not shown.
+	void DrawTonemapModes() {
+		static const char* const kModes[] = { "None (vanilla, for DXVK HDR)", "VT Lottes", "NVR Lottes", "Reinhard", "Reinhard Jodie",
+			"ACES Filmic", "ACES Fitted", "Uncharted 2", "Uchimura (GT)", "AgX", "DICE", "PBR Neutral" };
+		DrawNamedKey("TonemappingMode", kModes, (int)(sizeof(kModes) / sizeof(kModes[0])), nullptr);
+	}
+
+	// Sky effects: their style and colour set by name. The order is FantasyStyles (FantasySky.cpp) and AuroraSets (Aurora.cpp).
+	void DrawNamedChoices() {
+		static const char* const kStyles[] = { "Nebulae (your two colours)", "Galaxy core", "Violet void", "Ember storm", "Frozen light", "Radiation" };
+		static const char* const kColors[] = { "Custom (your colours)", "Classic green", "Red storm", "Violet", "Ice blue", "Radioactive", "Shifting" };
+		if (gSelected == "Shaders.FantasySky") DrawNamedKey("Style", kStyles, 6, "Sky style");
+		if (gSelected == "Shaders.Aurora") DrawNamedKey("Colors", kColors, 7, "Colours");
+	}
+
+
 	void DrawItem() {
 		if (gModelDirty || gModel.path != gSelected) BuildItemModel(gSelected);
 
 		const bool shader = IsShaderPath(gSelected) && gSelected != "Shaders.StormAudio" && gSelected != "Shaders.SandAccumulation";
 		const std::string name = gSelected.substr(gSelected.find('.') + 1);
 
-		if (!gWeatherReturn.empty() && gSelected == gWeatherShortcut) {
+		if (!gPreset && !gWeatherReturn.empty() && gSelected == gWeatherShortcut) {
 			const bool toWeather = IsWeatherPath(gWeatherReturn);
 			const std::string label = toWeather ? "< Back to " + gWeatherReturn.substr(9) : std::string("< Back to Weather");
 			if (MenuWidgets::Button(label.c_str())) { const std::string back = gWeatherReturn; Select(back); return; }
 			Tip("Back to the Weather page, to save these values to the weather's preset.");
 		}
 		DrawPageTitle(name.c_str());
-		if (shader) {
+		if (NeedsRestart((gSelected + ".Status").c_str(), "Enabled")) {
+			ImGui::SameLine();
+			MenuWidgets::Badge("restart", true);
+			Tip("Switching this effect needs a restart of the game.");
+		}
+		if (shader && gPreset) {
+			const std::string section = gSelected + ".Status";
+			const std::string* v = gPreset->Get(section, "Enabled");
+			const bool had = v != nullptr;
+			bool on = had ? ParseBool(*v) : IsShaderEnabledCached(name);
+			const float removeW = ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			ImGui::SameLine(ImGui::GetContentRegionMax().x - MenuWidgets::ToggleSwitchWidth() - (had ? removeW + ImGui::GetStyle().ItemSpacing.x : 0.0f));
+			if (ToggleSwitch("##enable", &on)) gPreset->Set(section, "Enabled", on ? "true" : "false");
+			Tip(had ? "This preset turns the effect on or off." : "The preset leaves the switch alone (shown: the game now). Click to make the preset set it.");
+			if (had) {
+				ImGui::SameLine();
+				if (MenuWidgets::Button("Remove", ImVec2(removeW, 0))) gPreset->Remove(section, "Enabled");
+				Tip("Take the on/off switch out of the preset.");
+			}
+		}
+		else if (shader) {
 			ImGui::SameLine(ImGui::GetContentRegionMax().x - MenuWidgets::ToggleSwitchWidth());
 			const bool forced = IsStockForced(name);
 			bool on = IsShaderEnabledCached(name) && !forced;
 			ImGui::BeginDisabled(forced);
 			if (ToggleSwitch("##enable", &on)) SwitchShader(name);
 			ImGui::EndDisabled();
-			Tip(forced ? "Forced off by the Stock NVR switch (New features page)." : "Turn this effect on or off");
+			Tip(forced ? "Forced off by Compat.OriginalBehaviour (Main > Main)." : "Turn this effect on or off");
 		}
 		if (!gModel.description.empty()) {
 			ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
@@ -761,9 +935,21 @@ namespace {
 		}
 		if (gSelected == "Shaders.VolumetricClouds" && VolumetricCloudsSkyTexConflict())
 			ImGui::TextColored(MenuTheme::Warning(), "Another mod's SKYTEX shader wins (it has no TESR_CloudsHide), so the game's flat clouds are hidden by culling their layers. Remove that file in MO2 or put NVR above it.");
-		if (gSelected == "Shaders.Lut") DrawLutTools();
-		if (gSelected == "Shaders.VolumetricClouds") DrawCloudLooks();
-		if (gSelected == "Shaders.Lightning") DrawLightningTools();
+		if (!gPreset) {	// these act on the game now, not on a file
+			if (gSelected == "Shaders.Lut") DrawLutTools();
+			if (gSelected == "Shaders.VolumetricClouds") DrawCloudLooks();
+			if (gSelected == "Shaders.Lightning") DrawLightningTools();
+		}
+		DrawNamedChoices();
+		if (gSelected == "Shaders.Tonemapping") DrawTonemapModes();
+		else if (!gModel.tables.empty()) {
+			if (MenuWidgets::Button("Add all on this page")) {
+				for (Table& table : gModel.tables)
+					for (auto& row : table.rows)
+						for (Cell& c : row) if (c.present && !c.inPreset && !c.preset) Commit(c, c.node.Value);
+			}
+			Tip("Puts every setting below that is not in the preset yet into it, with the value shown.");
+		}
 
 		ImGui::Spacing();
 		ImGui::BeginChild("##scroll", ImVec2(0, 0), ImGuiChildFlags_None);
@@ -1255,9 +1441,22 @@ namespace {
 	std::string gSkyMsg;
 	bool gSkyMsgError = false;
 
+	// A number as the page shows it: the preset's value when it sets the key, else the game's.
+	float ValueF(const char* section, const char* key) {
+		if (gPreset) if (const std::string* v = gPreset->Get(section, key)) return ParseBool(*v) && atof(v->c_str()) == 0.0 ? 1.0f : (float)atof(v->c_str());
+		return Data().SettingF(section, key);
+	}
+
+	void SetBoolValue(const char* section, const char* key, bool value) {
+		if (gPreset) { gPreset->Set(section, key, value ? "true" : "false"); return; }
+		Data().SetBool(section, key, value);
+		gNeedLoad = true;
+	}
+
 	void SetSkyValue(const char* section, const char* key, const std::string& value) {
 		ConfigNode n;
 		if (!Data().FillNode(n, section, key)) return;
+		if (gPreset) { gPreset->Set(section, key, PresetValue(n.Type, value)); return; }
 		strncpy(n.Value, value.c_str(), sizeof(n.Value) - 1);
 		n.Value[sizeof(n.Value) - 1] = 0;
 		Data().SetSetting(n);
@@ -1267,18 +1466,26 @@ namespace {
 	// One colour row: the three 0-255 keys <prefix>R/G/B of a section.
 	void SkyColorRow(const char* section, const std::string& prefix, const char* label, const char* tip, float labelW) {
 		const std::string r = prefix + "R", g = prefix + "G", b = prefix + "B";
-		float col[3] = { Data().SettingF(section, r.c_str()) / 255.0f, Data().SettingF(section, g.c_str()) / 255.0f, Data().SettingF(section, b.c_str()) / 255.0f };
+		float col[3] = { ValueF(section, r.c_str()) / 255.0f, ValueF(section, g.c_str()) / 255.0f, ValueF(section, b.c_str()) / 255.0f };
+		const bool had = gPreset && (gPreset->Get(section, r) || gPreset->Get(section, g) || gPreset->Get(section, b));
+		const float removeW = gPreset ? ImGui::CalcTextSize("Remove").x + ImGui::GetStyle().FramePadding.x * 2.0f : 0.0f;
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted(label);
 		Tip(tip);
 		ImGui::SameLine(labelW);
-		ImGui::SetNextItemWidth(-1);
+		ImGui::SetNextItemWidth(gPreset ? -(removeW + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
 		ImGui::PushID(prefix.c_str());
 		if (ImGui::ColorEdit3("##c", col, ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_InputRGB | ImGuiColorEditFlags_Uint8)) {
 			SetSkyValue(section, r.c_str(), std::to_string((int)(col[0] * 255.0f + 0.5f)));
 			SetSkyValue(section, g.c_str(), std::to_string((int)(col[1] * 255.0f + 0.5f)));
 			SetSkyValue(section, b.c_str(), std::to_string((int)(col[2] * 255.0f + 0.5f)));
 		}
+		if (had) {
+			ImGui::SameLine();
+			if (MenuWidgets::Button("Remove", ImVec2(removeW, 0))) { gPreset->Remove(section, r); gPreset->Remove(section, g); gPreset->Remove(section, b); }
+			Tip("Take this colour out of the preset.");
+		}
+		else if (gPreset) { ImGui::SameLine(); ImGui::Dummy(ImVec2(removeW, 0)); }
 		ImGui::PopID();
 	}
 
@@ -1324,7 +1531,7 @@ namespace {
 		const float labelW = 190.0f * MenuBackend::Scale();
 
 		ImGui::SeparatorText("Lightning colours");
-		int mode = (int)Data().SettingF(section, "Mode");
+		int mode = (int)ValueF(section, "Mode");
 		if (mode < 0 || mode > 2) mode = 0;
 		ImGui::SetNextItemWidth(260.0f * MenuBackend::Scale());
 		if (ImGui::Combo("Mode##lcolour", &mode, modes, 3)) set("Mode", (float)mode);
@@ -1351,7 +1558,7 @@ namespace {
 		for (int i = 0; i < 4; i++) {
 			const std::string n = std::to_string(i + 1);
 			SkyColorRow(section, "Colour" + n, ("Colour " + n).c_str(), "A colour a strike can take. The brightness of the strike comes from the settings, not from how dark the colour is.", labelW);
-			float weight = Data().SettingF(section, ("Weight" + n).c_str());
+			float weight = ValueF(section, ("Weight" + n).c_str());
 			ImGui::AlignTextToFramePadding();
 			ImGui::TextUnformatted(("Weight " + n).c_str());
 			ImGui::SameLine(labelW);
@@ -1359,7 +1566,7 @@ namespace {
 			if (ImGui::SliderFloat(("##lweight" + n).c_str(), &weight, 0.0f, 10.0f, "%.1f")) set("Weight" + n, weight);
 			Tip("How often this colour is picked compared with the others. 0 leaves it out.");
 		}
-		float variation = Data().SettingF(section, "Variation");
+		float variation = ValueF(section, "Variation");
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted("Variation");
 		ImGui::SameLine(labelW);
@@ -1368,7 +1575,7 @@ namespace {
 		Tip("Random shift of the colour for each strike.");
 		ImGui::EndDisabled();
 		ImGui::BeginDisabled(mode == 0);
-		float coreTint = Data().SettingF(section, "CoreTint");
+		float coreTint = ValueF(section, "CoreTint");
 		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted("Core tint");
 		ImGui::SameLine(labelW);
@@ -1391,8 +1598,8 @@ namespace {
 		ImGui::PopStyleColor();
 		ImGui::Spacing();
 
-		bool useWeather = Data().SettingF(kSkyMain, "UseWeatherColours") != 0.0f;
-		if (ToggleSwitch("##useweather", &useWeather)) { Data().SetBool(kSkyMain, "UseWeatherColours", useWeather); gNeedLoad = true; }
+		bool useWeather = ValueF(kSkyMain, "UseWeatherColours") != 0.0f;
+		if (ToggleSwitch("##useweather", &useWeather)) SetBoolValue(kSkyMain, "UseWeatherColours", useWeather);
 		Tip("On (default): colours come from the weather, stock picture, nothing is changed. Off: from the tables below. Empty tables are filled from the current weather the first time they are used, so turning this off looks the same until you edit a colour.");
 		ImGui::SameLine();
 		ImGui::AlignTextToFramePadding();
@@ -1404,7 +1611,7 @@ namespace {
 		const float labelW = 190.0f * MenuBackend::Scale();
 		ImGui::BeginDisabled(useWeather);
 		{
-			float strength = Data().SettingF(kSkyMain, "Strength");
+			float strength = ValueF(kSkyMain, "Strength");
 			ImGui::AlignTextToFramePadding();
 			ImGui::TextUnformatted("Strength");
 			ImGui::SameLine(labelW);
@@ -1415,29 +1622,31 @@ namespace {
 				SetSkyValue(kSkyMain, "Strength", v);
 			}
 			Tip("0 = the weather's colours, 1 = the tables. 0.2 is a nudge toward the tables.");
-			bool flash = Data().SettingF(kSkyMain, "KeepLightningFlash") != 0.0f;
-			if (MenuWidgets::Checkbox("Keep the lightning flash", &flash)) { Data().SetBool(kSkyMain, "KeepLightningFlash", flash); gNeedLoad = true; }
+			bool flash = ValueF(kSkyMain, "KeepLightningFlash") != 0.0f;
+			if (MenuWidgets::Checkbox("Keep the lightning flash", &flash)) SetBoolValue(kSkyMain, "KeepLightningFlash", flash);
 			Tip("Add the weather's lightning flash on top of the table's sunlight, ambient and lowest cloud layer.");
 		}
 		ImGui::EndDisabled();
 		ImGui::Spacing();
 
-		if (MenuWidgets::Button("Copy from current weather")) {
-			gSkyMsgError = !Data().SkyColorsCopyWeather(gSkyMsg);
-			gNeedLoad = true;
+		if (!gPreset) {	// the copy buttons write the settings in the game
+			if (MenuWidgets::Button("Copy from current weather")) {
+				gSkyMsgError = !Data().SkyColorsCopyWeather(gSkyMsg);
+				gNeedLoad = true;
+			}
+			Tip("Fill all five tables with the current weather's own colours (from its record). Save to keep them.");
+			ImGui::SameLine();
+			if (MenuWidgets::Button("Copy current colours into this time")) {
+				gSkyMsgError = !Data().SkyColorsCopyCurrent(kSkyTimeOrder[gSkyTab], gSkyMsg);
+				gNeedLoad = true;
+			}
+			Tip("Copy the colours on screen right now (weather, time of day and Strength blended) into the time table below.");
+			if (!gSkyMsg.empty()) {
+				if (gSkyMsgError) ImGui::TextColored(MenuTheme::Warning(), "%s", gSkyMsg.c_str());
+				else ImGui::TextDisabled("%s", gSkyMsg.c_str());
+			}
+			ImGui::Spacing();
 		}
-		Tip("Fill all five tables with the current weather's own colours (from its record). Save to keep them.");
-		ImGui::SameLine();
-		if (MenuWidgets::Button("Copy current colours into this time")) {
-			gSkyMsgError = !Data().SkyColorsCopyCurrent(kSkyTimeOrder[gSkyTab], gSkyMsg);
-			gNeedLoad = true;
-		}
-		Tip("Copy the colours on screen right now (weather, time of day and Strength blended) into the time table below.");
-		if (!gSkyMsg.empty()) {
-			if (gSkyMsgError) ImGui::TextColored(MenuTheme::Warning(), "%s", gSkyMsg.c_str());
-			else ImGui::TextDisabled("%s", gSkyMsg.c_str());
-		}
-		ImGui::Spacing();
 
 		if (ImGui::BeginTabBar("##skytimes")) {
 			for (int i = 0; i < 5; i++) {
@@ -1457,7 +1666,7 @@ namespace {
 			}
 			ImGui::EndTabBar();
 		}
-		ImGui::TextDisabled("The game blends Sunrise -> Day -> High noon -> Day -> Sunset -> Night with the climate's times. Save and Revert are in the bar at the top.");
+		ImGui::TextDisabled("The game blends Sunrise -> Day -> High noon -> Day -> Sunset -> Night with the climate's times. Save and Revert are at the top.");
 		ImGui::EndChild();
 	}
 
@@ -1654,32 +1863,7 @@ namespace {
 		ImGui::EndChild();
 	}
 
-	// ------------------------------------------------------------------ New features page
-
-	struct FeatureState { bool present = false; bool on = false; int value = 0; };
-	std::vector<FeatureState>	gFeat;			// per registry row, refreshed every 30 frames and after a write
-	bool						gStockOn = false;	// Compat.OriginalBehaviour
-	int							gFeatAge = 1000;
-
-	std::string EffectName(const OurFeatures::Feature& f) { return std::string(f.page).substr(8); }	// "Shaders.TAA" -> "TAA"
-
-	void RefreshFeatures() {
-		int n;
-		const OurFeatures::Feature* t = OurFeatures::Table(n);
-		gFeat.assign(n, FeatureState());
-		for (int i = 0; i < n; i++) {
-			MenuNode node;
-			gFeat[i].present = Data().FillNode(node, t[i].keys[0].section, t[i].keys[0].key);
-			if (!gFeat[i].present) continue;
-			gFeat[i].value = atoi(node.Value);
-			gFeat[i].on = t[i].isEffect ? Data().ShaderEnabled(EffectName(t[i])) : atoi(node.Value) != 0;
-			if (t[i].invert) gFeat[i].on = !gFeat[i].on;
-		}
-		MenuNode m;
-		gStockOn = Data().FillNode(m, "Main.Main.Compat", "OriginalBehaviour") && atoi(m.Value) != 0;
-		gFeatAge = 0;
-	}
-
+#ifdef NVR_DEV
 	// One key: a row the Performance preset overrides is written into the preset (as the normal pages do).
 	void WriteFeatureKey(const OurFeatures::KeyRef& k, const char* value) {
 		MenuNode n;
@@ -1690,139 +1874,18 @@ namespace {
 		else Data().SetSetting(n);
 		gNeedLoad = true;
 	}
-
-	void DrawOurFeatures() {
-		if (++gFeatAge > 30 || gFeat.empty()) RefreshFeatures();
-		int n;
-		const OurFeatures::Feature* table = OurFeatures::Table(n);
-		const ImGuiStyle& style = ImGui::GetStyle();
-
-		auto setFeature = [&](int i, bool on) {	// "on" = the feature is active (invert rows write the opposite key value)
-			const OurFeatures::Feature& f = table[i];
-			if (f.isEffect) {
-				const std::string name = EffectName(f);
-				if (Data().ShaderEnabled(name) != on) SwitchShader(name);
-			}
-			else
-				for (const OurFeatures::KeyRef& k : f.keys) { if (!k.section) break; WriteFeatureKey(k, (f.invert ? !on : on) ? "1" : "0"); }
-			gFeat[i].on = on;
-		};
-		auto resetFeature = [&](int i) {	// back to the default value; a key the preset overrides goes back to the preset's value
-			const OurFeatures::Feature& f = table[i];
-			for (const OurFeatures::KeyRef& k : f.keys) {
-				if (!k.section) break;
-				MenuNode node;
-				std::string def;
-				if (!Data().FillNode(node, k.section, k.key) || !Data().DefaultValue(node, false, def)) continue;
-				if (f.isEffect) { setFeature(i, atoi(def.c_str()) != 0); break; }
-				if (Data().IsPresetOverridden(k.section, k.key)) { Data().RemovePresetSetting(k.section, k.key); gNeedLoad = true; }
-				else WriteFeatureKey(k, def.c_str());
-			}
-			gFeatAge = 1000;
-		};
-
-		DrawPageTitle("New features");
-		ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextUnformatted("Everything added on top of stock NVR. Each has its own switch; "
-			"the stock switch below turns them all off at once. The settings stay in their usual pages (Settings link).");
-		ImGui::PopTextWrapPos();
-		ImGui::PopStyleColor();
-		ImGui::Spacing();
-		ImGui::BeginChild("##scroll", ImVec2(0, 0), ImGuiChildFlags_None);
-
-		// stock switch
-		{
-			bool stock = gStockOn;
-			if (ToggleSwitch("##stock", &stock)) { WriteFeatureKey({ "Main.Main.Compat", "OriginalBehaviour" }, stock ? "1" : "0"); gStockOn = stock; }
-			Tip("Compat.OriginalBehaviour. On: every feature below is forced off, whatever its own switch says (stock NVR code paths). Restart to be safe: rows with a restart badge only change at startup.");
-			ImGui::SameLine();
-			ImGui::AlignTextToFramePadding();
-			ImGui::PushFont(MenuBackend::FontSemiBold());
-			ImGui::TextUnformatted("Stock NVR (turns everything below off)");
-			ImGui::PopFont();
-		}
-		ImGui::Spacing();
-		{
-			static const char* const labels[3] = { "All on", "All off", "Defaults" };
-			const bool enabled[3] = { !gStockOn, !gStockOn, !gStockOn };
-			const int clicked = MenuWidgets::ToolbarButtons(labels, 3, enabled);
-			if (clicked >= 0) {
-				for (int i = 0; i < n; i++) {
-					if (!gFeat[i].present) continue;
-					if (table[i].id == OurFeatures::PbrMode && clicked != 2) continue;	// a 3-way mode, not an on/off switch
-					if (clicked == 2) resetFeature(i);
-					else setFeature(i, clicked == 0);
-				}
-				gFeatAge = 1000;
-			}
-			Tip("Only the feature switches are written, never the stock switch. All on also turns on the experimental and costly ones; Defaults puts each back to its default value.");
-		}
-		if (gStockOn) {
-			ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Warning());
-			ImGui::TextUnformatted("Stock NVR is on: everything below is forced off.");
-			ImGui::PopStyleColor();
-		}
-		ImGui::Spacing();
-
-		const float restartW = MenuWidgets::BadgeWidth("restart");
-		// One tab per group; Performance is its own tab, last.
-		static const OurFeatures::Group kTabOrder[4] = { OurFeatures::Group::Look, OurFeatures::Group::Effects, OurFeatures::Group::PBR, OurFeatures::Group::Performance };
-		if (!ImGui::BeginTabBar("##featTabs")) { ImGui::EndChild(); return; }
-		for (OurFeatures::Group tabGroup : kTabOrder) {
-			const int g = (int)tabGroup;
-			if (!MenuWidgets::BeginTabItem(OurFeatures::GroupName(tabGroup))) continue;
-			if (!ImGui::BeginTable(("##feat" + std::to_string(g)).c_str(), 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_SizingFixedFit)) { ImGui::EndTabItem(); continue; }
-			// wide enough for the switch and for the PBR mode box (digit + arrow), so the box is never cut off
-			const float modeW = ImGui::CalcTextSize("0").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f + 6.0f;
-			const float onW = std::max(MenuWidgets::ToggleSwitchWidth() + 4.0f, modeW);
-			ImGui::TableSetupColumn("on", ImGuiTableColumnFlags_WidthFixed, onW);
-			ImGui::TableSetupColumn("Feature", ImGuiTableColumnFlags_WidthStretch, 1.1f);
-			ImGui::TableSetupColumn("Cost", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-			ImGui::TableSetupColumn("link", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Settings").x + style.FramePadding.x * 2.0f + 4.0f);
-			for (int i = 0; i < n; i++) {
-				const OurFeatures::Feature& f = table[i];
-				if ((int)f.group != g || !gFeat[i].present) continue;
-				ImGui::PushID(i);
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				bool on = gFeat[i].on && !gStockOn;
-				ImGui::BeginDisabled(gStockOn);
-				if (f.id == OurFeatures::PbrMode) {	// 3-way mode: a small combo instead of the switch
-					static const char* const modes[3] = { "0", "1", "2" };
-					int v = gFeat[i].value < 0 ? 0 : gFeat[i].value > 2 ? 2 : gFeat[i].value;
-					ImGui::SetNextItemWidth(onW);
-					if (ImGui::Combo("##mode", &v, modes, 3)) { WriteFeatureKey(f.keys[0], modes[v]); gFeat[i].value = v; gFeatAge = 1000; }
-					Tip("PBR look. 0 = original NVR, 1 = ours (no sky tint on ambient, darken-only hemisphere, specular AA), 2 = metal look only (metal + material rules). Restart to apply.");
-				}
-				else if (ToggleSwitch("##on", &on)) setFeature(i, on);
-				ImGui::EndDisabled();
-				ImGui::TableSetColumnIndex(1);
-				ImGui::AlignTextToFramePadding();
-				const float room = ImGui::GetContentRegionAvail().x - (f.restart ? restartW + style.ItemSpacing.x : 0.0f);
-				if (MenuWidgets::Ellipsized(f.name, room)) Tip(f.name);
-				if (f.restart) { ImGui::SameLine(); MenuWidgets::Badge("restart", true); Tip("Changing this needs a restart of the game."); }
-				ImGui::TableSetColumnIndex(2);
-				ImGui::AlignTextToFramePadding();
-				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
-				ImGui::TextWrapped("%s", f.cost);
-				ImGui::PopStyleColor();
-				ImGui::TableSetColumnIndex(3);
-				if (MenuWidgets::SmallButton("Settings")) { Select(f.page); }
-				Tip(std::string("Open ") + f.page + ", where the other settings of this feature are.");
-				ImGui::PopID();
-			}
-			ImGui::EndTable();
-			ImGui::EndTabItem();
-		}
-		ImGui::EndTabBar();
-		ImGui::EndChild();
-	}
+#endif
 
 	// ------------------------------------------------------------------ sidebar
 
 	bool DrawItemRow(const Item& item, bool showSwitch) {
 		const bool selected = gSelected == item.path || (item.path == kWeather && IsWeatherPath(gSelected));
+		// preset editor: how many of the preset's keys belong to this entry
+		int used = 0;
+		if (gPreset) {
+			const std::string prefix = Lower(item.path == kSkyColors ? std::string("Shaders.SkyColors") : item.path) + ".";
+			for (const Locations::IniDocument::Item& i : gPreset->Items()) if (Lower(i.section + ".").compare(0, prefix.size(), prefix) == 0) used++;
+		}
 		ImGui::PushID(item.path.c_str());
 		bool clicked = false;
 
@@ -1839,16 +1902,29 @@ namespace {
 		ImGui::SameLine(x0 + pad);
 		ImGui::AlignTextToFramePadding();
 		const float textW = rowW - pad - 4.0f - (showSwitch ? switchW + ImGui::GetStyle().ItemSpacing.x : 0.0f);
-		if (MenuWidgets::Ellipsized(item.name, textW)) Tip(item.name);
+		if (used) ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Accent());
+		const std::string label = used ? item.name + "  (" + std::to_string(used) + ")" : item.name;
+		if (MenuWidgets::Ellipsized(label, textW)) Tip(label);
+		if (used) ImGui::PopStyleColor();
 
-		if (showSwitch) {
+		if (showSwitch && gPreset) {
+			ImGui::SameLine(x0 + rowW - switchW - 2.0f);
+			const std::string section = item.path + ".Status";
+			const std::string* v = gPreset->Get(section, "Enabled");
+			bool on = v ? ParseBool(*v) : IsShaderEnabledCached(item.name);
+			if (!v) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.45f);
+			if (ToggleSwitch("##sw", &on)) gPreset->Set(section, "Enabled", on ? "true" : "false");
+			if (!v) ImGui::PopStyleVar();
+			Tip(v ? "This preset turns the effect on or off." : "The preset leaves this switch alone (faded). Click to make the preset set it.");
+		}
+		else if (showSwitch) {
 			ImGui::SameLine(x0 + rowW - switchW - 2.0f);
 			const bool forced = IsStockForced(item.name);
 			bool on = IsShaderEnabledCached(item.name) && !forced;
 			ImGui::BeginDisabled(forced);
 			if (ToggleSwitch("##sw", &on)) SwitchShader(item.name);
 			ImGui::EndDisabled();
-			if (forced) Tip("Forced off by the Stock NVR switch (New features page).");
+			if (forced) Tip("Forced off by Compat.OriginalBehaviour (Main > Main).");
 		}
 		ImGui::SetCursorPos(after);
 		ImGui::PopID();
@@ -1859,13 +1935,15 @@ namespace {
 	void DrawSidebar() {
 		const ImGuiStyle& style = ImGui::GetStyle();
 		// The general pages stay in a footer so they never scroll away.
-		const float footerH = ImGui::GetFrameHeight() * 6.0f + style.ItemSpacing.y * 7.0f + 2.0f;
+		const float footerRows = gPreset ? 1.0f : 6.0f;
+		const float footerH = ImGui::GetFrameHeight() * footerRows + style.ItemSpacing.y * (footerRows + 1.0f) + 2.0f;
 		ImGui::BeginChild("##list", ImVec2(0, -footerH), ImGuiChildFlags_None);
 
-		const std::string q = Lower(gSearch);
+		const std::string q = Lower(gPreset ? gPresetSearch : gSearch);
 		if (!q.empty()) {
 			bool any = false;
 			for (const Category& c : gCategories) {
+				if (gPreset && c.name != "Shaders") continue;
 				for (const Item& i : c.items) {
 					bool match = Lower(i.name).find(q) != std::string::npos;
 					if (!match && !c.items.empty()) {
@@ -1895,6 +1973,7 @@ namespace {
 		else {
 			for (const Category& c : gCategories) {
 				if (c.name == "Weathers") continue;	// on the Weather page (search still finds them)
+				if (gPreset && c.name != "Shaders") continue;	// location presets set effect settings
 				ImGui::SetNextItemOpen(true, ImGuiCond_Once);
 				ImGui::PushFont(MenuBackend::FontSemiBold());
 				const bool open = MenuWidgets::SectionHeader(c.name.c_str());
@@ -1907,6 +1986,12 @@ namespace {
 		ImGui::EndChild();
 
 		ImGui::Separator();
+		if (gPreset) {
+			static const Item fileKeys = { kFileKeys, "All keys in the file", false, false };
+			if (ImGui::Selectable(fileKeys.name.c_str(), gSelected == kFileKeys)) Select(fileKeys.path);
+			Tip("Every key of the INI as text, also ones no page shows: add or remove any key or section.");
+			return;
+		}
 		static const Item pinned[6] = {
 			{ kPerformance, "Performance", false, false },
 			{ kLocations, "Locations", false, false },
@@ -2020,6 +2105,7 @@ namespace {
 
 void MenuUI::Draw() {
 	if (!gBuilt) BuildSidebar();
+	if (gModelIsPreset) { gModelIsPreset = false; gModelDirty = true; }	// the preset editor used the model
 	if (gSelected.empty()) {
 		for (const Category& c : gCategories)
 			if (!c.items.empty()) { gSelected = c.items[0].path; break; }
@@ -2055,9 +2141,7 @@ void MenuUI::Draw() {
 	if (MenuWidgets::SplitterV("##split", &sideW, minSide, maxSide, avail.y)) gSideUnits = sideW / s;
 
 	ImGui::BeginChild("##content", ImVec2(0, avail.y), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-	if (gSelected == "OurFeatures.Main") gSelected = kOur;
-	if (gSelected == kOur) DrawOurFeatures();
-	else if (gSelected == kPerformance) DrawPerformance();
+	if (gSelected == kPerformance) DrawPerformance();
 	else if (gSelected == kLocations) DrawLocations();
 	else if (gSelected == kKeybinds) DrawKeybinds();
 	else if (gSelected == kStyle) DrawStyle();
@@ -2074,6 +2158,67 @@ void MenuUI::Draw() {
 		Data().ApplyChanges();
 		gNeedLoad = false;
 	}
+}
+
+void MenuUI::SelectPresetPage(const char* path) {
+	gPresetForced = path;
+	gPresetDoc = nullptr;
+}
+
+void MenuUI::DrawPresetBody(Locations::IniDocument& doc, const std::function<void()>& drawFileKeys) {
+	if (!gBuilt) BuildSidebar();
+	if (++gShaderCacheAge > 30) RefreshShaderCache();
+
+	std::swap(gSelected, gPresetSelected);
+	gPreset = &doc;
+
+	if (gPresetDoc != &doc) {
+		gPresetDoc = &doc;
+		gPresetSearch[0] = 0;
+		gEditId.clear();
+		gFieldId.clear();
+		// stay on the current page when the file sets that effect too, else the first effect it does set
+		bool inFile = false;
+		std::string first;
+		for (const std::string& s : doc.Sections()) {
+			if (s.compare(0, 8, "Shaders.") != 0) continue;
+			const std::string effect = s.substr(0, s.find('.', 8));
+			if (first.empty()) first = effect == "Shaders.SkyColors" ? std::string(kSkyColors) : effect;
+			inFile = inFile || effect == gSelected;
+		}
+		if (gSelected.empty() || (!first.empty() && !inFile && gSelected != kFileKeys)) gSelected = first;
+		if (gSelected.empty())
+			for (const Category& c : gCategories)
+				if (c.name == "Shaders" && !c.items.empty()) { gSelected = c.items[0].path; break; }
+		if (!gPresetForced.empty()) { gSelected = gPresetForced; gPresetForced.clear(); }
+		gModelDirty = true;
+	}
+	const std::string text = doc.Text();
+	if (!gModelIsPreset || text != gPresetText) { gPresetText = text; gModelDirty = true; }
+	gModelIsPreset = true;
+
+	const float s = MenuBackend::Scale();
+	const ImVec2 avail = ImGui::GetContentRegionAvail();
+	const float maxSide = std::max(120.0f, std::min(420.0f * s, avail.x * 0.5f));
+	const float minSide = std::min(200.0f * s, maxSide);
+	float sideW = std::max(minSide, std::min(maxSide, gSideUnits * s));
+
+	ImGui::BeginChild("##side", ImVec2(sideW, avail.y), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	ImGui::SetNextItemWidth(-FLT_MIN);
+	ImGui::InputTextWithHint("##search", "Search settings", gPresetSearch, sizeof(gPresetSearch));
+	DrawSidebar();
+	ImGui::EndChild();
+
+	if (MenuWidgets::SplitterV("##split", &sideW, minSide, maxSide, avail.y)) gSideUnits = sideW / s;
+
+	ImGui::BeginChild("##content", ImVec2(0, avail.y), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
+	if (gSelected == kFileKeys) drawFileKeys();
+	else if (gSelected == kSkyColors) DrawSkyColors();
+	else if (IsShaderPath(gSelected)) DrawItem();
+	ImGui::EndChild();
+
+	gPreset = nullptr;
+	std::swap(gSelected, gPresetSelected);
 }
 
 #ifdef NVR_DEV

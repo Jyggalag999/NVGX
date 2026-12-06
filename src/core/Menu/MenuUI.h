@@ -1,6 +1,9 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <functional>
+
+namespace Locations { class IniDocument; }
 
 namespace MenuUI {
 	// Draws the settings window for one frame (the menu is open and an ImGui frame has been started).
@@ -11,6 +14,11 @@ namespace MenuUI {
 	void		Save();
 	// Shows a page by path ("Shaders.Bloom", "@Performance", "@Locations", "@Style"). Used by the preview program.
 	void		SelectPage(const char* path);
+	// The settings window's sidebar and pages, editing a preset INI (preset editor, inside the current window).
+	// drawFileKeys draws the "All keys in the file" page.
+	void		DrawPresetBody(Locations::IniDocument& doc, const std::function<void()>& drawFileKeys);
+	// The page DrawPresetBody shows ("Shaders.Bloom", "@FileKeys"). Used by the preview program.
+	void		SelectPresetPage(const char* path);
 	// Starts the key capture of one binding on the Keybinds page (preview program).
 	void		BeginRebind(const char* key);
 #ifdef NVR_DEV

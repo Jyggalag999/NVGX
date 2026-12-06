@@ -183,7 +183,7 @@ void SkyShaders::UpdateSettings() {
 	Constants.SkyData.w = TheSettingManager->GetSettingF("Shaders.Sky.Main", "StarStrength");
 
 	{
-		const bool original = !OurFeatures::Active(OurFeatures::SkyTint);	// stock NVR or the New features switch: no tint
+		const bool original = !OurFeatures::Active(OurFeatures::SkyTint);	// stock NVR or the SkyTint switch: no tint
 		auto tint = [&](const char* key) { return original ? 1.0f : std::clamp(TheSettingManager->GetSettingF("Shaders.Sky.Main", key), 0.0f, 4.0f); };
 		Settings.TintDay = D3DXVECTOR3(tint("TintDayR"), tint("TintDayG"), tint("TintDayB"));
 		Settings.TintNight = D3DXVECTOR3(tint("TintNightR"), tint("TintNightG"), tint("TintNightB"));

@@ -618,9 +618,14 @@ namespace GpuProfiler {
 	static int sOccItem = -1;
 	static void OccBegin(void* Device, const char* Name) { sOccItem = ItemBegin((IDirect3DDevice9*)Device, Name); }
 	static void OccEnd(void* Device) { ItemEnd((IDirect3DDevice9*)Device, sOccItem); sOccItem = -1; }
+	static void OccCount(const char* Name, unsigned Count) { AddCount(Name, Count); }
+	static void OccCpu(const char* Name, long long StartTick) { AddCpu(Name, StartTick); }
 
 	void FrameStart(IDirect3DDevice9* Device) {
 		if (!GpuItemBegin) { GpuItemBegin = &OccBegin; GpuItemEnd = &OccEnd; }
+		// Only while the profiler runs: the occlusion hooks time themselves when these are set.
+		ProfCount = Enabled() ? &OccCount : nullptr;
+		ProfCpu = Enabled() ? &OccCpu : nullptr;
 		if (!Device || gBroken || !Enabled()) return;
 		Frame& f = gFrames[gCurrent];
 		if (!f.open || f.workIssued) return;	// only the first world render of a frame counts

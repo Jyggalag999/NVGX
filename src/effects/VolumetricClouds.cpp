@@ -21,6 +21,7 @@ void VolumetricCloudsEffect::UpdateSettings() {
 	// fair weather piles up into heaps, rain and snow spread into flat grey layers
 	Settings.TypeBias[0] = 0.2f; Settings.TypeBias[1] = 0.0f; Settings.TypeBias[2] = -0.4f; Settings.TypeBias[3] = -0.4f;
 	Settings.CoverageScale = std::clamp(TheSettingManager->GetSettingF(section, "CoverageScale"), 0.0f, 2.0f);
+	Settings.MinSkyFill = std::clamp(TheSettingManager->GetSettingF(section, "MinSkyFill"), 0.0f, 0.8f);
 	Settings.Density = std::clamp(TheSettingManager->GetSettingF(section, "Density"), 0.05f, 5.0f);
 	Settings.ShapeSize = std::clamp(TheSettingManager->GetSettingF(section, "ShapeSize"), 500.0f, 50000.0f);
 	Settings.DetailSize = std::clamp(TheSettingManager->GetSettingF(section, "DetailSize"), 50.0f, 10000.0f);
@@ -701,7 +702,8 @@ void VolumetricCloudsEffect::UpdateLooks(Sky* sky, float dt) {
 	m.TypeBias = LerpF(a.TypeBias, b.TypeBias, k); m.DetailMix = LerpF(a.DetailMix, b.DetailMix, k); m.Darkness = LerpF(a.Darkness, b.Darkness, k);
 	for (int i = 0; i < 3; i++) m.Tint[i] = LerpF(a.Tint[i], b.Tint[i], k);
 	lookNow = m;
-	const bool shapesDiffer = fadeT >= 0.0f && lookB && (lookB->shape != lookA->shape || lookB->detail != lookA->detail);
+	const bool shapesDiffer = fadeT >= 0.0f && lookB && (lookB->shape != lookA->shape || lookB->detail != lookA->detail
+		|| lookB->params.ShapeSize != lookA->params.ShapeSize);
 	Constants.Blend = D3DXVECTOR4(k, shapesDiffer ? 1.0f : 0.0f, 0.0f, 0.0f);
 	// cirrus: each slot's own density (0 when the look has none); the shader lerps them by the fade
 	{
@@ -914,9 +916,27 @@ void VolumetricCloudsEffect::UpdateConstants() {
 	Constants.Motion.w = Settings.Sharpness;
 
 	// the look's multipliers / offsets (neutral without a library: the default look)
-	const float finalCoverage = std::clamp(coverage * Settings.CoverageScale * lookNow.CoverageScale, 0.0f, 1.0f);
+	float finalCoverage = std::clamp(coverage * Settings.CoverageScale * lookNow.CoverageScale, 0.0f, 1.0f);
+	// MinSkyFill: raise the coverage when the part of the pattern around the player is nearly clear. Eased over about
+	// ten seconds so the clouds grow in; set at once after a jump.
+	if (Settings.MinSkyFill > 0.0f) {
+		float needed = CoverageFor(lookA, Settings.MinSkyFill);
+		if (fadeT >= 0.0f && lookB) needed = std::lerp(needed, CoverageFor(lookB, Settings.MinSkyFill), Constants.Blend.x);
+		if (coverageFloor < 0.0f || cameraJumped) coverageFloor = needed;
+		else coverageFloor += (needed - coverageFloor) * (std::min)(1.0f, dt / 10.0f);
+		finalCoverage = (std::max)(finalCoverage, coverageFloor);
+	}
+	else coverageFloor = -1.0f;
 	Constants.Shape = D3DXVECTOR4(Settings.Base * lookNow.Base, Settings.Thickness * lookNow.Thickness, finalCoverage, Settings.Density * lookNow.Density);
-	Constants.Noise = D3DXVECTOR4(Settings.ShapeSize * lookNow.ShapeSize, Settings.DetailSize, Settings.Erosion, Settings.WeatherSize * lookNow.WeatherTile);
+	// Each look keeps its own tile sizes while one fades into the other (the shader reads both and cross-fades). Never
+	// blend the sizes themselves: the pattern is read hundreds of km from its origin (the wind offset), so a slowly
+	// changing size swept the whole sky past at great speed.
+	const Look* slotA = lookA ? lookA : &defaultLook;
+	const Look* slotB = fadeT >= 0.0f && lookB ? lookB : slotA;
+	Constants.Noise = D3DXVECTOR4(Settings.ShapeSize * slotA->params.ShapeSize, Settings.DetailSize, Settings.Erosion, Settings.WeatherSize * slotA->params.WeatherTile);
+	// as 1 / tile: the shader multiplies with them directly (it has no constant registers to spare for more values)
+	Constants.Blend.z = 1.0f / (std::max)(Settings.ShapeSize * slotB->params.ShapeSize, 1.0f);
+	Constants.Blend.w = 1.0f / (std::max)(Settings.WeatherSize * slotB->params.WeatherTile, 1.0f);
 	Constants.Light = D3DXVECTOR4(Settings.SunStrength, Settings.AmbientStrength, Settings.Forward, (std::max)(rain, std::clamp(lookNow.Darkness, 0.0f, 1.0f)));
 	Constants.Wind = D3DXVECTOR4(wind.x, wind.y, wind.z, typeBias + lookNow.TypeBias);
 	Constants.March.x = (float)Settings.Steps;
@@ -1266,7 +1286,7 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 			Effect->SetTechnique(Effect->GetTechnique(6));
 			SetCT();
 			UINT passes = 0;
-			if (SUCCEEDED(Effect->Begin(&passes, 0))) {
+			if (SUCCEEDED(BeginEffect(&passes))) {
 				Effect->BeginPass(0);
 				Device->SetRenderState(D3DRS_ZENABLE, Settings.ReflectionDebug == 2 ? D3DZB_FALSE : D3DZB_TRUE);	// debug 2: no depth test
 				Device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
@@ -1283,7 +1303,7 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 				Device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
 				Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 				Effect->EndPass();
-				Effect->End();
+				EndEffect();
 			}
 			Device->SetRenderTarget(0, oldTarget);
 			Device->SetDepthStencilSurface(oldDepth);
@@ -1293,6 +1313,7 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 			if (Settings.WaterReflectionCopy && desc.MultiSampleType != D3DMULTISAMPLE_NONE && !reflectResolve) {
 				reflectResolve = target;
 				reflectResolve->AddRef();
+				reflectCopied = false;
 			}
 			// SetCT wrote our textures and sampler states through the game's render-state cache, and the state block has just put the
 			// device back behind its back: the cache still holds ours. A later draw that wants exactly our value would be skipped and
@@ -1317,26 +1338,51 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 	if (depth) depth->Release();
 }
 
-// The reflection texture the water samples is not one NVR knows: it is whatever sits in s0 when the water draws. Only a
-// render target texture of the reflection's own size and format is written, anything else is left alone.
+// Only a render target texture of the reflection's own size and format is written, anything else is left alone.
+static bool CopyReflection(IDirect3DDevice9* Device, IDirect3DSurface9* Source, IDirect3DTexture9* Target, bool& Logged) {
+	IDirect3DSurface9* level = nullptr;
+	D3DSURFACE_DESC from, to;
+	bool copied = false;
+	if (SUCCEEDED(Target->GetSurfaceLevel(0, &level)) && SUCCEEDED(level->GetDesc(&to)) && SUCCEEDED(Source->GetDesc(&from)) &&
+		(to.Usage & D3DUSAGE_RENDERTARGET) && to.Width == from.Width && to.Height == from.Height && to.Format == from.Format &&
+		to.MultiSampleType == D3DMULTISAMPLE_NONE) {
+		GpuScope gpu(Device, "Clouds.ReflectionCopy");
+		const HRESULT result = Device->StretchRect(Source, nullptr, level, nullptr, D3DTEXF_NONE);
+		copied = SUCCEEDED(result);
+		if (!Logged) {
+			Logged = true;
+			Logger::Log("VolumetricClouds: copied the multisampled reflection into the water's texture (%ux%u, format %u): 0x%08X", to.Width, to.Height, (unsigned)to.Format, (unsigned)result);
+		}
+	}
+	if (level) level->Release();
+	return copied;
+}
+
+// A water draw samples the texture bound after its shader, so before the first one of a frame it is only known from the
+// frames before. Without this copy that first draw (a different piece of water as the camera turns) had no clouds.
+void VolumetricCloudsEffect::CopyReflectionBeforeWater(IDirect3DDevice9* Device) {
+	if (!reflectResolve || reflectCopied || !reflectWaterMap) return;
+	reflectCopied = CopyReflection(Device, reflectResolve, reflectWaterMap, reflectCopyLogged);
+}
+
+// The reflection texture the water samples is not one NVR knows: it is whatever sits in s0 when the water draws. It is
+// remembered for CopyReflectionBeforeWater; a changed one is copied into here (a frame late, once).
 void VolumetricCloudsEffect::CopyReflectionToWater(IDirect3DDevice9* Device) {
 	if (!reflectResolve) return;
 	IDirect3DBaseTexture9* base = nullptr;
 	if (FAILED(Device->GetTexture(0, &base)) || !base) return;
-	IDirect3DSurface9* level = nullptr;
-	D3DSURFACE_DESC from, to;
-	if (base->GetType() == D3DRTYPE_TEXTURE && SUCCEEDED(((IDirect3DTexture9*)base)->GetSurfaceLevel(0, &level)) &&
-		SUCCEEDED(level->GetDesc(&to)) && SUCCEEDED(reflectResolve->GetDesc(&from)) && (to.Usage & D3DUSAGE_RENDERTARGET) &&
-		to.Width == from.Width && to.Height == from.Height && to.Format == from.Format && to.MultiSampleType == D3DMULTISAMPLE_NONE) {
-		GpuScope gpu(Device, "Clouds.ReflectionCopy");
-		const HRESULT result = Device->StretchRect(reflectResolve, nullptr, level, nullptr, D3DTEXF_NONE);
-		if (!reflectCopyLogged) {
-			reflectCopyLogged = true;
-			Logger::Log("VolumetricClouds: copied the multisampled reflection into the water's texture (%ux%u, format %u): 0x%08X", to.Width, to.Height, (unsigned)to.Format, (unsigned)result);
+	if (base->GetType() == D3DRTYPE_TEXTURE) {
+		IDirect3DTexture9* texture = (IDirect3DTexture9*)base;
+		const bool known = texture == reflectWaterMap;
+		if ((known && reflectCopied) || CopyReflection(Device, reflectResolve, texture, reflectCopyLogged)) {
+			if (!known) {
+				if (reflectWaterMap) reflectWaterMap->Release();
+				reflectWaterMap = texture;
+				reflectWaterMap->AddRef();
+			}
+			reflectResolve->Release(); reflectResolve = nullptr;
 		}
-		reflectResolve->Release(); reflectResolve = nullptr;
 	}
-	if (level) level->Release();
 	base->Release();
 }
 
@@ -1408,12 +1454,39 @@ const std::vector<unsigned char>& VolumetricCloudsEffect::CoverFor(const Look* l
 	return coverCache.emplace(path, std::move(data)).first->second;
 }
 
+// The coverage at which `fill` of the sky within 20 km of the player has cloud, from the look's cover map (the same
+// threshold CoverAt uses). Without a map the share itself.
+float VolumetricCloudsEffect::CoverageFor(const Look* look, float fill) {
+	if (!look) look = &defaultLook;
+	const std::vector<unsigned char>& cover = CoverFor(look);
+	if (cover.size() != 64 * 64) return fill;
+	const float tile = (std::max)(Settings.WeatherSize * look->params.WeatherTile, 100.0f);
+	const float px = TheRenderManager->CameraPosition.x / 70.0f + (float)windX;
+	const float py = TheRenderManager->CameraPosition.y / 70.0f + (float)windY;
+	int counts[256] = {};
+	int total = 0;
+	for (int j = -10; j <= 10; j++) {
+		for (int i = -10; i <= 10; i++) {
+			if (i * i + j * j > 100) continue;
+			float u = (px + i * 2000.0f) / tile, v = (py + j * 2000.0f) / tile;
+			u -= floorf(u); v -= floorf(v);
+			const int x = std::clamp((int)(u * 64.0f), 0, 63), y = std::clamp((int)(v * 64.0f), 0, 63);
+			counts[cover[(size_t)y * 64 + (size_t)x]]++;
+			total++;
+		}
+	}
+	const int wanted = (std::max)(1, (int)(fill * total));
+	int r = 255;
+	for (int seen = 0; r > 0; r--) { seen += counts[r]; if (seen >= wanted) break; }
+	return std::clamp((1.0f - r / 255.0f) / 0.85f, 0.0f, 1.0f);
+}
+
 bool VolumetricCloudsEffect::CoverAt(float xMetres, float yMetres) {
 	const Look* look = fadeT >= 0.5f && lookB ? lookB : lookA;
 	const std::vector<unsigned char>& cover = CoverFor(look);
 	const float coverage = std::clamp(Constants.Shape.z, 0.0f, 1.0f);
 	if (cover.size() != 64 * 64) return coverage > 0.4f;
-	const float tile = (std::max)(Constants.Noise.w, 100.0f);
+	const float tile = (std::max)(look == lookB && Constants.Blend.w > 0.0f ? 1.0f / Constants.Blend.w : Constants.Noise.w, 100.0f);
 	float u = (xMetres + Constants.Wind.x) / tile, v = (yMetres + Constants.Wind.y) / tile;
 	u -= floorf(u); v -= floorf(v);
 	const int x = std::clamp((int)(u * 64.0f), 0, 63), y = std::clamp((int)(v * 64.0f), 0, 63);

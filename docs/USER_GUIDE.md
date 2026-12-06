@@ -47,6 +47,9 @@ looks are off until you switch them on.
    - [Physical sky](#physical-sky)
    - [Sky dither](#sky-dither)
    - [Sun page and smooth sun shadows](#sun-page-and-smooth-sun-shadows)
+   - [Sun glare](#sun-glare)
+   - [Aurora](#aurora)
+   - [Fantasy night sky](#fantasy-night-sky)
 7. [Clouds and storms](#7-clouds-and-storms)
    - [Volumetric clouds](#volumetric-clouds)
    - [Cloud looks](#cloud-looks)
@@ -132,10 +135,10 @@ hotkey handling is not yet confirmed in game.)
 - **Left sidebar**: every effect and setting group from your settings file (Shaders, Main, and so on), each with an
   on/off switch where it has one. At the bottom are the pinned pages: **Performance, Locations, Sun, Weather,
   Keybinds, Style**.
-- **New features** page: one switch for everything this build adds, split into four tabs: **Look, Effects, PBR,
-  Performance**. Each row has a short description, roughly what it costs, a link to its settings page, and a
-  "restart" badge when the game has to be restarted for it to take effect. There are also All on / All off
-  buttons.
+- Features this build adds sit with everything else, on the pages of the effects they belong to. A few on/off keys
+  that have no section of their own are listed under **Switches** at the top of their effect's page. A **restart**
+  badge marks the ones that need the game restarted.
+- **SkyColors** in the Shaders list opens the Sky colours page.
 
 Every number setting has a slider plus a box you can type an exact value into. Hover over anything for a tooltip
 explaining it.
@@ -143,7 +146,7 @@ explaining it.
 ### Your settings file
 
 Your settings live in `NewVegasReloaded.dll.toml` (in `Data\nvse\plugins`). The game creates it on first start
-from `NewVegasReloaded.dll.defaults.toml`. The file keeps NVR's name, so a toml from NVR, an older version of NVGX or a preset mod works as it is. When you update the build, keep your own toml: new settings get their
+from `NewVegasReloaded.dll.defaults.toml`. A toml you already have, from an older version of NVGX or a preset mod, works as it is. When you update the build, keep your own toml: new settings get their
 default automatically, and nothing you set gets overwritten.
 
 **Where Save writes.** When location presets apply where you are, a change to a shader setting is saved into a
@@ -159,8 +162,8 @@ If only `Default.ini` applies, an edit made in one place changes every place tha
 
 ### The Stock NVR switch
 
-`Compat.OriginalBehaviour` (on the New features page, "Stock NVR") forces off every feature and performance change
-this build adds, whatever their own switches say. Use it to compare against plain NVR or to rule this build out
+`Compat.OriginalBehaviour` (Main > Main) forces off every feature and performance change
+this build adds, whatever their own switches say. Use it to compare against the plain picture or to rule NVGX's additions out
 when something looks wrong. Restart the game after flipping it to be safe.
 
 ### What's on and off by default
@@ -239,7 +242,7 @@ you're back to your own values.
 
 ### Speed-ups
 
-**Where:** Performance page (also New features > Performance). **Default: all on.**
+**Where:** Performance page. **Default: all on.**
 
 These cut wasted work out of rendering. You
 normally never need to touch them; they're switchable only so you can rule them out if something looks off.
@@ -257,15 +260,14 @@ normally never need to touch them; they're switchable only so you can rule them 
 | CubeMapCameraCulling | Lamp shadow map sides no pixel on screen can see aren't drawn. |
 | PartialShadowAtlasUpdate | On frames where the far sun shadow isn't redrawn, it isn't re-processed either. |
 | SharedShadowWalk | Sun shadow cascades share one pass over the scene. |
-| BatchScriptSettings | Scripts that set lots of NVR values on a cell change cost one settings rebuild per frame instead of one per value. This is what fixed the door freeze. |
+| BatchScriptSettings | Scripts that set lots of graphics values on a cell change cost one settings rebuild per frame instead of one per value. This is what fixed the door freeze. |
 | DedicatedGodRays | God rays get their own half-size buffers, no copies. |
 | SkipEmptyLayers | Terrain texture layers that add nothing are skipped. |
-| BatchBoneUploads | NPC and creature bones go to the GPU in one call per mesh part. Restart to change. |
 | SkipRedundantConstants | Skips sending shader values the GPU already has. Measured at +3 FPS at the Mojave Outpost, +8 on the Strip and +6 in the Tops. Turn it off if anything ever renders wrong. |
 
 ### Speed-ups that change the picture a little
 
-**Where:** Performance page (also New features > Performance).
+**Where:** Performance page.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -275,7 +277,7 @@ normally never need to touch them; they're switchable only so you can rule them 
 | PortalLightPriority | off | In interiors, shadow-casting lamp slots go to lamps in rooms you can actually see. |
 | PortalCullUnshadowed | off | Needs PortalLightPriority. Lamps behind walls also drop out of the unshadowed lights. |
 | StaggeredSunShadows | off | Redraws the middle and far sun shadows less often. Distant shadows can lag behind. |
-| No parallax shadows at night (New features > Performance) | off | Drops parallax self-shadows in the dark for about 1 ms back at night. Same as setting `Terrain.Parallax ShadowsAtNight = false`. |
+| No parallax shadows at night (`ShadowsAtNight` on Shaders > Terrain, Parallax) | off | Drops parallax self-shadows in the dark for about 1 ms back at night. On means `ShadowsAtNight` is false. |
 
 ### Occlusion culling
 
@@ -288,6 +290,7 @@ in game). About +12% FPS where it was measured.
 
 `MaxQueriesPerFrame` and `MaxAnswerAge` tune how fast it reacts. `AnimThrottle` (off) updates the bones of
 far-away hidden NPCs every other frame.
+`Governor` (off) switches culling off in places where it clearly makes frames longer.
 
 ### Profiler and logs
 
@@ -301,7 +304,7 @@ far-away hidden NPCs every other frame.
 <a id="4-locations-built-in-cartographer"></a>
 ![4. Locations (built-in Cartographer)](images/headers/guide-4-locations-built-in-cartographer.png)
 
-This is Cartographer's job done inside the DLL: different NVR settings per cell, worldspace and weather, applied
+This is Cartographer's job done inside the DLL: different graphics settings per cell, worldspace and weather, applied
 during the loading screen instead of after you arrive. It reads the same files Cartographer does
 (`Data\Config\Cartographer\`), so Cartographer preset mods like Mojave Nights NVR keep working.
 
@@ -348,17 +351,34 @@ comes back.
 - **Presets** tab: the preset manager (below).
 - **Reload**: re-reads all preset files from disk, so you can edit them in a text editor and see the result
   without restarting.
+  Use it for files changed outside the menu. If you have unsaved edits, it asks before dropping them.
 
 ### Preset editor
 
 **Where:** Locations window > Presets. **Default: shown** (`PresetEditor`).
 
-- Create, duplicate, rename, delete and edit preset files.
+Pick a preset type and then a preset in the list. A graphics preset opens in the same layout as the settings menu: the
+effect list on the left, the sliders and switches of the picked effect on the right. What you change goes into the
+preset file, not into your settings file.
+
+- A setting the preset sets has a dot and a **Remove** button. The others are faded, show the value in the game right
+  now and have an **Add** button. Changing a faded one adds it too.
+- Effects the preset touches are highlighted in the list, with the number of keys. Their on/off switches work the
+  same way: faded means the preset leaves the effect alone.
+- **Add all on this page** puts every setting of the effect into the preset with its current value. This is the
+  easiest way to start a preset: set things up in the settings menu, then add them here.
+- **All keys in the file** (bottom of the list) shows the file as keys and values, for adding or removing any key or
+  section, including ones no page shows.
+- Hover over a setting to see its description and the value in the game now.
+- Changes show in the game at once when the preset is active where you are. If it isn't, the page says so: force its
+  weather or go to its location to see them.
+- Press **Save** to write the file. **Revert** drops unsaved edits and puts the file's values back.
+- **< Presets** goes back to the list. **Duplicate** and **Delete** are at the top (deleted files are renamed to
+  `.nvrdeleted`). New presets are made from the list.
 - **Used by** lists every location that uses the preset, with a **Go** button that teleports you there.
-- NVR settings get proper controls: checkboxes for on/off, number boxes for whole numbers, sliders for decimals,
-  and the setting's description as a tooltip.
-- **Add NVR settings...**: pick an effect from a searchable list and add some or all of its settings with their
-  current values. This is the easiest way to start a preset: set things up in the menu, then add them here.
+
+The other files in the list (feature files, `Settings.ini` and the other preset types) open as tables of keys and
+values.
 
 <a id="5-weather-presets-and-time-of-day"></a>
 ![5. Weather presets and time of day](images/headers/guide-5-weather-presets-and-time-of-day.png)
@@ -372,7 +392,7 @@ weather. **Weathers** tab: every weather in your load order on the left (filtera
 highlighted), and tools for the picked one on the right. **Settings** tab: the weather preset settings below.
 
 - **Force this weather**: switches the sky to that weather right now, so you see what you're editing.
-- **Save NVR preset for this weather**: writes `Weather_<weather ID>.ini` with the NVR values that differ from the
+- **Save NVR preset for this weather**: writes `Weather_<weather ID>.ini` with the graphics values that differ from the
   presets below it.
 - **Only in `<worldspace>`**: saves `Weather_<ID>@<worldspace>` instead, used only in that worldspace (rain in Zion
   can look different from rain in the Mojave).
@@ -385,7 +405,7 @@ highlighted), and tools for the picked one on the right. **Settings** tab: the w
 
 **Where:** Weather page > Settings, `WeatherPresets.Enabled`. **Default: off.** Needs Locations, so `Cartographer.esp` must be disabled.
 
-Outside, the NVR preset `Weather_<weather editor ID>` is added on top of the location presets, so it wins. The
+Outside, the graphics preset `Weather_<weather editor ID>` is added on top of the location presets, so it wins. The
 values blend along with the game's own weather transition (`FollowGameTransition`, on), or over `BlendSeconds` if
 you turn that off. On/off switches flip at the start of the blend.
 
@@ -395,7 +415,7 @@ you turn that off. On/off switches flip at the start of the blend.
 
 **Where:** Weather page > Settings, `TimeSlots`. **Default: off.** Weather slot files need weather presets on; location slot files (below) do not.
 
-With this on, NVR values also follow the time of day. You make presets named `Weather_<ID>_Dawn`, `_Day`, `_Dusk`
+With this on, graphics values also follow the time of day. You make presets named `Weather_<ID>_Dawn`, `_Day`, `_Dusk`
 and `_Night` (plus `_Midday` and `_LateNight` if you set those slots), and values blend smoothly from the middle of
 one slot to the middle of the next. A weather with no slot files looks exactly as if this were off.
 
@@ -448,7 +468,7 @@ game).
 
 ### Sky colours
 
-**Where:** New features > Look > Sky colours. **Default: off** (the weather's colours are used).
+**Where:** Shaders > SkyColors. **Default: off** (the weather's colours are used).
 
 Normally the weather decides the outdoor colours: sky, fog, ambient light, sunlight, sun disk, stars, horizon and
 the vanilla cloud layers. Turn off **Use the weather's colours** and five time tables (Sunrise, Day, High noon,
@@ -458,7 +478,7 @@ Sunset, Night) decide them instead.
 - **Copy from current weather** fills the tables from where you're standing, so nothing changes until you edit a
   colour. The first time you use the tables they're filled this way automatically.
 - `KeepLightningFlash` keeps the weather's lightning flash on top.
-- Everything follows the tables: vanilla and NVR shaders, actors, grass, LOD, water, fog and clouds.
+- Everything follows the tables: vanilla and NVGX shaders, actors, grass, LOD, water, fog and clouds.
 - The values blend through location, weather and time-slot presets like any other setting. For stormy colours in
   storms, put the tables in that weather's preset.
 
@@ -468,14 +488,14 @@ Interiors and underwater fog aren't affected, and lit windows at night still fol
 
 ### Sky tint
 
-**Where:** New features > Look > Sky tint; values on the Sky page (`TintDay`, `TintNight`). **Default: off.**
+**Where:** Shaders > Sky, Switches > `SkyTint`; values on the same page (`TintDay`, `TintNight`). **Default: off.**
 
 Multiplies the sky colour by day and by night. 1/1/1 is no change. `TintKeepsBrightness` (on) changes only the
 colour, not how bright the sky is. Example: 0.85/1.0/1.1 makes a daytime sky bluer.
 
 ### Physical sky
 
-**Where:** New features > Look; settings on Sky > Physical. **Default: off.** Restart needed.
+**Where:** Shaders > Sky, Physical. **Default: off.** Restart needed.
 
 The sky colour comes from an atmosphere model (deep blue overhead, pale horizon, glow around the sun, red and gold
 sunsets) instead of the weather's painted gradient. `WeatherTint` keeps some of the weather's hue, `Haze` makes the
@@ -483,7 +503,7 @@ horizon paler and warmer, `Brightness` matches it to the game sky.
 
 ### Sky dither
 
-**Where:** New features > Look. **Default: off.** About 0.2 ms.
+**Where:** Shaders > SkyDither. **Default: off.** About 0.2 ms.
 
 Adds fine noise to the sky so smooth gradients don't show bands.
 
@@ -497,12 +517,57 @@ Adds fine noise to the sky so smooth gradients don't show bands.
 - **Smooth sun shadows** (on): sun shadows glide as the sun moves instead of stepping every few seconds.
   `SmoothingTime` (4 s) is how long they take to catch up; 0 gives the old behaviour.
 
+### Sun glare
+
+**Where:** Shaders > SunGlare. **Default: off.** New in 3.4 and not fully checked in game.
+
+A soft glow round the sun, spikes like a camera aperture makes, a thin ring and faint lens ghosts when the sun is in
+view outdoors. It takes the sun's colour and height, and hills, buildings and volumetric clouds hide it.
+
+- `Intensity` sets the overall strength.
+- `Glow`, `Starburst`, `Ring`, `Ghosts` and `Streak` set each part; 0 removes it. `Streak` (a horizontal blue line,
+  as film lenses make) starts at 0.
+- `Spikes`: how many spikes the starburst has.
+- `WeatherGlare` (on): weaker in overcast, rain and dust.
+
+Use it for a camera-like look. For screenshots, turn the parts up one at a time.
+
+### Aurora
+
+**Where:** Shaders > Aurora. **Default: off.** New in 3.4 and not fully checked in game.
+
+Northern lights in the night sky: curtains of light behind the clouds, outdoors only. They fade out by dawn.
+
+- **Colours**: your own, or a ready set (classic green, red storm, violet, ice blue, radioactive, shifting).
+- `Intensity`, `Speed`: how bright and how fast.
+- `Activity`: calm arcs at the low end, deep folds and bright rays at the high end. `Substorm` makes the activity rise
+  and fall by itself.
+- `Height`, `Thickness`, `BandScale`: where the curtains hang, how tall they are and how many there are.
+- `GroundLight`: faint coloured light on the landscape.
+- `WaterReflection` (on): shows in the water, if the Water shaders are on.
+- `Steps`: smoother curtains for more GPU time.
+
+Turn it on in a weather or night preset if you only want it now and then.
+
+### Fantasy night sky
+
+**Where:** Shaders > FantasySky. **Default: off.** New in 3.4 and not fully checked in game.
+
+Replaces the night sky with nebulae, a galaxy band, coloured stars, two moons and now and then a shooting star. It
+covers the game's own cloud layers at night; volumetric clouds still show.
+
+- **Sky style**: nebulae in your two colours, galaxy core, violet void, ember storm, frozen light or radiation.
+- `Brightness`, `Nebula`, `Stars`, `Galaxy`: strength of each part.
+- `Rotation`: how fast the sky turns (1 is once a game day). `Speed`: how fast the gas moves.
+- `Moons`, `MoonSize`: the two extra moons. `KeepMoon` (on) leaves the game's own moon showing.
+- `WaterReflection` (on): shows in the water, if the Water shaders are on.
+
 <a id="7-clouds-and-storms"></a>
 ![7. Clouds and storms](images/headers/guide-7-clouds-and-storms.png)
 
 ### Volumetric clouds
 
-**Where:** New features > Effects; settings on Shaders > VolumetricClouds. **Default: off.** Experimental.
+**Where:** Shaders > VolumetricClouds. **Default: off.** Experimental.
 
 Real 3D clouds high above the ground in place of the game's flat cloud layers. They're lit by the sun and sky,
 drift with the game's wind, follow the weather (fair, cloudy, rain, snow) and change smoothly when the weather does.
@@ -511,6 +576,7 @@ Rainy weathers get flat grey layers and dark storm skies.
 The settings you'll touch most:
 - `CoveragePleasant / Cloudy / Rainy / Snow`: how much sky is filled in each kind of weather.
 - `CoverageScale`: more or less cloud than the weather gives, meant for presets.
+- `MinSkyFill` (0.25): the least share of the sky that has cloud, so it is never empty. 0 allows a clear sky.
 - `CloudBase`, `Thickness`, `Density`: height, depth and how solid they are.
 - `SunStrength`, `AmbientStrength`, `Brightness`: how they're lit.
 - `WeatherTint`: how much they take the weather's cloud colour (orange at sunset, grey overcast).
@@ -521,7 +587,7 @@ The settings you'll touch most:
 
 **Where:** Shaders > VolumetricClouds, `LooksEnabled`. **Default: on** (once clouds are on).
 
-Each weather picks a cloud sky from a library (`Textures\Effects\Clouds\CloudLooks.toml`): heaped clouds in fair
+There are eleven looks. Each weather picks a cloud sky from the library (`Textures\Effects\Clouds\CloudLooks.toml`): heaped clouds in fair
 weather, layered grey in rain, and so on. The pick is the same every time for the same weather and time slot, and
 every look in a weather's pool comes up once before any repeats. `LookChangeHours` changes the look during a long
 weather, `ForceLook` shows one look by name (for screenshots), `CirrusStrength` adds thin high cirrus.
@@ -578,7 +644,7 @@ Use it for green strikes in a radiation storm, or different colours per weather 
 
 ### Sandstorm
 
-**Where:** New features > Effects. **Default: off.** Only draws during a storm.
+**Where:** Shaders > Sandstorm. **Default: off.** Only draws during a storm.
 
 **Being reworked.** A full-screen sandstorm effect in sandstorm weathers: drifting plumes of dust, a dimmed sun, gusts, and a wall of dust that rolls in when the storm starts. Its look and settings are still changing.
 
@@ -591,7 +657,7 @@ Use it for green strikes in a radiation storm, or different colours per weather 
 
 ### Sand piling up
 
-**Where:** New features > Effects ("Sand piles up in sandstorms"); settings on Shaders > SandAccumulation.
+**Where:** Shaders > SandAccumulation (`Enabled`).
 **Default: off.**
 
 Sand collects during sandstorms: on the ground, on top of cars and rocks, and on walls facing the wind. You and nearby
@@ -599,6 +665,7 @@ characters leave footprints in it. It thins out after the storm, faster in rain.
 so Shaders > SnowAccumulation has to be on (it is by default). Footprints and drifts also need its Depth setting.
 
 - `Increase`, `Decrease`: game hours to build the full cover (0.5) and to lose it (24).
+- `RainWash`: how many times faster rain removes the sand (24, about one game hour). 0 keeps it.
 - `Walls`, `WallHeight`: how heavy the coat on walls is and how high it reaches.
 - `Drift`: how much sand heaps up behind walls and rocks.
 - `Coverage`, `DuneScale`: how much open ground gets sand, and how long the low ridges are.
@@ -609,7 +676,7 @@ So far the sand tends to lie as an even blanket, with little visible drifting.
 
 ### Storm sounds
 
-**Where:** New features > Effects ("Storm wind sounds" and "Snow footstep sounds"); sliders on Shaders > StormAudio.
+**Where:** Shaders > StormAudio (`Enabled` for storm wind, `SnowSteps` for footsteps).
 **Default: both off.**
 
 Looping wind with gusts in sandstorms and snowstorms, and a crunch under footsteps on snow. The two have separate
@@ -638,7 +705,7 @@ clouds and things on screen, and rings spread where you or nearby characters ste
 
 ### Snow detection
 
-**Where:** New features > Effects. **Default: on.**
+**Where:** Shaders > Snow, Switches > `SnowDetection`. **Default: on.**
 
 Many weather mods mark their snow weathers as cloudy or rainy. With this on, a weather that drops snow counts as
 snow, so the snow effects, puddles, heat haze and clouds follow it.
@@ -674,7 +741,7 @@ sand.
 
 ### Snow on the lens
 
-**Where:** New features > Effects; settings on Shaders > SnowLens. **Default: on**, only while it snows outdoors.
+**Where:** Shaders > SnowLens. **Default: on**, only while it snows outdoors.
 
 Flakes land on the screen, melt into drops, and frost grows in from the edges. It clears under a roof and indoors.
 `Amount`, `FlakeSize`, `MeltSeconds` and `Frost` change how much you see. `Frost = 0` removes the frost.
@@ -689,7 +756,7 @@ replaces the water, and `Dusting` adds loose snow on top.
 
 ### Blood in snow and puddles
 
-**Where:** New features > Effects; settings on Shaders > BloodStains. **Default: off.**
+**Where:** Shaders > BloodStains. **Default: off.**
 
 Wounds and deaths stain snow cover and rain puddles red. Dry ground keeps the game's own blood. Snow stains need snow
 accumulation on, and puddle stains need wet surfaces. Whether hits on corpses leave blood, and the latest smoother
@@ -702,7 +769,7 @@ look, are not yet confirmed in game.
 
 ### Rain wetness on people
 
-**Where:** New features > Effects; settings on Shaders > ActorWetness. **Default: off.** Restart needed.
+**Where:** Shaders > ActorWetness. **Default: off.** Restart needed.
 
 *Not yet confirmed in game.*
 
@@ -720,15 +787,15 @@ roof check for characters yet, so someone under a porch still gets wet.
 
 ### Volumetric fog and the modern fog model
 
-**Where:** New features > Look ("Modern fog model"); settings on Shaders > VolumetricFog. **Default: off.**
+**Where:** Shaders > VolumetricFog (`Modern`). **Default: off.**
 
 The modern model replaces the fog's look with a more physical one: sun glow in the fog, stronger colour at sunrise
 and sunset, aerial perspective on distant hills. Separate settings for exteriors (`Main`) and interiors. About
-0.15 ms. "Fog: read alternate preset names" lets presets written for other NVR forks set these values too.
+0.15 ms. The `FogAliases` switch on the same page lets presets written for other extenders set these values too.
 
 ### Volumetric light
 
-**Where:** New features > Effects; settings on Shaders > VolumetricLight. **Default: off.** About 0.26 ms outside.
+**Where:** Shaders > VolumetricLight. **Default: off.** About 0.26 ms outside.
 
 Visible light shafts and glow in the air from the sun. Outdoors only, and sun shadows have to be on. It doesn't replace
 the god rays.
@@ -770,9 +837,9 @@ system's top-down map ends (`Distance` on Shaders > ShadowsExteriors > Ortho).
 
 ### Ambient light
 
-**Where:** New features > Effects. **Default: off.** Slightly cheaper than the AO it replaces.
+**Where:** Shaders > AmbientLight. **Default: off.** Slightly cheaper than the AO it replaces.
 
-A half-resolution ambient light and occlusion pass (GTAO) that replaces NVR's ambient occlusion. It darkens creases,
+A half-resolution ambient light and occlusion pass (GTAO) that replaces the older ambient occlusion. It darkens creases,
 corners and the ground under things.
 
 - `OcclusionStrength` and `DarkestOcclusion`: how dark it gets.
@@ -781,7 +848,7 @@ corners and the ground under things.
 
 ### Heat haze
 
-**Where:** New features > Effects. **Default: off.** About 0.08 ms, outside in hot hours.
+**Where:** Shaders > HeatHaze. **Default: off.** About 0.08 ms, outside in hot hours.
 
 Shimmering air along the horizon on hot afternoons. It's gone at night and in rain or snow, and never touches things
 close to you.
@@ -793,7 +860,7 @@ close to you.
 
 ### Bloom look
 
-**Where:** New features > Look; settings on Shaders > Bloom. **Default: off.**
+**Where:** Shaders > Bloom, Switches > `BloomLook`. **Default: off.**
 
 Extra bloom options. At their default values none of them change anything, so switch the row on and then raise what you
 want.
@@ -810,7 +877,7 @@ want.
 *Not yet confirmed in game.*
 
 `MojaveHazeAfternoon.ini` (in the release's `NVGX Optional Presets` folder, or `resource\Presets` in the source) gives clear Mojave afternoons a
-dusty, warm horizon with heat shimmer. Copy it into your NVR presets folder and pick it for a place in the Locations
+dusty, warm horizon with heat shimmer. Copy it into your `NVRPresets` folder and pick it for a place in the Locations
 window, or rename it to `Weather_<weather editor ID>_Day.ini` (needs weather presets and time slots). It switches on
 heat haze and the physical sky. Its thin mid cloud layer only shows if you also turn volumetric clouds on. It hasn't
 been tuned in game.
@@ -822,12 +889,12 @@ been tuned in game.
 
 **Where:** Shaders > Lut. **Default: off.**
 
-A colour lookup table (LUT) applied after NVR's colouring. Pick a file from `Data\Textures\Effects\LUT`
+A colour lookup table (LUT) applied after the other colouring. Pick a file from `Data\Textures\Effects\LUT`
 (`neutral_32.dds` changes nothing). Formats: 3D DDS, or a strip image like a 1024x32 PNG.
 
 - `Strength`: how much of the grade is used.
-- `NightFile`, `InteriorFile`: separate LUTs for night and interiors (with the "LUT night/interior slots" switch on
-  the New features Look tab). Outside, day and night blend by time of day.
+- `NightFile`, `InteriorFile`: separate LUTs for night and interiors (with the `LutSlots` switch on
+  the same page). Outside, day and night blend by time of day.
 - `FadeSeconds`: crossfade when the LUT changes, for example when a weather preset brings another one.
 - `HDRCompat`: keeps bright highlights from clipping with a normal LUT.
 - **Grade** section: an in-game grade on top of the LUT (exposure, temperature, tint, contrast, saturation,
@@ -841,13 +908,15 @@ A drag-and-drop converter for LUT files is in the `tools` folder.
 
 **Where:** Shaders > Tonemapping.
 
+The tonemapper is picked by name at the top of the page, with one picker for exteriors and one for interiors.
+
 - **Mode 11, Khronos PBR Neutral**: texture colours stay as they are and only the brightest parts roll off to white.
-- **Hue-safe clip** (New features > Look, off): very bright colours keep their hue instead of turning yellow or
+- **Hue-safe clip** (`HueSafeClip` on Shaders > Tonemapping, off): very bright colours keep their hue instead of turning yellow or
   white as they clip.
 
 ### Temporal anti-aliasing (TAA)
 
-**Where:** New features > Effects. **Default: off.** About 0.17 ms.
+**Where:** Shaders > TAA. **Default: off.** About 0.17 ms.
 
 Smooths jagged edges and shimmer by blending with earlier frames. It also smooths the dotted look of terrain blending
 and fading distant objects.
@@ -871,7 +940,7 @@ distance.
 
 ### Terrain variation and blending
 
-**Where:** New features > Effects; settings on Shaders > Terrain. **Default: off.** Restart needed. The Terrain shader
+**Where:** Shaders > Terrain, Variation and Blending. **Default: off.** Restart needed. The Terrain shader
 itself has to be on (it is off by default).
 
 - **Terrain variation**: breaks up the repeating pattern of ground textures. About 0.03 ms.
@@ -880,21 +949,21 @@ itself has to be on (it is off by default).
 
 ### PBR modes
 
-**Where:** New features > PBR. Restart needed. PBR itself (Shaders > PBR) is off by default and has to be on for any
+**Where:** Shaders > PBR. Restart needed. PBR itself (Shaders > PBR) is off by default and has to be on for any
 of this to show.
 
 `Shaders.PBR.Main Mode`:
-- **0**: original NVR PBR (default).
+- **0**: original PBR (default).
 - **1**: this build's PBR: ambient light from sky and ground, shine from the specular mask, roughness from gloss.
 - **2**: original shaders with a metal look and per-texture material rules.
 
-Also on that tab: **PBR metal look** and **PBR material rules** (both off). The metal look judged metal by colour
+Also on that page: **PBR metal look** and **PBR material rules** (both off). The metal look judged metal by colour
 and could turn dull tan surfaces like sandbags gold, which is why it stays off by default. Material rules
 (`NewVegasReloaded.dll.materials.txt`) set the material per texture instead.
 
 ### Sunlight through grass
 
-**Where:** New features > Look; settings on Shaders > GrassLighting. **Default: off.** Restart needed.
+**Where:** Shaders > GrassLighting. **Default: off.** Restart needed.
 
 *Not yet confirmed in game.*
 
@@ -909,7 +978,7 @@ Use it for low morning and evening sun.
 
 ### Skin shader
 
-**Where:** New features > Effects; settings on Shaders > Skin. **Default: off.** Restart needed.
+**Where:** Shaders > Skin. **Default: off.** Restart needed.
 
 *Not yet confirmed in game.*
 
@@ -924,13 +993,12 @@ highlights, while keeping the game's face colours.
 
 ### Blood on your weapon and hands
 
-**Where:** New features > Effects; settings on Shaders > HandBlood. **Default: off.** Restart needed. PBR (Shaders >
+**Where:** Shaders > HandBlood. **Default: off.** Restart needed. PBR (Shaders >
 PBR) has to be on.
 
-*Not yet confirmed in game.*
-
 Hits close to you spatter your first-person weapon, gloves and hands. The blood runs, dries, fades and washes off in
-water. Ported from Vegas Shaders by adeesababa. Bare hands drawn with the game's skin shaders may stay clean.
+water. Ported from Vegas Shaders by adeesababa. Bare hands get spots only, without the running drips, and only with the
+Skin shader on; with it off they stay clean.
 
 - `PerHit`: how much each hit adds.
 - `Reach`: how close a hit has to be (point blank and melee).
@@ -968,8 +1036,8 @@ A typical way to give one area its own look:
    Weather page's **Force this weather** to check different weathers, and `set timescale to` / wait to check times
    of day.
 4. Put the values in a preset:
-   - For the whole area: Locations window > Presets, open (or create) the area's preset, **Add NVR settings...**,
-     pick the effects you changed, save.
+   - For the whole area: Locations window > Presets, open (or create) the area's preset, pick each effect you changed
+     and add its settings (**Add** or **Add all on this page**), save.
    - For one weather: Weather page > pick the weather > **Save NVR preset for this weather**.
    - For one weather at one time of day: turn on **Time slots**, pick the slot, save.
 5. Press **Reload** in the Locations window if you edited files by hand.

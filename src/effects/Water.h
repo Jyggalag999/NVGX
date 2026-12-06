@@ -40,6 +40,16 @@ public:
 
 	void	UpdateIce(TESWaterForm* currentWater);
 
+	// The water planes nearest the player (x, y, height, radius; radius 0 = unused), for the effects that must tell water
+	// from flat ground (snow, puddles). The last entry's x: how far out the list is complete.
+	static constexpr int	PlaneSlots = 16;	// must match Includes/WaterPlanes.hlsl
+	D3DXVECTOR4	Planes[PlaneSlots + 1] = {};
+	static constexpr int	PlaneMapWidth = 32;	// the same list as a texture (TESR_WaterPlaneMap), for shaders out of registers
+	IDirect3DTexture9*	PlaneMap = nullptr;
+	D3DXVECTOR4	PlanesInMap[PlaneSlots + 1] = {};
+	bool	planeMapWritten = false;
+	void	UpdatePlanes();
+
 	void	UpdateConstants();
 	void	RegisterConstants();
 	void	UpdateSettings();

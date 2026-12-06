@@ -11,6 +11,8 @@
 * through untouched (another thread pauses the filter and wipes the copy after 30 quiet frames).
 */
 #include <d3d9.h>
+#include "OptCounters.h"
+#include <emmintrin.h>
 
 namespace ConstantFilter {
 
@@ -60,13 +62,20 @@ namespace ConstantFilter {
 			for (UINT i = start; i < Registers && i < start + count; i++) copy.known[i] = false;
 			return false;
 		}
-		bool same = count > 0;
-		for (UINT i = 0; i < count; i++) {
-			if (!copy.known[start + i] || memcmp(copy.value[start + i], data + i * 4, sizeof(float) * 4) != 0) { same = false; break; }
+		// One register per SSE compare. Integer compare on purpose: bit-exact like memcmp (-0.0 and NaN included).
+		UINT i = 0;
+		for (; i < count; i++) {
+			if (!copy.known[start + i]) break;
+			const __m128i held = _mm_loadu_si128(reinterpret_cast<const __m128i*>(copy.value[start + i]));
+			const __m128i sent = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i * 4));
+			if (_mm_movemask_epi8(_mm_cmpeq_epi32(held, sent)) != 0xFFFF) break;
 		}
-		if (same) return true;
-		memcpy(copy.value[start], data, sizeof(float) * 4 * count);
-		for (UINT i = 0; i < count; i++) copy.known[start + i] = true;
+		if (i == count) return count > 0;
+		// the registers before i already hold their data
+		for (; i < count; i++) {
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(copy.value[start + i]), _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + i * 4)));
+			copy.known[start + i] = true;
+		}
 		return false;
 	}
 
@@ -83,7 +92,8 @@ namespace ConstantFilter {
 		const int use = Use();
 		if (use > 0) {
 			StatVertexCalls += 1;
-			if (Redundant(Vertex, start, data, count)) { StatVertexSkipped += 1; return D3D_OK; }
+			OPT_COUNT(FilterCalls);
+			if (Redundant(Vertex, start, data, count)) { StatVertexSkipped += 1; OPT_COUNT(FilterSkipped); return D3D_OK; }
 		}
 		else if (use == 0) for (UINT i = start; i < Registers && i < start + count; i++) Vertex.known[i] = false;
 		return OrigVertex(self, start, data, count);
@@ -93,7 +103,8 @@ namespace ConstantFilter {
 		const int use = Use();
 		if (use > 0) {
 			StatPixelCalls += 1;
-			if (Redundant(Pixel, start, data, count)) { StatPixelSkipped += 1; return D3D_OK; }
+			OPT_COUNT(FilterCalls);
+			if (Redundant(Pixel, start, data, count)) { StatPixelSkipped += 1; OPT_COUNT(FilterSkipped); return D3D_OK; }
 		}
 		else if (use == 0) for (UINT i = start; i < Registers && i < start + count; i++) Pixel.known[i] = false;
 		return OrigPixel(self, start, data, count);

@@ -18,6 +18,9 @@
 #define ACTOR_WET_REGISTER c31
 #include "Includes/ActorWet.hlsl"
 #include "Includes/Skin.hlsl"
+#if defined(FULL) && defined(HAND_BLOOD)
+	#include "Includes/HandBloodSkin.hlsl"
+#endif
 
 #if defined(FULL) || defined(LIGHTONLY)
 	float4 AmbientColor : register(c1);
@@ -155,6 +158,10 @@ float4 main(VS_OUTPUT IN) : COLOR0 {
 	skinWetDrop = wetDrop.z;
 	gloss = lerp(gloss, 1.0, ActorWetDraw.x);
 #endif
+#if defined(FULL) && defined(HAND_BLOOD)
+	float blood = HandBloodSkinCover(IN.uv);	// bare first-person hands
+	gloss = lerp(gloss, 1.0, blood * HandBloodDraw.y * 0.6);	// wet blood shines
+#endif
 	float3 E = normalize(IN.eye);
 
 #if POINTS > 0 && (defined(ADDITIVE) || defined(POSLIGHTS))
@@ -221,6 +228,9 @@ float4 main(VS_OUTPUT IN) : COLOR0 {
 	float3 tone = tex2D(FaceGenMap1, IN.uv).rgb;
 	float3 albedo = 2.0 * ((detail + base.rgb) * (2.0 * tone));
 	albedo = (Toggles.x > 0.0) ? albedo * IN.color : albedo;
+#ifdef HAND_BLOOD
+	albedo = HandBloodSkinAlbedo(albedo, blood);
+#endif
 #ifdef ACTOR_WET
 	albedo = ActorWetAlbedo(albedo);
 #endif

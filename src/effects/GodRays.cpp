@@ -93,7 +93,7 @@ bool GodRaysEffect::RenderDedicated(IDirect3DDevice9* Device, IDirect3DSurface9*
 	SetCT();
 	Effect->SetVector(layoutHandle, &layout);
 	UINT passes = 0;
-	result = Effect->Begin(&passes, 0);
+	result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		for (UINT p = 0; p < passes && SUCCEEDED(result); ++p) {
 			const bool combine = p == passes - 1;
@@ -109,7 +109,7 @@ bool GodRaysEffect::RenderDedicated(IDirect3DDevice9* Device, IDirect3DSurface9*
 			HRESULT endResult = Effect->EndPass();
 			if (SUCCEEDED(result)) result = endResult;
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetTexture(5, nullptr);
 	Device->SetRenderTarget(0, RenderTarget);

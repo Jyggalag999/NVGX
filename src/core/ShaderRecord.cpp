@@ -1,4 +1,8 @@
 #include "ShaderRecord.h"
+#include "OptCounters.h"
+#ifdef NVR_DEV
+#include "ShaderCoverage.h"
+#endif
 ShaderProgram::ShaderProgram() {
 
 	FloatShaderValues = NULL;
@@ -104,6 +108,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 	char ShaderSourcePath[MAX_PATH];
 	char ShaderPreprocessedPath[MAX_PATH];
 	char ShaderCompiledPath[MAX_PATH];
+#ifdef NVR_DEV
+	bool covCompiled = false;
+#endif
 	
 	// Build filenames.
 	strcpy(BaseDirectory, ShadersPath);
@@ -201,14 +208,23 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 				else {
 					FileBinary.close();
 					Logger::Log("ERROR: Failed to create buffer for shader binary %s", ShaderCompiledPath);
+#ifdef NVR_DEV
+					ShaderCov::Error("binary", Name, ShaderCompiledPath);
+#endif
 				}
 			}
 			else {
 				Logger::Log("ERROR: Shader binary %s not found.", ShaderCompiledPath);
+#ifdef NVR_DEV
+				ShaderCov::Error("binary", Name, ShaderCompiledPath);
+#endif
 			}
 		}
 
 		CompileSplash::Tick(Compile || !Function);	// progress screen: one shader handled
+#ifdef NVR_DEV
+		covCompiled = Compile || !Function;
+#endif
 		if (Compile || !Function) {
 			// compile if option was enabled or compiled version not found
 			D3DXCompileShader(
@@ -224,6 +240,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 				&ConstantTable
 			);
 			if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
+#ifdef NVR_DEV
+			if (!Shader) ShaderCov::Error("compile", Name, Errors ? (const char*)Errors->GetBufferPointer() : ShaderSourcePath);
+#endif
 			if (Shader) {
 				Function = Shader->GetBufferPointer();
 				std::ofstream FileBinary(ShaderCompiledPath, std::ios::out | std::ios::binary);
@@ -247,6 +266,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 
 		if (FAILED(get)) {
 			Logger::Log("Encountered an issue getting constant table for %s", Name);
+#ifdef NVR_DEV
+			ShaderCov::Error("constanttable", Name, ShaderSourcePath);
+#endif
 			ReportError(get);
 		}
 		else {
@@ -274,6 +296,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 				}
 				else {
 					Logger::Log("ERROR: Failed to create DirectX shader for %s", Name);
+#ifdef NVR_DEV
+					ShaderCov::Error("create", Name, ShaderSourcePath);
+#endif
 					ReportError(createResult);
 					delete ShaderProg;
 					ShaderProg = nullptr;
@@ -283,8 +308,14 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 	}
 	else {
 		if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
+#ifdef NVR_DEV
+		ShaderCov::Error("preprocess", Name, Errors ? (const char*)Errors->GetBufferPointer() : ShaderSourcePath);
+#endif
 	}
 
+#ifdef NVR_DEV
+	ShaderCov::Loaded(Name, SubPath, !ShaderProg ? "failed" : covCompiled ? "compiled" : "binary");
+#endif
 	timer.LogTime("ShaderRecord::LoadShader");
 
 	if (ShaderSource) ShaderSource->Release();
@@ -336,6 +367,9 @@ void ShaderRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 		Handle = ConstantTable->GetConstant(NULL, c);
 		ConstantTable->GetConstantDesc(Handle, &ConstantDesc, &ConstantCount);
 		if (memcmp(ConstantDesc.Name, "TESR_", 5)) continue; // Only treat constants named with TESR prefix
+#ifdef NVR_DEV
+		if (ConstantDesc.RegisterSet == D3DXRS_FLOAT4) ShaderCov::Constant(Name, ConstantDesc.Name);
+#endif
 
 		switch (ConstantDesc.RegisterSet) {
 		case D3DXRS_FLOAT4:
@@ -362,6 +396,9 @@ void ShaderRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 			break;
 		default:
 			Logger::Log("Found unsupported constant type in shader constant table: %s : %s", ConstantDesc.Name, ConstantDesc.RegisterSet);
+#ifdef NVR_DEV
+			ShaderCov::Error("constant-type", Name, ConstantDesc.Name);
+#endif
 			break;
 		}
 	}
@@ -377,6 +414,9 @@ void ShaderTextureValue::GetSamplerStateString(ID3DXBuffer* ShaderSource, UINT32
 	size_t SamplerPos = Source.find(("register ( s" + std::to_string(Index) + " )"));
 	if (SamplerPos == std::string::npos) {
 		Logger::Log("[ERROR] %s  cannot be binded: sampler index not found", Name);
+#ifdef NVR_DEV
+		ShaderCov::Error("sampler", Name, "register not found in source");
+#endif
 		return;
 	}
 
@@ -404,6 +444,9 @@ void ShaderTextureValue::GetSamplerStateString(ID3DXBuffer* ShaderSource, UINT32
 	size_t EndStatePos = SamplerLine.rfind("}");
 	if (EndStatePos == std::string::npos || StartStatePos == std::string::npos) {
 		Logger::Log("[ERROR] during binding of %s : Samplerstate description not found", Name);
+#ifdef NVR_DEV
+		ShaderCov::Error("sampler", Name, "no sampler state block");
+#endif
 		return;
 	}
 	SamplerString = SamplerLine.substr(StartStatePos + 1, EndStatePos - StartStatePos - 1);
@@ -420,6 +463,9 @@ void ShaderTextureValue::GetTextureRecord() {
 
 	if (!Type) {
 		Logger::Log("[ERROR] Sampler %s doesn't have a valid type", Name);
+#ifdef NVR_DEV
+		ShaderCov::Error("sampler", Name, "no valid type");
+#endif
 		return;
 	}
 
@@ -459,7 +505,15 @@ void ShaderFloatValue::GetValueFromConstantTable() {
 */
 void ShaderRecord::SetCT() {
 
-	if (HasRenderedBuffer) TheRenderManager->device->StretchRect(TheRenderManager->currentRTGroup->RenderTargets[0]->data->Surface, NULL, TheTextureManager->RenderedSurface, NULL, D3DTEXF_NONE);
+#ifdef NVR_DEV
+	if (OptCounters::Current == OptCounters::FromSetupShader) OPT_COUNT(SetCTSetupShader);
+	else if (OptCounters::Current == OptCounters::FromRenderPass) OPT_COUNT(SetCTRenderPass);
+	else OPT_COUNT(SetCTOther);
+#endif
+	if (HasRenderedBuffer) {
+		OPT_COUNT(CopySetCT);
+		TheRenderManager->device->StretchRect(TheRenderManager->currentRTGroup->RenderTargets[0]->data->Surface, NULL, TheTextureManager->RenderedSurface, NULL, D3DTEXF_NONE);
+	}
 	if (HasDepthBuffer) {
 		//Logger::Log("Resolving depth buffer for shader %s", Name);
 		TheRenderManager->ResolveDepthBuffer(TheTextureManager->DepthTexture);
@@ -469,8 +523,11 @@ void ShaderRecord::SetCT() {
 
 	// reset samplers
 	if (ClearSamplers) {
-		for (int i = 0; i < 16; i++)
+		OPT_COUNT(ClearLoops);
+		for (int i = 0; i < 16; i++) {
+			OPT_COUNT(ClearSets);
 			TheRenderManager->renderState->SetTexture(i, nullptr);
+		}
 	}
 	
 	// binds textures
@@ -495,6 +552,9 @@ void ShaderRecord::SetCT() {
 		else {
 			if (!Sampler->Reported) {
 				Logger::Log("%s : Texture %s was not bound", Name, Sampler->Name);
+#ifdef NVR_DEV
+				ShaderCov::Error("unbound", Name, Sampler->Name);
+#endif
 				Sampler->Reported = true;
 			}
 		}
@@ -509,6 +569,9 @@ void ShaderRecord::SetCT() {
 		if (Constant->Value == nullptr) {
 			if (!Constant->Reported) {
 				Logger::Log("[Error] %s : Couldn't get value for Constant %s", Name, Constant->Name);
+#ifdef NVR_DEV
+				ShaderCov::Error("constant", Name, Constant->Name);
+#endif
 				Constant->Reported = true;
 			}
 			continue;
@@ -524,6 +587,9 @@ void ShaderRecord::SetCT() {
 */
 void NiD3DVertexShaderEx::SetupShader(IDirect3DVertexShader9* CurrentVertexHandle) {
 
+	OPT_COUNT(SetupShaderCalls);
+	OPT_FROM(FromSetupShader);
+
 	if ((!Enabled || !TheSettingManager->SettingsMain.Main.RenderEffects) && ShaderHandleBackup) {
 		ShaderHandle = (IDirect3DVertexShader9*)ShaderHandleBackup;
 		return;
@@ -531,15 +597,15 @@ void NiD3DVertexShaderEx::SetupShader(IDirect3DVertexShader9* CurrentVertexHandl
 
 	if (GetShaderRecord(ShaderRecordType::Exterior) && Player->GetWorldSpace()) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Exterior)->ShaderHandle;
-		if (CurrentVertexHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Exterior)->SetCT();
+		if (CurrentVertexHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Exterior)->SetCT(); }
 	}
 	else if (GetShaderRecord(ShaderRecordType::Interior) && !Player->GetWorldSpace()) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Interior)->ShaderHandle;
-		if (CurrentVertexHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Interior)->SetCT();
+		if (CurrentVertexHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Interior)->SetCT(); }
 	}
 	else if (GetShaderRecord(ShaderRecordType::Default)) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Default)->ShaderHandle;
-		if (CurrentVertexHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Default)->SetCT();
+		if (CurrentVertexHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Default)->SetCT(); }
 	}
 	else if (ShaderHandleBackup) {
 		ShaderHandle = (IDirect3DVertexShader9*)ShaderHandleBackup;
@@ -576,6 +642,9 @@ void __fastcall NiD3DVertexShaderEx::Free(NiD3DVertexShaderEx* shader) {
 */
 void NiD3DPixelShaderEx::SetupShader(IDirect3DPixelShader9* CurrentPixelHandle) {
 
+	OPT_COUNT(SetupShaderCalls);
+	OPT_FROM(FromSetupShader);
+
 	if (!Enabled || !TheSettingManager->SettingsMain.Main.RenderEffects) {
 		ShaderHandle = (IDirect3DPixelShader9*)ShaderHandleBackup;
 		return;
@@ -583,15 +652,15 @@ void NiD3DPixelShaderEx::SetupShader(IDirect3DPixelShader9* CurrentPixelHandle) 
 
 	if (GetShaderRecord(ShaderRecordType::Exterior) && Player->GetWorldSpace()) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Exterior)->ShaderHandle;
-		if (CurrentPixelHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Exterior)->SetCT();
+		if (CurrentPixelHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Exterior)->SetCT(); }
 	}
 	else if (GetShaderRecord(ShaderRecordType::Interior) && !Player->GetWorldSpace()) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Interior)->ShaderHandle;
-		if (CurrentPixelHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Interior)->SetCT();
+		if (CurrentPixelHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Interior)->SetCT(); }
 	}
 	else if (GetShaderRecord(ShaderRecordType::Default)) {
 		ShaderHandle = GetShaderRecord(ShaderRecordType::Default)->ShaderHandle;
-		if (CurrentPixelHandle != ShaderHandle) GetShaderRecord(ShaderRecordType::Default)->SetCT();
+		if (CurrentPixelHandle != ShaderHandle) { OPT_COUNT(HandleChanges); GetShaderRecord(ShaderRecordType::Default)->SetCT(); }
 	}
 	else {
 		ShaderHandle = (IDirect3DPixelShader9*)ShaderHandleBackup;

@@ -6,6 +6,10 @@ void PBRShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_PBRAmbientData", &Constants.AmbientData);
 	TheShaderManager->RegisterConstant("TESR_PBRMetal", &Constants.Metal);
 	TheShaderManager->RegisterConstant("TESR_PBRMetalLook", &Constants.MetalLook);
+	// per-object material rules (c197-c199): MaterialRulesDraw uploads them after each bind; these are the "no rule" values a bind starts from
+	TheShaderManager->RegisterConstant("TESR_MaterialRule", &MaterialRule);
+	TheShaderManager->RegisterConstant("TESR_MaterialRough", &MaterialRough);
+	TheShaderManager->RegisterConstant("TESR_MaterialTint", &MaterialTint);
 }
 
 

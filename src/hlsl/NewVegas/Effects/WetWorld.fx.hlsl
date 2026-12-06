@@ -99,6 +99,8 @@ VSOUT FrameVS(VSIN IN)
 #include "Includes/Normals.hlsl"
 #include "Includes/Sky.hlsl"
 #include "Includes/PBR.hlsl"
+#define WATER_PLANE_MAP_REGISTER s11
+#include "Includes/WaterPlanes.hlsl"
 
 
 float3 ComputeRipple(float2 UV, float CurrentTime, float Weight)
@@ -320,10 +322,8 @@ float4 Wet( VSOUT IN ) : COLOR0
 	eyeDirection = normalize(eyeDirection);
 
 	// early out to avoid computing pixels that aren't puddles
-	float waterTreshold = (depth/farZ) * 500;
-	float isWaterSurface = (floorAngle > 0.9) && (worldPos.z > TESR_WaterSettings.x - waterTreshold) && (worldPos.z < TESR_WaterSettings.x + waterTreshold);
 	float wetLook = TESR_WetWorldWet.x;
-    if (depth > DrawD || (floorAngle == 0 && wetLook <= 0) || isWaterSurface) return baseColor;
+    if (depth > DrawD || (floorAngle == 0 && wetLook <= 0) ) return baseColor;
 	float isFlat = saturate(floorAngle * 4); // ripples on flat ground (soft, so road facets do not switch on and off); water below sets it to 1
 	float viewmodelDepth = tex2D(TESR_DepthBufferViewModel, IN.UVCoord).x;
 	if ((TESR_DepthConstants.z == 0 && viewmodelDepth < 0.9) || (TESR_DepthConstants.z > 0 && viewmodelDepth > 0.01)) return baseColor; // filter out viewmodel
@@ -342,6 +342,13 @@ float4 Wet( VSOUT IN ) : COLOR0
 
 	// Under a roof: something is well above this pixel. Generous, because one ortho texel covers a whole pothole or kerb.
 	float height = OrthoHeight(ortho_pos.xy, ortho_pos.z);
+
+	// No puddles on water. Water planes are not in the height map: a surface that is in the map at the pixel's own height is
+	// solid ground; it is only water when the map's surface lies well below (the bed) or the map does not reach here.
+	[branch] if (floorAngle > 0.9 && OnWaterPlane(worldPosRel.xyz, max((depth / farZ) * 500, 8.0f)) > 0.5f) {
+		bool mapped = all(abs(ortho_pos.xy - 0.5) < 0.5) && ortho < 0.9999;
+		if (!mapped || height - OrthoHeight(ortho_pos.xy, ortho) > 16.0f) return baseColor;
+	}
 	float openSky = max(aboveGround, 1 - smoothstep(40, 90, OrthoHeight(ortho_pos.xy, ortho) - height));
 
 	// Water depth here. Hollows: below the brim (rim of the hole, but never more than w above the lowest ground nearby, so a

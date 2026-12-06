@@ -38,7 +38,7 @@ void ShadowsInteriorsEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9*
 	HRESULT result = Effect->SetTechnique(technique);
 	if (SUCCEEDED(result)) SetCT();
 	UINT passes = 0;
-	if (SUCCEEDED(result)) result = Effect->Begin(&passes, 0);
+	if (SUCCEEDED(result)) result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		IDirect3DBaseTexture9* source = shadowTexture;
 		for (UINT p = 0; p < 3 && SUCCEEDED(result); ++p) {
@@ -56,7 +56,7 @@ void ShadowsInteriorsEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9*
 			if (SUCCEEDED(result)) result = endResult;
 			source = combine ? nullptr : scratch->scratchTexture[p];
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetTexture(4, nullptr);
 	Device->SetRenderTarget(0, RenderTarget);

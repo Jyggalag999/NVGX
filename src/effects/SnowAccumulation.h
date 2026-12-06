@@ -109,7 +109,7 @@ public:
 		bool	Enabled = false;
 		float	Increase = 0.5f;	// game hours of full sandstorm until the ground is covered
 		float	Decrease = 24.0f;	// game hours until the cover is gone again
-		float	RainWash = 4.0f;	// goes this many times faster in rain
+		float	RainWash = 24.0f;	// goes this many times faster in rain
 		float	Color[3] = { 1.0f, 1.0f, 1.0f };	// tint over the sand textures' colour (linear), Darken applied
 		float	Drift = 0.8f;
 		float	Coverage = 0.5f;	// share of open ground with sand at the full amount

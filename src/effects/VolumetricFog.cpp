@@ -196,7 +196,7 @@ void VolumetricFogEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Re
 		result = Effect->SetVector(flagsHandle, &flags);
 	}
 	UINT passes = 0;
-	if (SUCCEEDED(result)) result = Effect->Begin(&passes, 0);
+	if (SUCCEEDED(result)) result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		Device->SetTexture(5, nullptr);
 		result = Device->SetRenderTarget(0, chain.Output());
@@ -208,7 +208,7 @@ void VolumetricFogEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Re
 			HRESULT endResult = Effect->EndPass();
 			if (SUCCEEDED(result)) result = endResult;
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetTexture(5, nullptr);
 	Device->SetRenderTarget(0, RenderTarget);

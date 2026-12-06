@@ -56,6 +56,40 @@ void RegisterLocationTests() {
 		return true;
 	});
 	// lookseq: logs the next 30 cloud-look picks per pool + usage counts ([LookSeq])
+	// editbench <section> <key> [value]: what one tick of a menu slider costs, full reload against the live path (20 each),
+	// then leaves [value] set through the live path.
+	TestRunner::Register("editbench", [](const Args& a, std::string& m) {
+		SettingManager::Configuration::ConfigNode n;
+		if (a.size() < 2 || !TheSettingManager->Config.FillNode(&n, a[0].c_str(), a[1].c_str())) { m = "editbench <section> <key> [value]"; return false; }
+		auto effectsReread = [] {
+			TheGameMenuManager->UpdateSettings();
+			for (const auto& [name, effect] : TheShaderManager->EffectsNames) (*effect)->UpdateSettings();
+			for (const auto& [name, shader] : TheShaderManager->ShaderNames) (*shader)->UpdateSettings();
+			SkyColors::UpdateSettings();
+		};
+		LARGE_INTEGER f, t0, t1;
+		QueryPerformanceFrequency(&f);
+		double ms[2] = { 0.0, 0.0 };
+		bool live = true;
+		for (int mode = 0; mode < 2; mode++) {
+			TheSettingManager->LoadSettings(); effectsReread();	// both start with the cache warm
+			for (int i = 0; i < 20; i++) {
+				QueryPerformanceCounter(&t0);
+				if (mode == 0) { TheSettingManager->SetSetting(&n); TheSettingManager->LoadSettings(); }
+				else live = TheSettingManager->SetSettingLive(&n);
+				effectsReread();
+				QueryPerformanceCounter(&t1);
+				ms[mode] += 1000.0 * (t1.QuadPart - t0.QuadPart) / f.QuadPart / 20.0;
+			}
+		}
+		if (a.size() > 2) { strncpy(n.Value, a[2].c_str(), sizeof(n.Value) - 1); n.Value[sizeof(n.Value) - 1] = 0; TheSettingManager->SetSettingLive(&n); }
+		char line[200];
+		snprintf(line, sizeof(line), "%s %s: one edit %.2f ms with the full reload, %.2f ms live (live path used: %d)", a[0].c_str(), a[1].c_str(), ms[0], ms[1], live ? 1 : 0);
+		Logger::Log("[Test] editbench %s", line);
+		m = line;
+		return true;
+	});
+
 	TestRunner::Register("lookseq", [](const Args&, std::string& m) {
 		if (!TheShaderManager->Effects.VolumetricClouds) { m = "no clouds effect"; return false; }
 		m = TheShaderManager->Effects.VolumetricClouds->LookSequenceReport();

@@ -2,7 +2,7 @@
 /*
 * Registry of every feature that is not stock NVR: our own work, the ports from the p84 fork and our performance ports.
 * One row per feature: its on/off key, where its other settings live, whether it needs a restart, what it costs.
-* The "New features" menu page and the origin badges are built from this table. std only (the menu preview uses it too).
+* The menu uses it for the switches shown on their effect pages, the restart badges and the search. std only (the menu preview uses it too).
 *
 * Rule: a feature is active when !Compat.OriginalBehaviour && its key. A stock NVR toml loads unchanged: every key here
 * is new, with a default that keeps today's picture. OurFeaturesGame.cpp has Active() (engine side).
@@ -17,11 +17,11 @@ namespace OurFeatures {
 		// Look
 		SkyTint, SkyPhysical, SkyDither, LutSlots, BloomLook, HueSafeClip, FogModern, FogAliases, PresetSkyColors,
 		// Effects
-		AmbientLight, VolumetricLight, HeatHaze, Clouds, Sandstorm, Lightning, StormSounds, SnowSteps, BloodStains, HandBlood, ActorWetness, Skin, GrassLighting, SandPile, SnowDetection, SnowLens, SnowDepth, TAA, TerrainVariation, TerrainBlending,
+		AmbientLight, VolumetricLight, HeatHaze, Clouds, Sandstorm, Lightning, StormSounds, SnowSteps, BloodStains, HandBlood, ActorWetness, Skin, GrassLighting, SandPile, SnowDetection, SnowLens, SnowDepth, TAA, TerrainVariation, TerrainBlending, Aurora, FantasySky, SunGlare,
 		// Performance
 		ParallaxNight, FrameChain, ChainUsesGameTexture, SlimDepthBuffer, DedicatedAO, CompositeFog, MergedPointShadows,
-		CubeMapFaceCulling, SkipUnusedCubeMap, CubeMapCameraCulling, PartialShadowAtlasUpdate, SharedShadowWalk, BatchScriptSettings,
-		DedicatedGodRays, SkipEmptyLayers, IsoHeightTaps, ParallaxLite, BatchBoneUploads, PortalLightPriority, PortalCullUnshadowed,
+		CubeMapFaceCulling, SkipUnusedCubeMap, CubeMapCameraCulling, LampShadowSplit, PartialShadowAtlasUpdate, SharedShadowWalk, BatchScriptSettings,
+		DedicatedGodRays, SkipEmptyLayers, IsoHeightTaps, ParallaxLite, PortalLightPriority, PortalCullUnshadowed,
 		HiddenObjectCulling, SkipRedundantConstants, StaggeredSunShadows,
 		// PBR
 		PbrMode, PbrMetal, PbrMaterialRules,

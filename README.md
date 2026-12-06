@@ -5,8 +5,9 @@ adds new looks and tools.
 
 **Website:** https://jyggalag999.github.io/NVGX/
 
-I love how NVR looks, I just didn't love what it cost on my modlist. In the casinos it spent 14 to 17 ms of CPU time on
-its own work every frame, and outdoors its shadow maps alone took about 5 ms of GPU time. So NVGX goes after that
+I love what a graphics extender does for this game, I just didn't love what it cost on my modlist. In the casinos it
+spent 14 to 17 ms of CPU time on its own work every frame, and outdoors its shadow maps alone took about 5 ms of GPU
+time. So NVGX goes after that
 per-frame overhead. It also has a settings menu you can actually use with a mouse.
 
 **The defaults trade a little visual quality for performance.** `PerformancePreset` is on and trims the sun and lamp
@@ -16,9 +17,9 @@ terrain shortcuts (`IsoHeightTaps`, `ParallaxLite`) are on too and change the pi
 <a id="why-nvgx-exists"></a>
 ![Why NVGX exists](docs/images/headers/why-nvgx-exists.png)
 
-Full credit goes to everyone who has worked on NVR and pushed it as far as it has gone. NVGX wouldn't exist without them.
 
-I started it because the forks out there weren't after what I wanted. They tend to pile features in without much profiling, or
+
+I started it because what was out there wasn't after what I wanted. They tend to pile features in without much profiling, or
 without asking whether a feature is worth what it costs. With an aging renderer and an engine this old, I'd rather measure
 first.
 
@@ -27,7 +28,7 @@ and testing playground: fixing annoyances, trying out new effects, and adding th
 was missing.
 
 Compatibility mattered just as much. Having to remake your whole preset is one of the biggest reasons not to switch, so any
-NVR preset should work in NVGX without breaking. Every addition was built to stay compatible and configurable, with a full
+preset you already have should work in NVGX without breaking. Every addition was built to stay compatible and configurable, with a full
 set of options for preset makers and for anyone who just wants to change how their game looks.
 
 To bring an old preset up to date there is a drag-and-drop converter in `tools\PresetConvert`. It keeps your values,
@@ -40,8 +41,7 @@ Each version's changes are in [CHANGELOG.md](CHANGELOG.md), newest first. In sho
 looks that stay off until you switch them on (volumetric clouds, distant lightning, physical sky, fog, TAA and more) with
 a switch for each on the New features page, and fixes PBR changing brightness as you turn the camera.
 
-2.1 adds a see-through mode for the menu (press Home to watch the picture change while you edit), an "Add NVR
-settings" button and proper controls in the preset editor, and fixes metal objects blinking in PBR mode 2.
+2.1 adds a see-through mode for the menu (press Home to watch the picture change while you edit), a button for adding settings and proper controls in the preset editor, and fixes metal objects blinking in PBR mode 2.
 
 3.0 renames the project to NVGX and turns the snow effects on by default. It also adds a Sky colours page (presets can
 set the sky and light colours instead of the weather), puddles and wet surfaces in rain, and location presets for each
@@ -55,6 +55,14 @@ The menu and the shader compile screen also have a new western look you can reco
 settings into the preset `.ini` that applies where you are.
 
 3.1.1 slows the volumetric clouds down to a gentle drift. They used to cross the sky at 30 to 120 m/s.
+
+3.2 changes the preset editor to look and work like the settings menu, and drops the New features page: its switches
+now sit on the pages of the effects they belong to.
+
+3.3 swaps the cloud looks for a smaller hand-picked set of eleven, and lets you pick the tonemapper by name.
+
+3.4 adds an aurora, a fantasy night sky and sun glare (all off by default), fixes flickering sun shadows, and removes a
+speed-up that could break first-person arm animations after using a door.
 
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
@@ -114,8 +122,8 @@ Every test, the frame breakdown and the per-effect costs are in the
 <a id="the-door-freeze-is-gone"></a>
 ![The door freeze is gone](docs/images/headers/the-door-freeze-is-gone.png)
 
-This was the big one for me. Cartographer sets NVR's values with scripts every time you change cells, and each of those
-calls rebuilt NVR's whole settings table. On my setup at Mojave Outpost that was 95 rebuilds per door, over a full second of frozen
+This was the big one for me. Cartographer sets the graphics values with scripts every time you change cells, and each of those
+calls rebuilt the whole settings table. On my setup at Mojave Outpost that was 95 rebuilds per door, over a full second of frozen
 game!
 
 Now script calls get batched into one rebuild per frame, and better still, Cartographer's job is built right into the DLL.
@@ -135,20 +143,14 @@ automatically; if `Cartographer.esp` is enabled, NVGX leaves locations to it, so
 <a id="faster-frames"></a>
 ![Faster frames](docs/images/headers/faster-frames.png)
 
-Most of the per-frame savings come from the **UNOFFICIAL Boutique fork by CountessAshe and Winston**, which this build sits
-on top of. They measured it on a GTX 1070 at 1440p with 4.4.1's default settings:
-
-| Scene | 4.4.1 | Boutique |
-|---|---|---|
-| Lamp-lit casino interior | 24.7 ms (40.5 FPS) | 15.8 ms (63.1 FPS) |
-| Desert at noon | 27.8 ms (36.0 FPS) | 19.7 ms (50.7 FPS) |
-
-What each of their changes does is in [docs/UNOFFICIAL-4.4.1-BOUTIQUE.md](docs/UNOFFICIAL-4.4.1-BOUTIQUE.md).
+Most of the per-frame savings come from the base NVGX is built on (see [Credits](#credits-and-license)): effects chain
+into each other without copying the whole frame after each one, the depth buffer is slimmer, ambient occlusion and god
+rays get their own small buffers, and lamp shadows skip cube map sides nobody can see.
 
 On top of that I added a few sun shadow tricks. `PartialShadowAtlasUpdate` and `SharedShadowWalk` are always on. `SpreadLod` spreads the far shadow update out so you don't get a spike every 4th frame, and it comes
 with the preset. I haven't measured them one by one yet, so I'm not putting numbers on them.
 
-And the preset: on my RX 7900 XTX it took NVR's own GPU time from about **6.2 to 4.0 ms** per frame in the Wasteland. That's
+And the preset: on my RX 7900 XTX it took the extender's own GPU time from about **6.2 to 4.0 ms** per frame in the Wasteland. That's
 one card in one area, so if you benchmark it on yours, I'd love to see the results!
 
 New in 1.2, measured on my RX 7900 XTX with DXVK in the Wasteland (Mojave Outpost), flipping one setting on and off in
@@ -172,8 +174,8 @@ measure something, it says so.
 <a id="dxvk-optional-but-wow"></a>
 ![DXVK (optional, but wow)](docs/images/headers/dxvk-optional-but-wow.png)
 
-Honestly, the biggest jump on my PC wasn't NVR at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
-130 in the same build, because the native driver was choking on draw calls. NVR's own passes cost 2.4-4 ms either way.
+Honestly, the biggest jump on my PC wasn't the graphics extender at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
+130 in the same build, because the native driver was choking on draw calls. The extender's own passes cost 2.4-4 ms either way.
 
 It's included in [`DXVK (optional)/`](DXVK%20(optional)), the unmodified official DXVK 3.1.1 with its license. You need a
 GPU with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
@@ -185,43 +187,92 @@ so the launcher saw your real card and could pick different settings.
 <a id="install"></a>
 ![Install](docs/images/headers/install.png)
 
-Grab the zip from [Releases](https://github.com/Jyggalag999/NVGX/releases). It's
-the whole thing: DLL, shaders and textures. Install it like any other mod with
-your mod manager (or unzip it into `Data`), and disable or remove New Vegas Reloaded and any older version of NVGX. The zip has `NVGX.dll` and a small
-`NewVegasReloaded.dll` of its own, so installing over an old NVR replaces its DLL. If a real NVR DLL still wins, NVGX
-shows a message and closes the game. The End
-key opens the menu and Delete opens the Locations window; both can be changed on the menu's Keybinds page.
+**You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
+[requirements page](docs/REQUIREMENTS.md) lists the rest.
 
-**The first launch is slow.** The first time you start the game (and after an update that changes shaders), NVGX compiles
-all its shaders, which can take 3 minutes or more before the main menu shows up. The game isn't frozen, so let it
-finish. Later launches load the saved shaders and start at normal speed. Changing a setting that alters shader
-code (PBR mode, Terrain blending or variation, Physical sky, Skin shader, Sunlight through grass, Rain wetness on
-people, Blood on your weapon and hands) compiles the affected shaders again on the next start.
+**Download:** on the [Releases](https://github.com/Jyggalag999/NVGX/releases) page, get
+`NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`. That one file is the whole mod. You don't need "Source code". The preset
+converter and DXVK zips are optional extras.
 
-Updating from NVR or an older version of NVGX? There is nothing to rename. NVGX uses the same
-`NewVegasReloaded.dll.toml` and the same `Data\Shaders\NewVegasReloaded` folder, so your settings, preset mods and shader
-addons keep working. The zip doesn't include a toml; on a fresh install the settings come from the defaults.
+### Mod Organizer 2 (recommended)
 
-The `NewVegasReloaded.dll` in the zip is not New Vegas Reloaded and has none of its code. It only lets mods that check
-for NVR see NVGX, so keep it.
+Don't unzip anything yourself, MO2 does it.
 
-**The shader cache clears itself after an update.** On the first launch with a new version, the DLL deletes the old
-compiled shaders and builds them again, so that launch is slow once. If the picture still looks wrong after an update,
-you can delete the two `Cache` folders by hand: `Data\Shaders\NewVegasReloaded\Shaders\Cache` and
-`Data\Shaders\NewVegasReloaded\Effects\Cache`. On MO2 they usually sit in Overwrite or inside the NVGX mod folder, so
-check both.
+> **Updating, or your settings are inside your old graphics mod?** Read [Keeping your settings](#keeping-your-settings) first.
 
-For DXVK, grab the separate DXVK zip from the same release and copy `d3d9.dll` and `dxvk.conf` next to `FalloutNV.exe`.
+1. In MO2's left list, **untick** any other graphics extender and any older NVGX. NVGX replaces them.
+2. Click **Install a new mod from an archive** at the top left (or press `Ctrl+M`) and pick the zip.
+3. Name it `NVGX` and click **OK**. If MO2 shows you the contents, `nvse`, `Shaders` and `Textures` belong at the top
+   level, so leave them as they are.
+4. **Tick the box** next to `NVGX` to turn it on.
+5. Drag `NVGX` to where your old graphics mod sat in the left list. Preset mods go **below** it, so their files win.
+6. Start the game from MO2 through **NVSE**, the way you normally do.
+7. **Wait.** The first start can take 3 minutes or more (see [First start](#first-start)).
+8. In game, press **End**. If the NVGX menu opens, you're done.
 
-**Preset not kicking in?** If you ran an earlier build of NVGX, your toml might already say
-`PerformancePreset = false`. Flip it on in the menu and it sticks.
+On a new install the game creates your settings file, `NewVegasReloaded.dll.toml`, and MO2 usually puts it in
+**Overwrite**. That's normal.
 
-**Can I use it with the official NVR or the Boutique build?** Not at the same time. NVGX replaces them.
+### Vortex or manual install
 
-**Game won't reach the main menu?** Since 1.1 you get a popup if the defaults toml or the shader folder is missing, which
-means only part of the zip got installed. If it still won't start, set `StartupLog = true` under `[_Main.Main.Profiler]` in
-`NewVegasReloaded.dll.toml` and send me `NVGX.log` and your `CrashLogger.log`. The last `[Startup]` line shows
-where it stopped.
+- **Vortex:** use **Install From File**, pick the zip, then enable and deploy it. Disable any other graphics extender and
+  older NVGX versions.
+- **Manual:** back up your settings, remove your old graphics extender files, then unzip into the game's `Data` folder. Afterwards you
+  should have `Data\nvse\Plugins\NVGX.dll`.
+
+### First start
+
+NVGX compiles all its shaders the first time, which can take 3 minutes or more before the main menu shows up. **The
+game isn't frozen, so let it finish.** Later starts are normal speed. An update makes it compile again, and so does
+changing a setting that alters shader code (PBR mode, Terrain blending or variation, Physical sky, Skin shader, Sunlight
+through grass, Rain wetness on people, Blood on your weapon and hands).
+
+**End** opens the settings menu and **Delete** opens the Locations window. You can change both on the menu's Keybinds
+page.
+
+### Keeping your settings
+
+There is nothing to rename. NVGX uses the same `NewVegasReloaded.dll.toml` and the
+same `Data\Shaders\NewVegasReloaded` folder, so your settings, preset mods and shader addons keep working. The zip has
+no toml, so it won't overwrite yours.
+
+**On MO2**, your settings can live inside the old mod's folder, where unticking or replacing that mod loses them. Before
+you do either:
+
+1. Right-click the old mod and choose **Open in Explorer**.
+2. Look for `nvse\Plugins\NewVegasReloaded.dll.toml` (your settings) and `Config\Cartographer` (location presets).
+3. If they're there, copy them somewhere safe. After installing NVGX, right-click it, choose **Open in Explorer** and
+   copy them into the same places.
+
+Files that are in **Overwrite** instead can stay there. They keep working.
+
+### Updating NVGX on MO2
+
+1. Copy your settings out of the `NVGX` mod folder, as described above.
+2. Install the new zip, name it `NVGX` again and choose **Replace** when MO2 asks. This removes the old files.
+3. Copy your settings back and check that the mod is still ticked.
+
+The old compiled shaders are cleared automatically, so the next start is slow once.
+
+### DXVK (optional)
+
+DXVK does **not** go in MO2 or Vortex. Download the DXVK zip from the same release and copy `d3d9.dll` and `dxvk.conf`
+next to `FalloutNV.exe`, in the folder the game really runs from (many modlists use their own "Stock Game" folder). To
+remove it, delete those two files.
+
+### If something goes wrong
+
+- **NVGX shows a message and closes the game:** another graphics extender is still active, so disable that mod. Keep
+  the small `NewVegasReloaded.dll` that comes with NVGX. Some mods look for that file name to find NVGX.
+- **A popup says the defaults toml or shader folder is missing:** only part of the zip got installed. Install it again.
+- **The game won't reach the main menu:** open `NewVegasReloaded.dll.toml`, set `StartupLog = true` under
+  `[_Main.Main.Profiler]`, start again, and send me `NVGX.log` and your `CrashLogger.log`. The last `[Startup]` line shows
+  where it stopped.
+- **The picture looks wrong after an update:** delete `Data\Shaders\NewVegasReloaded\Shaders\Cache` and
+  `Data\Shaders\NewVegasReloaded\Effects\Cache`. On MO2 look in both **Overwrite** and the `NVGX` mod folder.
+- **The performance preset isn't kicking in:** an earlier NVGX build may have saved `PerformancePreset = false` in your
+  toml. Turn it on in the menu and it sticks.
+- **Can I run it next to another graphics extender?** No. NVGX replaces it.
 
 <a id="compile-it-yourself"></a>
 ![Compile it yourself](docs/images/headers/compile-it-yourself.png)
@@ -264,6 +315,8 @@ contributors (zlib/libpng license, see `DXVK (optional)/LICENSE-DXVK.txt`). Most
 NVR Unofficial Optimized (p84) and from Vegas Shaders by adeesababa, the lightning bolts are made from the Resource Boy
 lightning pack, and the thunder, wind and snow step sounds are CC0 recordings; the details are in
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). Dear ImGui, toml11 and the rest of `lib/` keep their own licenses.
+
+Some cloud maps are derived from NASA MODIS imagery, obtained through NASA's Global Imagery Browse Services (GIBS).
 
 Thanks to Sneeze for the textures he has provided for NVGX.
 

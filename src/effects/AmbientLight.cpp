@@ -57,7 +57,12 @@ void AmbientLightEffect::EnsureBuffers() {
 	buffersTried = true;
 	const int width = (TheRenderManager->width + 1) / 2;
 	const int height = (TheRenderManager->height + 1) / 2;
-	TheTextureManager->InitTexture("NVR_AmbientLightPrep", &prepTexture, &prepSurface, width, height, D3DFMT_A32B32G32R32F);
+	// The prep target only holds view depth (r) and the packed normal (g), so two 32-bit channels keep the same values at half
+	// the size (CompactPrep).
+	if (TheSettingManager->GetSettingI("Shaders.AmbientLight.Main", "CompactPrep") != 0)
+		TheTextureManager->InitTexture("NVR_AmbientLightPrep", &prepTexture, &prepSurface, width, height, D3DFMT_G32R32F);
+	if (!prepSurface)
+		TheTextureManager->InitTexture("NVR_AmbientLightPrep", &prepTexture, &prepSurface, width, height, D3DFMT_A32B32G32R32F);
 	TheTextureManager->InitTexture("NVR_AmbientLight0", &bufferTexture[0], &bufferSurface[0], width, height, D3DFMT_A16B16G16R16F);
 	TheTextureManager->InitTexture("NVR_AmbientLight1", &bufferTexture[1], &bufferSurface[1], width, height, D3DFMT_A16B16G16R16F);
 	TheTextureManager->InitTexture("NVR_AmbientLightHistory0", &historyTexture[0], &historySurface[0], width, height, D3DFMT_A16B16G16R16F);
@@ -103,18 +108,18 @@ bool AmbientLightEffect::RenderPrepare(IDirect3DDevice9* Device) {
 	UINT passes = 0;
 	HRESULT result = Device->SetRenderTarget(0, prepSurface);
 	if (SUCCEEDED(result)) result = Device->SetViewport(&reduced);
-	if (SUCCEEDED(result)) result = Effect->Begin(&passes, 0);
+	if (SUCCEEDED(result)) result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		result = Effect->BeginPass(0);
 		if (SUCCEEDED(result)) {
 			result = Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			Effect->EndPass();
 		}
-		Effect->End();
+		EndEffect();
 	}
 	if (SUCCEEDED(result)) {
 		Effect->SetTechnique(smooth);
-		result = Effect->Begin(&passes, 0);
+		result = BeginEffect(&passes);
 		if (SUCCEEDED(result)) {
 			for (UINT p = 0; p < 2 && SUCCEEDED(result); ++p) {
 				Device->SetTexture(5, p == 0 ? prepTexture : nullptr);
@@ -125,7 +130,7 @@ bool AmbientLightEffect::RenderPrepare(IDirect3DDevice9* Device) {
 				result = Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 				Effect->EndPass();
 			}
-			Effect->End();
+			EndEffect();
 		}
 		Effect->SetTechnique(technique);
 	}
@@ -202,7 +207,7 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 	Device->GetRenderState(D3DRS_COLORWRITEENABLE1, &writeMask1);
 	Device->SetRenderState(D3DRS_COLORWRITEENABLE1, 0xF);
 	UINT passes = 0;
-	HRESULT result = Effect->Begin(&passes, 0);
+	HRESULT result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		for (UINT p = 0; p < 6 && SUCCEEDED(result); ++p) {
 			if (p == 0 && prepared) continue;
@@ -232,7 +237,7 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 			HRESULT endResult = Effect->EndPass();
 			if (SUCCEEDED(result)) result = endResult;
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetTexture(5, nullptr);
 	Device->SetTexture(6, nullptr);

@@ -1,4 +1,7 @@
 #include "CellProfiler.h"
+#ifdef NVR_DEV
+#include "ShaderCoverage.h"
+#endif
 #define RESZ_CODE 0x7FA05000
 #include "GpuProfiler.h"
 #include "PortalLights.h"
@@ -76,6 +79,9 @@ void ShaderManager::Initialize() {
 	TheShaderManager->RegisterEffect<HeatHazeEffect>(&TheShaderManager->Effects.HeatHaze);
 	TheShaderManager->RegisterEffect<TAAEffect>(&TheShaderManager->Effects.TAA);
 	TheShaderManager->RegisterEffect<SkyDitherEffect>(&TheShaderManager->Effects.SkyDither);
+	TheShaderManager->RegisterEffect<AuroraEffect>(&TheShaderManager->Effects.Aurora);	// before FantasySky: it makes the shared noise
+	TheShaderManager->RegisterEffect<FantasySkyEffect>(&TheShaderManager->Effects.FantasySky);
+	TheShaderManager->RegisterEffect<SunGlareEffect>(&TheShaderManager->Effects.SunGlare);
 	TheShaderManager->RegisterEffect<ShadowsExteriorEffect>(&TheShaderManager->Effects.ShadowsExteriors);
 	TheShaderManager->RegisterEffect<ShadowsInteriorsEffect>(&TheShaderManager->Effects.ShadowsInteriors);
 	TheShaderManager->RegisterEffect<PointShadowsEffect>(&TheShaderManager->Effects.PointShadows);
@@ -494,6 +500,8 @@ void ShaderManager::UpdateConstants() {
 		if (updateMs > TheSettingManager->UpdateMsMax) TheSettingManager->UpdateMsMax = updateMs;
 	}
 
+	Shaders.Water->UpdatePlanes();	// snow and puddles read them, with or without the water shaders
+
 	// update Constants
 	for (const auto [Name, shader] : ShaderNames) {
 		if ((*shader)->Enabled) (*shader)->UpdateConstants();
@@ -581,6 +589,9 @@ bool ShaderManager::LoadShader(NiD3DVertexShader* Shader) {
 		VertexShader->ShaderProg[ShaderRecordType::Exterior] = NULL;
 		VertexShader->ShaderProg[ShaderRecordType::Interior] = NULL;
 		VertexShader->Enabled = false;
+#ifdef NVR_DEV
+		ShaderCov::Created(VertexShader, VertexShader->Name, true, nullptr, false, nullptr, false, false, false);
+#endif
 		return false;
 	}
 	
@@ -593,6 +604,10 @@ bool ShaderManager::LoadShader(NiD3DVertexShader* Shader) {
 	VertexShader->ShaderProg[ShaderRecordType::Exterior] = (ShaderRecordVertex*)ShaderRecord::LoadShader(VertexShader->Name, "Exteriors\\", Template);
 	VertexShader->ShaderProg[ShaderRecordType::Interior] = (ShaderRecordVertex*)ShaderRecord::LoadShader(VertexShader->Name, "Interiors\\", Template);
 	VertexShader->Enabled = enabled;
+#ifdef NVR_DEV
+	ShaderCov::Created(VertexShader, VertexShader->Name, true, Collection->Name, enabled, Template.Name,
+		VertexShader->ShaderProg[ShaderRecordType::Default] != nullptr, VertexShader->ShaderProg[ShaderRecordType::Exterior] != nullptr, VertexShader->ShaderProg[ShaderRecordType::Interior] != nullptr);
+#endif
 
 	if (VertexShader->ShaderProg[ShaderRecordType::Default] != nullptr || VertexShader->ShaderProg[ShaderRecordType::Exterior] != nullptr || VertexShader->ShaderProg[ShaderRecordType::Interior] != nullptr) {
 		Collection->VertexShaderList.push_back(VertexShader);
@@ -617,6 +632,9 @@ bool ShaderManager::LoadShader(NiD3DPixelShader* Shader) {
 		PixelShader->ShaderProg[ShaderRecordType::Exterior] = NULL;
 		PixelShader->ShaderProg[ShaderRecordType::Interior] = NULL;
 		PixelShader->Enabled = false;
+#ifdef NVR_DEV
+		ShaderCov::Created(PixelShader, PixelShader->Name, false, nullptr, false, nullptr, false, false, false);
+#endif
 		return false;
 	}
 
@@ -628,6 +646,10 @@ bool ShaderManager::LoadShader(NiD3DPixelShader* Shader) {
 	PixelShader->ShaderProg[ShaderRecordType::Exterior] = (ShaderRecordPixel*)ShaderRecord::LoadShader(PixelShader->Name, "Exteriors\\", Template);
 	PixelShader->ShaderProg[ShaderRecordType::Interior] = (ShaderRecordPixel*)ShaderRecord::LoadShader(PixelShader->Name, "Interiors\\", Template);
 	PixelShader->Enabled = enabled;
+#ifdef NVR_DEV
+	ShaderCov::Created(PixelShader, PixelShader->Name, false, Collection->Name, enabled, Template.Name,
+		PixelShader->ShaderProg[ShaderRecordType::Default] != nullptr, PixelShader->ShaderProg[ShaderRecordType::Exterior] != nullptr, PixelShader->ShaderProg[ShaderRecordType::Interior] != nullptr);
+#endif
 
 	if (PixelShader->ShaderProg[ShaderRecordType::Default] != nullptr || PixelShader->ShaderProg[ShaderRecordType::Exterior] != nullptr || PixelShader->ShaderProg[ShaderRecordType::Interior] != nullptr) {
 		Collection->PixelShaderList.push_back(PixelShader);
@@ -872,6 +894,11 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 	// physical sky table (read by SKY.pso in the next scene render)
 	if (Effects.SkyView && Effects.SkyView->ShouldRender()) Effects.SkyView->RenderTable(Device, RenderTarget);
 
+	// the night skies go in under the clouds: their composite covers them
+	Effects.FantasySky->RenderSky(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
+	Effects.Aurora->RenderSky(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
+	Effects.Aurora->RenderDome(Device, RenderTarget);	// both, for the water's reflection
+
 	// volumetric clouds first, so shadows, AO and fog apply on top (march and temporal into their own targets, then the composite)
 	Effects.VolumetricClouds->RenderClouds(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
 
@@ -966,6 +993,7 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 	Effects.Bloom->RenderBloomBuffer(RenderTarget);
 
 	Effects.Lens->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
+	Effects.SunGlare->RenderGlare(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
 
 	timer.LogTime("ShaderManager::RenderEffectsPreTonemapping");
 }

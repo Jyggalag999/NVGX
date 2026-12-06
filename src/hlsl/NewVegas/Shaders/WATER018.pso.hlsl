@@ -39,6 +39,7 @@ sampler2D TESR_RippleSampler : register(s6) < string ResourceName = "Precipitati
 
 #include "Includes/Helpers.hlsl"
 #include "Includes/Water.hlsl"
+#include "Includes/SkyDome.hlsl"
 #include "Includes/WaterIce.hlsl"
 
 
@@ -89,7 +90,7 @@ PS_OUTPUT main(PS_INPUT IN, float2 PixelPos : VPOS) {
     color = getLightTravel(refractedDepth, linShallowColor, linDeepColor, sunLuma, TESR_PlacedWaterSettings, color);
     color = getTurbidityFog(refractedDepth, linShallowColor, TESR_PlacedWaterVolume, sunLuma, color);
     //color = getDiffuse(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, distance, linShallowColor, color);
-    color = getFresnel(surfaceNormal, eyeDirection, linHorizonColor, TESR_PlacedWaveParams.w, color);
+    color = getFresnel(surfaceNormal, eyeDirection, addSkyDome(linHorizonColor, surfaceNormal, eyeDirection), TESR_PlacedWaveParams.w, color);
     color = getSpecular(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, linSunColor.rgb, color);
     if (ice.amount > 0) {
         float3 below = linearize(tex2Dlod(RefractionMap, float4(refractionPos.xy / refractionPos.w, 0, 0)).rgb);

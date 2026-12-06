@@ -66,7 +66,7 @@ void AmbientOcclusionEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9*
 	HRESULT result = Effect->SetTechnique(technique);
 	if (SUCCEEDED(result)) SetCT();
 	UINT passes = 0;
-	if (SUCCEEDED(result)) result = Effect->Begin(&passes, 0);
+	if (SUCCEEDED(result)) result = BeginEffect(&passes);
 	if (SUCCEEDED(result)) {
 		for (UINT p = first; p <= last && SUCCEEDED(result); ++p) {
 			Device->SetTexture(5, nullptr);
@@ -80,7 +80,7 @@ void AmbientOcclusionEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9*
 			HRESULT endResult = Effect->EndPass();
 			if (SUCCEEDED(result)) result = endResult;
 		}
-		Effect->End();
+		EndEffect();
 	}
 	Device->SetTexture(5, nullptr);
 	Device->SetRenderTarget(0, RenderTarget);

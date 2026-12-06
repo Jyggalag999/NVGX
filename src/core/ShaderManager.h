@@ -129,6 +129,9 @@ public:
 		SandstormEffect*		Sandstorm;
 		SnowLensEffect*			SnowLens;
 		LightningEffect*		Lightning;
+		AuroraEffect*			Aurora;
+		FantasySkyEffect*		FantasySky;
+		SunGlareEffect*			SunGlare;
 		AvgLumaEffect*			AvgLuma;
 		BloodLensEffect*		BloodLens;
 		BloodStainsEffect*		BloodStains;

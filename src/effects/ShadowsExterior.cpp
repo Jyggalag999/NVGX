@@ -742,6 +742,9 @@ D3DXMATRIX ShadowsExteriorEffect::GetCascadeViewProj(ShadowMapSettings* ShadowMa
 	// Should make it so we can more easily use the full resolution, which is mostly wasted due to
 	// stabilization.
 	D3DXVECTOR3 shadowFrustumCenter = frustumCenter;
+	// The ortho map is a top-down height map that snow, sand and puddles test the ground against. Centred ahead of the view it
+	// slid as the camera turned or tilted, and the cover vanished and came back with the viewing angle: keep it on the camera.
+	if (ShadowMap == &ShadowMaps[MapOrtho]) shadowFrustumCenter = D3DXVECTOR3(0.0f, 0.0f, 0.0f);	// camera relative space
 	//D3DXVec3Normalize(&shadowFrustumCenter, &frustumCenter);  // Get the direction from camera to the frustum center.
 	//shadowFrustumCenter *= sphereRadius;  // Move the center so that the length is equal to the sphere radius.
 	
@@ -763,11 +766,17 @@ D3DXMATRIX ShadowsExteriorEffect::GetCascadeViewProj(ShadowMapSettings* ShadowMa
 	D3DXMatrixOrthoOffCenterRH(&shadowProj, minExtents.x, maxExtents.x, minExtents.y, maxExtents.y, nearPlane, farPlane);
 	shadowViewProj = shadowView * shadowProj;
 
-	// Create the rounding matrix, by projecting the world-space origin and determining
+	// Create the rounding matrix, by projecting a fixed world point and determining
 	// the fractional offset in texel space.
 	float sMapSize = ShadowMap->ShadowMapResolution;
-	// We are working in camera relative world space - camera position is our fixed point for stabilization.
-	D3DXVECTOR4 shadowOrigin(-cameraPosition.x, -cameraPosition.y, -cameraPosition.z, 1.0f);
+	// The texel grid is pinned to that point, so a turning sun pivots the grid around it. It must be near the camera: pinned to
+	// the world origin (tens of thousands of units away) the gliding sun moved the grid by a large share of a texel every frame
+	// and thin shadows flickered. Snapped to a coarse grid so it stays world fixed while walking.
+	const float anchorStep = 2048.0f;
+	const NiPoint3 anchor(roundf(cameraPosition.x / anchorStep) * anchorStep, roundf(cameraPosition.y / anchorStep) * anchorStep,
+		roundf(cameraPosition.z / anchorStep) * anchorStep);
+	// We are working in camera relative world space.
+	D3DXVECTOR4 shadowOrigin(anchor.x - cameraPosition.x, anchor.y - cameraPosition.y, anchor.z - cameraPosition.z, 1.0f);
 	D3DXVec4Transform(&shadowOrigin, &shadowOrigin, &shadowViewProj);
 	D3DXVec4Scale(&shadowOrigin, &shadowOrigin, sMapSize / 2.0f);
 	D3DXVECTOR4 roundedOrigin, roundOffset;

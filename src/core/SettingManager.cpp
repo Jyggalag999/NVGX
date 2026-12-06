@@ -545,22 +545,28 @@ void SettingManager::LoadSettings() {
 	SettingsMain.Main.CubeMapFaceCulling = GetSettingI("Main.Main.Performance", "CubeMapFaceCulling");
 	SettingsMain.Main.SkipUnusedCubeMap = GetSettingI("Main.Main.Performance", "SkipUnusedCubeMap");
 	SettingsMain.Main.CubeMapCameraCulling = GetSettingI("Main.Main.Performance", "CubeMapCameraCulling");
+	SettingsMain.Main.LampShadowSplit = GetSettingI("Main.Main.Performance", "LampShadowSplit");
+	SettingsMain.Main.LampShadowSplitStableFrames = GetSettingI("Main.Main.Performance", "LampShadowSplitStableFrames");
+	SettingsMain.Main.LampShadowSplitRebuildFaces = GetSettingI("Main.Main.Performance", "LampShadowSplitRebuildFaces");
+	SettingsMain.Main.LampShadowSplitRefreshFrames = GetSettingI("Main.Main.Performance", "LampShadowSplitRefreshFrames");
+	SettingsMain.Main.LampShadowSplitPool = GetSettingI("Main.Main.Performance", "LampShadowSplitPool");
 	SettingsMain.Main.PartialShadowAtlasUpdate = GetSettingI("Main.Main.Performance", "PartialShadowAtlasUpdate");
 	SettingsMain.Main.StaggeredSunShadows = GetSettingI("Main.Main.Performance", "StaggeredSunShadows");
 	SettingsMain.Main.SkipRedundantConstants = GetSettingI("Main.Main.Performance", "SkipRedundantConstants");
 	SettingsMain.Main.SharedShadowWalk = GetSettingI("Main.Main.Performance", "SharedShadowWalk");
 	SettingsMain.Main.BatchScriptSettings = GetSettingI("Main.Main.Performance", "BatchScriptSettings");
-	SettingsMain.Main.BatchBoneUploads = GetSettingI("Main.Main.Performance", "BatchBoneUploads");
 	SettingsMain.Main.PortalLightPriority = GetSettingI("Main.Main.Performance", "PortalLightPriority");
 	SettingsMain.Main.PortalCullUnshadowed = GetSettingI("Main.Main.Performance", "PortalCullUnshadowed");
 	SettingsMain.Main.HiddenObjectCulling = GetSettingI("Main.Main.Performance", "HiddenObjectCulling");
+	SettingsMain.Main.CullingGovernor = GetSettingI("Main.Main.Occlusion", "Governor");
 	SettingsMain.Main.HiddenObjectCullingMaxAge = (UInt8)std::clamp(GetSettingI("Main.Main.Performance", "HiddenObjectCullingMaxAge"), 1, 7);
 	if (SettingsMain.Main.OriginalBehaviour) {	// stock NVR: none of our performance ports (Terrain and POM keys are gated where they are read)
 		SettingsMain.Main.FrameChain = SettingsMain.Main.ChainUsesGameTexture = SettingsMain.Main.DedicatedGodRays = false;
 		SettingsMain.Main.SlimDepthBuffer = SettingsMain.Main.DedicatedAO = SettingsMain.Main.CompositeFog = SettingsMain.Main.MergedPointShadows = false;
 		SettingsMain.Main.CubeMapFaceCulling = SettingsMain.Main.SkipUnusedCubeMap = SettingsMain.Main.CubeMapCameraCulling = false;
+		SettingsMain.Main.LampShadowSplit = false;
 		SettingsMain.Main.PartialShadowAtlasUpdate = SettingsMain.Main.SharedShadowWalk = SettingsMain.Main.BatchScriptSettings = false;
-		SettingsMain.Main.BatchBoneUploads = SettingsMain.Main.PortalLightPriority = SettingsMain.Main.PortalCullUnshadowed = SettingsMain.Main.HiddenObjectCulling = false;
+		SettingsMain.Main.PortalLightPriority = SettingsMain.Main.PortalCullUnshadowed = SettingsMain.Main.HiddenObjectCulling = false;
 	}
 
 	SettingsMain.FrameRate.SmartControl = GetSettingI("Main.FrameRate.SmartControl", "SmartControl");
@@ -1141,6 +1147,22 @@ void SettingManager::FlushPendingReload() {
 }
 
 
+
+/*
+* A menu slider writes on every tick of a drag. SetSetting empties the whole value cache and the menu then rebuilds every
+* setting, so each tick re-read all of them (the stutter while adjusting). A number under Shaders.* is only read by the
+* effects' UpdateSettings: drop that one cache entry and let them re-read. Water and colouring are rebuilt by LoadSettings,
+* and switches, text and quality levels keep the full path too.
+*/
+bool SettingManager::SetSettingLive(Configuration::ConfigNode* Node) {
+	if (strncmp(Node->Section, "Shaders.", 8) || !strncmp(Node->Section, "Shaders.Coloring", 16) || !strncmp(Node->Section, "Shaders.Water", 13)) return false;
+	if (Node->Type != Configuration::NodeType::Float && Node->Type != Configuration::NodeType::Integer) return false;
+	if (!strcmp(Node->Key, "Quality") || !strcmp(Node->Key, "PerformancePreset")) return false;
+	hasUnsavedChanges = true;
+	Config.SetValue(Node, true);
+	SettingsChanged = true;	// the effects re-read their settings next frame (ShaderManager::UpdateConstants)
+	return true;
+}
 
 /*
 * Applies the changes made to the node value into the actual setting saving system

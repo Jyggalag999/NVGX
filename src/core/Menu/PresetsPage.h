@@ -10,6 +10,10 @@ namespace PresetsPage {
 	void		Draw();
 	// Number of files with edits that are not saved yet.
 	int			UnsavedCount();
+	// Shows unsaved preset edits in the game (call once per frame while the window draws).
+	void		PushPreviews();
+	// Throws away every unsaved edit and forgets the loaded files, so they are read from disk again.
+	void		DiscardEdits();
 	// Selects a preset of a feature (used by the preview program); false if it does not exist.
 	bool		SelectPreset(int feature, const char* name);
 	// Selects a file (feature ini, Settings.ini or a preset) for editing; feature -1 = Settings.ini.

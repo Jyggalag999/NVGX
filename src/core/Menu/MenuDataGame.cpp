@@ -113,6 +113,13 @@ namespace {
 		bool IsPresetOverridden(const char* section, const char* key) override { return TheSettingManager->IsPresetOverridden(section, key); }
 
 		void SetSetting(const MenuNode& node) override { TheSettingManager->Config.MenuWritten.insert(std::string(node.Section) + "|" + node.Key); ConfigNode n = ToConfig(node); TheSettingManager->SetSetting(&n); TheLocationManager->NoteMenuEdit(node.Section, node.Key); }
+		bool SetLiveSetting(const MenuNode& node) override {
+			ConfigNode n = ToConfig(node);
+			if (!TheSettingManager->SetSettingLive(&n)) return false;
+			TheSettingManager->Config.MenuWritten.insert(std::string(node.Section) + "|" + node.Key);
+			TheLocationManager->NoteMenuEdit(node.Section, node.Key);
+			return true;
+		}
 		void SetPresetSetting(const MenuNode& node) override { ConfigNode n = ToConfig(node); TheSettingManager->SetPresetSetting(&n); }
 		void RemovePresetSetting(const char* section, const char* key) override { TheSettingManager->RemovePresetSetting(section, key); }
 		void SetBool(const char* section, const char* key, bool value) override { TheSettingManager->Config.MenuWritten.insert(std::string(section) + "|" + key); TheSettingManager->SetSetting(section, key, value); TheLocationManager->NoteMenuEdit(section, key); }
@@ -256,6 +263,10 @@ namespace {
 		const LocationStatus& LocStatus() override { return TheLocationManager->GetStatus(); }
 		const Locations::LocationConfig& LocConfig() override { return TheLocationManager->GetConfig(); }
 		void LocReload() override { TheLocationManager->Reload(); }
+		void LocPreviewPreset(const std::string& path, const std::string& text) override { TheLocationManager->PreviewPreset(path, text); }
+		void LocEndPreview(const std::string& path) override { TheLocationManager->EndPreview(path); }
+		bool LocCommitPreview(const std::string& path, const std::string& text) override { return TheLocationManager->CommitPreview(path, text); }
+		bool LocPresetActive(const std::string& path) override { return TheLocationManager->PresetActive(path); }
 
 		const MenuInstalled* FindInstalled(const std::string& editorId) override {
 			const LocationManager::InstalledInfo* i = TheLocationManager->FindInstalled(editorId);

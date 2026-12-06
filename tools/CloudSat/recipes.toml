@@ -1,0 +1,31 @@
+# One entry per satellite weather map. fetch_scenes.py downloads the scene, sat_to_map.py turns it into the channels.
+#   name      map and look name (Maps\<name>.dds)
+#   layer     aqua | terra (MODIS, 250 m) | landsat (HLS L30, 30 m)
+#   date, lat, lon, side_km   the scene: a square around that point; side_km = WeatherSize 22 km x the look's WeatherTile (twice the
+#             procedural maps' span, so the pattern repeats half as often)
+#   rotate    90 turns the scene a quarter (north-south cloud rows then run east-west, as streets_a does)
+#   ground    "sea" (dark, flat) or "land" (ground brightness is estimated and taken out)
+#   type      cloud type at the middle of the range: 0 flat layers .. 1 tall heaps
+#   type_span how far the type moves with the local shape (bright separate heaps go up, flat sheets go down)
+
+[[map]]
+name = "sat_cumulus_a"        # fair-weather cumulus over the Great Basin
+layer = "aqua"
+date = "2022-07-20"
+lat = 39.65
+lon = -116.15
+side_km = 176
+ground = "land"
+type = 0.55
+type_span = 0.25
+
+[[map]]
+name = "sat_cumulus_b"        # bigger heaps, same region
+layer = "aqua"
+date = "2023-07-08"
+lat = 40.45
+lon = -116.75
+side_km = 132
+ground = "land"
+type = 0.6
+type_span = 0.25

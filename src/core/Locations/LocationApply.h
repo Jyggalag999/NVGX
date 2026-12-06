@@ -53,6 +53,13 @@ public:
 	void OnDestination(TESObjectCELL* apCell);	// before the player is moved to apCell (loads, doors, coc, fast travel)
 	void Reload();								// re-read all files and re-apply for the current location (with blending)
 
+	// Live preset editing (menu preset editor). The loaded copy of a preset takes the editor's text and the values it
+	// changes are applied at once, without reading the disk or blending. Ends when the menu closes or on Reload.
+	void PreviewPreset(const std::string& asPath, const std::string& asText);	// no-op when the text is already applied
+	void EndPreview(const std::string& asPath);									// unsaved edits dropped: the file's values again
+	bool CommitPreview(const std::string& asPath, const std::string& asText);	// saved: keep them; false if not a loaded preset
+	bool PresetActive(const std::string& asPath);								// the preset supplies values here and now
+
 	const LocationStatus& GetStatus() const { return Status; }
 	const Locations::LocationConfig& GetConfig() const { return Config; }	// the loaded Cartographer files (preset manager)
 	const char* FeatureName(int aiFeature) const { return Config.Features[aiFeature].Name; }
@@ -188,7 +195,7 @@ private:
 	// old = lerp(OldA, OldB, TimeT) and new = lerp(NewA, NewB, TimeT). Old is the previous state's slot caches when it
 	// was steady, else a frozen snapshot (OldA == OldB) of where the values were.
 	struct SlotDef { std::string Name; float Start; };
-	struct SlotKey { std::string Section, Key; float OldA, OldB, NewA, NewB, Written, Snap; };
+	struct SlotKey { std::string Section, Key; float OldA, OldB, NewA, NewB, Written, Snap; bool Held; };	// Held: edited in the menu, not written
 	std::vector<SlotDef>	SlotDefs;
 	std::vector<SlotKey>	SlotKeys;
 	std::unordered_map<std::string, size_t> SlotIndex;	// "section:key" lowercase -> SlotKeys index
@@ -214,6 +221,15 @@ private:
 	std::vector<Locations::ResolvedValue> WithRestores(const Locations::Resolution& aRes) const;
 	void					ForgetRestored(const Locations::Resolution& aRes);
 	void					RestoreExtras(const Locations::Resolution& aRes);
+
+	// Live preset edits: lowercase path -> the preset as loaded and the editor text now in Config
+	struct PresetPreview { std::string Path; Locations::IniFile Original; std::string Text; };
+	std::unordered_map<std::string, PresetPreview> Previews;
+	Locations::Preset*		FindPreset(const std::string& asPath, int& arFeature);
+	Locations::Resolution	ResolveNvrNow(int aiSlot);
+	void					ReplacePreset(Locations::Preset& aPreset, int aiFeature, const Locations::IniFile& aIni);
+	void					ReplaceNvrPreset(Locations::Preset& aPreset, const Locations::IniFile& aIni);
+	void					DropFromBlend(const std::string& asId);	// "section:key" lowercase
 
 	// Menu Save
 	struct PendingEdit { std::string Section, Key, Value, Target; int Type; };

@@ -127,13 +127,12 @@
     <ClCompile Include="..\src\core\CellProfiler.cpp" />
     <ClCompile Include="..\src\core\CameraManager.cpp" />
     <ClCompile Include="..\src\core\CommandManager.cpp" />
-    <ClCompile Include="..\src\core\Device\Device.cpp" />
-    <ClCompile Include="..\src\core\Device\Hook.cpp" />
     <ClCompile Include="..\src\core\EffectRecord.cpp" />
     <ClCompile Include="..\src\core\FrameRateManager.cpp" />
     <ClCompile Include="..\src\core\GameEventManager.cpp" />
     <ClCompile Include="..\src\core\GameMenuManager.cpp" />
     <ClCompile Include="..\src\core\TestRunner.cpp" />
+    <ClCompile Include="..\src\core\ShaderCoverage.cpp" />
     <ClCompile Include="..\src\core\Locations\LocationTests.cpp" />
     <ClCompile Include="..\lib\imgui\imgui.cpp">
       <ForcedIncludeFiles></ForcedIncludeFiles>
@@ -196,6 +195,7 @@
     <ClCompile Include="..\src\core\ShaderManager.cpp" />
     <ClCompile Include="..\src\core\ShaderRecord.cpp" />
     <ClCompile Include="..\src\core\ShadowManager.cpp" />
+    <ClCompile Include="..\src\core\LampShadowSplit.cpp" />
     <ClCompile Include="..\src\core\TextureManager.cpp" />
     <ClCompile Include="..\src\core\TextureRecord.cpp" />
     <ClCompile Include="..\src\effects\AmbientOcclusion.cpp" />
@@ -236,6 +236,9 @@
     <ClCompile Include="..\src\effects\ShadowsInteriors.cpp" />
     <ClCompile Include="..\src\effects\Lut.cpp" />
     <ClCompile Include="..\src\effects\SkyDither.cpp" />
+    <ClCompile Include="..\src\effects\Aurora.cpp" />
+    <ClCompile Include="..\src\effects\FantasySky.cpp" />
+    <ClCompile Include="..\src\effects\SunGlare.cpp" />
     <ClCompile Include="..\src\effects\HeatHaze.cpp" />
     <ClCompile Include="..\src\effects\TAA.cpp" />
     <ClCompile Include="..\src\effects\VolumetricClouds.cpp" />
@@ -276,8 +279,6 @@
     <ClInclude Include="..\src\core\BinkManager.h" />
     <ClInclude Include="..\src\core\CameraManager.h" />
     <ClInclude Include="..\src\core\CommandManager.h" />
-    <ClInclude Include="..\src\core\Device\Device.h" />
-    <ClInclude Include="..\src\core\Device\Hook.h" />
     <ClInclude Include="..\src\core\EffectRecord.h" />
     <ClInclude Include="..\src\core\FrameRateManager.h" />
     <ClInclude Include="..\src\core\OurFeatures.h" />
@@ -288,7 +289,9 @@
     <ClInclude Include="..\src\core\WeatherClass.h" />
     <ClInclude Include="..\src\core\GameMenuManager.h" />
     <ClInclude Include="..\src\core\BenchFrame.h" />
+    <ClInclude Include="..\src\core\OptCounters.h" />
     <ClInclude Include="..\src\core\TestRunner.h" />
+    <ClInclude Include="..\src\core\ShaderCoverage.h" />
     <ClInclude Include="..\src\core\Menu\MenuBackend.h" />
     <ClInclude Include="..\src\core\Menu\MenuInput.h" />
     <ClInclude Include="..\src\core\Menu\MenuTheme.h" />
@@ -363,6 +366,9 @@
     <ClInclude Include="..\src\effects\ShadowsInteriors.h" />
     <ClInclude Include="..\src\effects\Lut.h" />
     <ClInclude Include="..\src\effects\SkyDither.h" />
+    <ClInclude Include="..\src\effects\Aurora.h" />
+    <ClInclude Include="..\src\effects\FantasySky.h" />
+    <ClInclude Include="..\src\effects\SunGlare.h" />
     <ClInclude Include="..\src\effects\HeatHaze.h" />
     <ClInclude Include="..\src\effects\TAA.h" />
     <ClInclude Include="..\src\effects\VolumetricClouds.h" />

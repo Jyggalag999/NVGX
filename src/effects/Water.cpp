@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cmath>
+#include <vector>
 
 #include "Water.h"
 
@@ -12,6 +14,11 @@ void WaterShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_WaveParams", &Constants.Default.waveParams);
 	TheShaderManager->RegisterConstant("TESR_WaterVolume", &Constants.Default.waterVolume);
 	TheShaderManager->RegisterConstant("TESR_WaterSettings", &Constants.Default.waterSettings);
+	TheShaderManager->RegisterConstant("TESR_WaterPlanes", &Planes[0]);
+	// managed pool: survives a device reset
+	if (!PlaneMap && FAILED(TheRenderManager->device->CreateTexture(PlaneMapWidth, 1, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_MANAGED, &PlaneMap, NULL)))
+		Logger::Log("[ERROR] : Failed to init texture TESR_WaterPlaneMap");
+	TheTextureManager->RegisterTexture("TESR_WaterPlaneMap", (IDirect3DBaseTexture9**)&PlaneMap);
 	TheShaderManager->RegisterConstant("TESR_WaterShorelineParams", &Constants.Default.shorelineParams);
 	TheShaderManager->RegisterConstant("TESR_PlacedWaterCoefficients", &Constants.Placed.waterCoefficients);
 	TheShaderManager->RegisterConstant("TESR_PlacedWaveParams", &Constants.Placed.waveParams);
@@ -20,6 +27,46 @@ void WaterShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_PlacedWaterShorelineParams", &Constants.Placed.shorelineParams);
 }
 
+
+// The water planes in the loaded cells, nearest first. The water height above is that of whichever water the camera faces,
+// so testing it alone took roads at the height of some pool elsewhere for water. Runs whether the water shaders are on or not.
+void WaterShaders::UpdatePlanes() {
+	std::vector<std::pair<float, D3DXVECTOR4>> planes;
+	if (Player && Tes && Tes->waterManager && TheShaderManager->GameState.isExterior) {
+		DNode<WaterGroup>* group = Tes->waterManager->waterGroups.first;
+		for (UInt32 i = 0; group && i < Tes->waterManager->waterGroups.count; i++, group = group->next) {
+			if (!group->data) continue;
+			DNode<TESObjectREFR>* plane = group->data->waterPlanes.first;
+			for (UInt32 j = 0; plane && j < group->data->waterPlanes.count; j++, plane = plane->next) {
+				NiNode* node = plane->data ? plane->data->GetNode() : nullptr;
+				NiBound* bound = node ? node->GetWorldBound() : nullptr;
+				if (!bound || bound->Radius <= 0.0f) continue;
+				const float dx = bound->Center.x - Player->pos.x, dy = bound->Center.y - Player->pos.y;
+				planes.push_back({ (std::max)(0.0f, sqrtf(dx * dx + dy * dy) - bound->Radius),
+					D3DXVECTOR4(bound->Center.x, bound->Center.y, bound->Center.z, bound->Radius) });
+			}
+		}
+	}
+	std::sort(planes.begin(), planes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+	for (int i = 0; i < PlaneSlots; i++) Planes[i] = i < (int)planes.size() ? planes[i].second : D3DXVECTOR4(0.0f, 0.0f, 0.0f, 0.0f);
+	Planes[PlaneSlots] = D3DXVECTOR4((int)planes.size() > PlaneSlots ? planes[PlaneSlots].first : 1.0e9f, 0.0f, 0.0f, 0.0f);
+	D3DLOCKED_RECT lock;
+	if (PlaneMap && (!planeMapWritten || memcmp(PlanesInMap, Planes, sizeof(Planes))) && SUCCEEDED(PlaneMap->LockRect(0, &lock, NULL, 0))) {
+		memset(lock.pBits, 0, PlaneMapWidth * sizeof(D3DXVECTOR4));
+		memcpy(lock.pBits, Planes, sizeof(Planes));
+		PlaneMap->UnlockRect(0);
+		memcpy(PlanesInMap, Planes, sizeof(Planes));
+		planeMapWritten = true;
+	}
+#ifdef NVR_DEV
+	static int logged = -1;
+	if ((int)planes.size() != logged) {
+		logged = (int)planes.size();
+		Logger::Log("Water: %d water planes; nearest at %.0f, height %.0f, radius %.0f", logged,
+			logged ? planes[0].first : 0.0f, logged ? planes[0].second.z : 0.0f, logged ? planes[0].second.w : 0.0f);
+	}
+#endif
+}
 
 // Icy water. The level is summed from the game hours between calls, so the second call in a frame (UpdateConstants runs
 // twice) adds nothing and takes nothing away. A game time jump (a wait, fast travel, a load) is handled like the snow

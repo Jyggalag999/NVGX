@@ -27,7 +27,6 @@ void AttachHooks() {
 	DetourAttach(&(PVOID&)RenderFirstPerson, &RenderFirstPersonHook);
 	DetourAttach(&(PVOID&)SetShaders, &SetShadersHook);
 	DetourAttach(&(PVOID&)SetSamplerState, &SetSamplerStateHook);
-	if (SettingsMain->Main.BatchBoneUploads) DetourAttach(&(PVOID&)SetShaderConstantArrayVS, &SetShaderConstantArrayVSHook);
 
 	DetourAttach(&(PVOID&)GetWaterHeightLOD, &GetWaterHeightLODHook);
 	if (SettingsMain->Main.ForceReflections) {

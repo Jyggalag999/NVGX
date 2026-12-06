@@ -1,11 +1,13 @@
 #pragma once
 #include "../../core/GpuProfiler.h"
 #include "../../core/HiddenObjectCulling.h"
+#include "../../core/DevDiagnostics.h"
 #include "../../core/ConstantFilter.h"
-#include "../../core/BoneUploadBatch.h"
+#include "../../core/OptCounters.h"
 #ifdef NVR_DEV
 #include "../../core/BenchFrame.h"
 #include "../../core/TestRunner.h"	// dev build only
+#include "../../core/ShaderCoverage.h"
 #endif
 #include "../../core/MaterialRules.h"
 #include "../../core/ScopeCamera.h"
@@ -259,10 +261,11 @@ void __fastcall RenderHook(Main* This, UInt32 edx, BSRenderedTexture* RenderedTe
 
 	GpuProfiler::FrameStart(TheRenderManager->device);
 	ConstantFilter::BeginFrame(TheRenderManager->device);
-	BoneUploadBatch::FlushCounters();
 	HiddenObjectCulling::BeginFrame(TheRenderManager->device);	// Vegas Shaders port, off unless installed
 #ifdef NVR_DEV
 	Bench::OnFrame();
+	OptCounters::OnFrame();
+	D3DThreads::Frame(TheRenderManager->device);
 #endif
 	TheFrameRateManager->UpdatePerformance();
 	TheCameraManager->SetSceneGraph();
@@ -325,8 +328,14 @@ static int PreShaderId(NiD3DPixelShaderEx* Pixel, NiD3DVertexShaderEx* Vertex) {
 namespace MaterialRulesDraw {
 	static MaterialRules::Table Table;
 	static bool Loaded = false;
-	struct Entry { std::string Path; int Rule; };
+	struct Entry { std::string Path; int Rule; const char* Seen; UInt32 Cell; };	// Seen: the path buffer last compared
 	static std::unordered_map<const NiSourceTexture*, Entry> ByTexture;
+	// A path pointer is only trusted until the player changes cell: textures unload there and addresses get reused.
+	static TESObjectCELL* LastCell = nullptr;
+	static UInt32 CellCount = 1;
+	static const NiSourceTexture* LastDiffuse = nullptr;	// the previous object's answer (same object asked twice, shared textures)
+	static const char* LastPath = nullptr;
+	static int LastRule = 0;
 	static float Current[12] = {};
 	static bool Active = false;
 	static bool PerObject = false;	// the RenderPassImmediately detours call ForObject for every object
@@ -357,11 +366,29 @@ namespace MaterialRulesDraw {
 		BSShaderPPLightingProperty* lighting = (BSShaderPPLightingProperty*)property;
 		const NiSourceTexture* diffuse = lighting->ppTextures[0] ? lighting->ppTextures[0][0] : nullptr;
 		if (!diffuse || !diffuse->ddsPath1 || !diffuse->ddsPath1[0]) return 0;
+		const char* path = diffuse->ddsPath1;
+		if (Player->parentCell != LastCell) {
+			LastCell = Player->parentCell;
+			CellCount++;
+			LastDiffuse = nullptr;
+		}
+		if (diffuse == LastDiffuse && path == LastPath) return LastRule;
+		int rule;
 		auto known = ByTexture.find(diffuse);
-		if (known != ByTexture.end() && known->second.Path == diffuse->ddsPath1) return known->second.Rule;
-		const int rule = Table.Match(MaterialRules::Normalize(diffuse->ddsPath1));
-		ByTexture[diffuse] = { std::string(diffuse->ddsPath1), rule };
-		if (log && rule) Logger::Log("[MaterialRules] %s -> %s", diffuse->ddsPath1, Table.Get(rule).Name.c_str());
+		// same buffer as last time: no string compare per draw
+		if (known != ByTexture.end() && ((known->second.Seen == path && known->second.Cell == CellCount) || known->second.Path == path)) {
+			known->second.Seen = path;
+			known->second.Cell = CellCount;
+			rule = known->second.Rule;
+		}
+		else {
+			rule = Table.Match(MaterialRules::Normalize(path));
+			ByTexture[diffuse] = { std::string(path), rule, path, CellCount };
+			if (log && rule) Logger::Log("[MaterialRules] %s -> %s", path, Table.Get(rule).Name.c_str());
+		}
+		LastDiffuse = diffuse;
+		LastPath = path;
+		LastRule = rule;
 		return rule;
 	}
 
@@ -469,6 +496,12 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 		InterfaceManager->ShowMessage("Shaders Traced");
 		//DWNode::AddNode(Name, Geometry->m_parent, Geometry);
 	}
+#ifdef NVR_DEV
+	ShaderCov::Bound(
+		VertexShader, VertexShader ? VertexShader->Name : nullptr, VertexShader && VertexShader->ShaderHandle != VertexShader->ShaderHandleBackup,
+		PixelShader, PixelShader ? PixelShader->Name : nullptr, PixelShader && PixelShader->ShaderHandle != PixelShader->ShaderHandleBackup,
+		gamePair || !TheSettingManager->SettingsMain.Main.RenderEffects);
+#endif
 	(*SetShaders)(This, PassIndex);
 	// Volumetric clouds in an MSAA water reflection: the game binds a pass's textures after this point, so the water's
 	// textures are read at the bind that follows a water pass (CopyReflectionToWater).
@@ -476,6 +509,7 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 		static bool afterWater = false;
 		if (afterWater) clouds->CopyReflectionToWater(TheRenderManager->device);
 		afterWater = clouds->ReflectionCopyPending() && !VolumetricCloudsEffect::InReflections && PixelShader && PixelShader->Name && !strncmp(PixelShader->Name, "WATER", 5);
+		if (afterWater) clouds->CopyReflectionBeforeWater(TheRenderManager->device);
 	}
 	HiddenObjectCulling::OnBind(PixelShader);	// Vegas Shaders port: only lamp-only passes may be skipped
 	if (TheShaderManager->Shaders.HandBlood)	// first-person draws only (does nothing otherwise)
@@ -499,8 +533,10 @@ HRESULT __fastcall SetSamplerStateHook(NiDX9RenderState* This, UInt32 edx, UInt3
 
 	if (TypeMap[Type] < 5)
 		r = (*SetSamplerState)(This, Sampler, Type, Value, Save);
-	else
+	else {
+		OPT_COUNT(SamplerSent);
 		r = TheRenderManager->device->SetSamplerState(Sampler, Type, Value);
+	}
 	return r;
 
 }
@@ -511,10 +547,16 @@ void __fastcall RenderWorldSceneGraphHook(Main* This, UInt32 edx, Sun* SkySun, U
 	if (TAA) TAA->BeginJitter(true);
 	HiddenObjectCulling::BeginWorld();
 	GpuProfiler::WorldBegin(TheRenderManager->device, IsFirstPerson != 0);
+#ifdef NVR_DEV
+	Overdraw::BeginWorld(TheRenderManager->device);
+#endif
 	TerrainShaders::BeginWorldScene();
 	(*RenderWorldSceneGraph)(This, SkySun, IsFirstPerson, WireFrame, Arg4);
 	TerrainShaders::EndWorldScene();
 	GpuProfiler::WorldEnd(TheRenderManager->device);
+#ifdef NVR_DEV
+	Overdraw::EndWorld();
+#endif
 	HiddenObjectCulling::EndWorld();
 	if (TAA) TAA->EndJitter();
 
@@ -560,7 +602,14 @@ static void __cdecl RenderPassStandardHook(void* Pass, UInt32 Arg2, UInt32 Arg3,
 	if (HiddenObjectCulling::Before(Pass, true)) return;
 	if (MaterialRulesDraw::PerObject && Pass) MaterialRulesDraw::ForObject(*(NiGeometry**)Pass);
 	if (ActorWetPerObject && Pass) TheShaderManager->Shaders.ActorWetness->ForObject(TheRenderManager->device, *(NiGeometry**)Pass);
+#ifdef NVR_DEV
+	Overdraw::BeforeDraw(TheRenderManager->device);
 	RenderPassStandard(Pass, Arg2, Arg3, Arg4);
+	Overdraw::AfterDraw();
+	ShaderCov::Drawn();
+#else
+	RenderPassStandard(Pass, Arg2, Arg3, Arg4);
+#endif
 	HiddenObjectCulling::After();
 }
 
@@ -568,7 +617,14 @@ static void __cdecl RenderPassSkinnedHook(void* Pass, UInt32 Arg2, UInt32 Arg3, 
 	if (HiddenObjectCulling::Before(Pass, true)) return;
 	if (MaterialRulesDraw::PerObject && Pass) MaterialRulesDraw::ForObject(*(NiGeometry**)Pass);
 	if (ActorWetPerObject && Pass) TheShaderManager->Shaders.ActorWetness->ForObject(TheRenderManager->device, *(NiGeometry**)Pass);
+#ifdef NVR_DEV
+	Overdraw::BeforeDraw(TheRenderManager->device);
 	RenderPassSkinned(Pass, Arg2, Arg3, Arg4);
+	Overdraw::AfterDraw();
+	ShaderCov::Drawn();
+#else
+	RenderPassSkinned(Pass, Arg2, Arg3, Arg4);
+#endif
 	HiddenObjectCulling::After();
 }
 

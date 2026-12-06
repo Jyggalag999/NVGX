@@ -11,7 +11,7 @@ source code, which is not the same as tested in game.
 |---|---|
 | Fallout: New Vegas 1.4.0.525 (the standard Steam/GOG exe, 4GB-patched as usual) | All engine hooks use addresses from this exe |
 | xNVSE | NVGX is an xNVSE plugin. xNVSE also switches the game's keyboard/mouse to shared mode, which the menu relies on for normal mouse input |
-| Everything NVR already needs | Same as the official NVR install guide (xNVSE, LOD Flicker Fix, etc.) |
+| LOD Flicker Fix | The usual companion for a graphics extender |
 
 Nothing else is needed for the new features. NVGX's release zip brings its own shaders and textures.
 
@@ -50,7 +50,7 @@ DLL:
   `Lighting.ini`, `Fog.ini`, `GameSettings.ini` and the `*Presets` folders), e.g. Mojave Nights NVR and Mojave
   Nights Performance Mode.
 - Cell keywords from `Data\KEYWORDS\*.ini` (all three formats: `[0]`, `[1]`, `[Keyword]`).
-- No preset mod needed: without `Settings.ini` the NVR presets are on (Lighting, Fog and GameSettings off), and without
+- No preset mod needed: without `Settings.ini` the graphics presets are on (Lighting, Fog and GameSettings off), and without
   `NVR.ini` there are just no location presets yet; weather presets and the Presets page still work and create the
   folders and files on the first save.
 
@@ -60,8 +60,8 @@ DLL:
 | Mod | Why | What happens |
 |---|---|---|
 | Cartographer.esp | Does the same job; both would fight | If the DLL sees `Cartographer.esp` loaded, the built-in Locations stays off and shows a warning in the log and menu. Disable the ESP to use the built-in version (preset mods keep working) |
-| Atlas | Also swaps NVR settings per location | Use one or the other |
-| Other NVR builds (official NVR, Unofficial Optimized/Boutique) | Do the same job | Disable or remove them. NVGX ships a small `NewVegasReloaded.dll` of its own so mods that check for NVR still find it; if a real one is installed instead, NVGX shows a message and closes the game |
+| Atlas | Also swaps graphics settings per location | Use one or the other |
+| Other graphics extenders | Do the same job | Disable or remove them. Keep the small `NewVegasReloaded.dll` that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game |
 | Standalone OcclusionCulling.dll | NVGX has occlusion culling built in | The built-in one is skipped (and logged) while the standalone DLL is loaded. Use one |
 
 Interior lighting mods (ALT, SILO, GLO, Natural Interiors...): the built-in version only changes the lighting

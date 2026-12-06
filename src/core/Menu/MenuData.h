@@ -55,6 +55,7 @@ public:
 
 	// ---- writes (the caller queues ApplyChanges once per frame)
 	virtual void	SetSetting(const MenuNode& node) = 0;
+	virtual bool	SetLiveSetting(const MenuNode& node) { return false; }	// written without a full reload; false = use SetSetting and ApplyChanges
 	virtual void	SetPresetSetting(const MenuNode& node) = 0;
 	virtual void	RemovePresetSetting(const char* section, const char* key) = 0;
 	virtual void	SetBool(const char* section, const char* key, bool value) = 0;
@@ -116,6 +117,10 @@ public:
 	virtual const LocationStatus&		LocStatus() = 0;
 	virtual const Locations::LocationConfig& LocConfig() = 0;
 	virtual void	LocReload() = 0;
+	virtual void	LocPreviewPreset(const std::string& path, const std::string& text) = 0;	// unsaved editor text, applied at once
+	virtual void	LocEndPreview(const std::string& path) = 0;
+	virtual bool	LocCommitPreview(const std::string& path, const std::string& text) = 0;	// saved; false: reload instead
+	virtual bool	LocPresetActive(const std::string& path) = 0;
 	virtual const MenuInstalled* FindInstalled(const std::string& editorId) = 0;
 	virtual bool	CanGoTo() = 0;
 	virtual bool	RequestGoTo(const std::string& editorId) = 0;

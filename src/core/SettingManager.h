@@ -28,15 +28,20 @@ struct SettingsMainStruct {
 		bool	CubeMapFaceCulling;
 		bool	SkipUnusedCubeMap;
 		bool	CubeMapCameraCulling;
+		bool	LampShadowSplit;
+		int		LampShadowSplitStableFrames;
+		int		LampShadowSplitRebuildFaces;
+		int		LampShadowSplitRefreshFrames;
+		int		LampShadowSplitPool;
 		bool	PartialShadowAtlasUpdate;
 		bool	StaggeredSunShadows;
 		bool	SkipRedundantConstants;	// p84 port: skip shader-constant uploads the device already holds (live)
 		bool	SharedShadowWalk;
-		bool	BatchBoneUploads;			// skinned meshes upload their bone matrices in one device call per partition (same picture; the hook is installed only if on at startup, then read live)
 		bool	PortalLightPriority;		// interiors: shadow slots go to lamps that can light what the camera sees (room/portal graph), not just the nearest (live)
 		bool	PortalCullUnshadowed;		// with PortalLightPriority: lamps behind walls also stay out of the unshadowed tracked lights (live)
 		bool	HiddenObjectCulling;		// Vegas Shaders port: skip later lamp-only passes of objects that drew 0 pixels (needs a restart to switch on)
 		UInt8	HiddenObjectCullingMaxAge;	// oldest occlusion answer (frames) that counts, 1-7
+		bool	CullingGovernor;			// [_Main.Main.Occlusion] Governor: keep the two cullers only where they pay
 		bool	OriginalBehaviour;		// Main.Main.Compat: true forces every p84-port feature and p84 perf port off (stock NVR code paths)
 		bool	BatchScriptSettings;	// script NVRSetSetting calls rebuild the settings once per frame (false = on every call, as in stock NVR)
 		UInt8	AnisotropicFilter;
@@ -390,6 +395,7 @@ public:
 
 	static void				Initialize();
 	void					LoadSettings();
+	bool					SetSettingLive(Configuration::ConfigNode* Node); // a menu number the effects alone read: no full reload; false = not that kind, nothing written
 	void					FlushPendingReload(); // runs the LoadSettings that script/Locations setters deferred (once, however many values changed)
 	void					SaveSettings();
 	int						GetSettingI(const char* Section, const char* Key);

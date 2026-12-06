@@ -1,4 +1,7 @@
 #include <algorithm>
+#ifdef NVR_DEV
+#include "ShaderCoverage.h"
+#endif
 
 
 void TextureManager::Initialize() {
@@ -55,6 +58,9 @@ void TextureManager::InitTexture(const char* Name, IDirect3DTexture9** Texture, 
 
 	if (FAILED(create)) {
 		Logger::Log("[ERROR] : Failed to init texture %s", Name);
+#ifdef NVR_DEV
+		ShaderCov::Error("texture-init", Name, "");
+#endif
 		return;
 	}
 
@@ -86,6 +92,9 @@ IDirect3DBaseTexture9** TextureManager::GetTextureSlotByName(std::string& Name) 
 	TexturePointersList::iterator t = TextureNames.find(Name);
 	if (t == TextureNames.end()) {
 		Logger::Log("[ERROR] Texture %s not found.", Name.c_str());
+#ifdef NVR_DEV
+		ShaderCov::Error("texture-name", Name.c_str(), "no texture registered under this name");
+#endif
 		return nullptr;
 	}
 	return t->second;
@@ -98,6 +107,9 @@ IDirect3DBaseTexture9* TextureManager::GetTextureByName(std::string& Name) {
 	TexturePointersList::iterator t = TextureNames.find(Name);
 	if (t == TextureNames.end()) {
 		Logger::Log("[ERROR] Texture %s not found.", Name.c_str());
+#ifdef NVR_DEV
+		ShaderCov::Error("texture-name", Name.c_str(), "no texture registered under this name");
+#endif
 		return nullptr;
 	}
 	return *(t->second);
@@ -126,6 +138,9 @@ static IDirect3DBaseTexture9* LoadFileTextureDefaultPool(const std::string& Path
 		break;
 	default:
 		Logger::Log("[ERROR] : Invalid texture type %i for %s", (int)Type, Path.c_str());
+#ifdef NVR_DEV
+		ShaderCov::Error("texture-type", Path.c_str(), "");
+#endif
 	}
 	return Texture;
 }
@@ -140,6 +155,9 @@ IDirect3DBaseTexture9* TextureManager::GetFileTexture(std::string TexturePath, T
 
 	Texture = LoadFileTextureDefaultPool(TexturePath, Type);
 
+#ifdef NVR_DEV
+	if (!Texture) ShaderCov::Error("texture-file", TexturePath.c_str(), "could not load");
+#endif
 	if (!Texture) Logger::Log("[ERROR] : Couldn't load texture file %s", TexturePath.c_str());
 	else {
 		DefaultPoolFileTextures++;

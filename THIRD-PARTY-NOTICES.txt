@@ -209,6 +209,13 @@ Mid cloud layer (VolumetricClouds.fx.hlsl): the idea of breaking an altocumulus 
 MidCloudBands option; the maths is our own.
 
 ================================================================================
+Cloud maps - NASA satellite imagery
+================================================================================
+sat_cumulus_a.dds and sat_cumulus_b.dds (Textures/Effects/Clouds/Maps) are derived from NASA MODIS Aqua corrected
+reflectance imagery, provided by NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and
+Information System (ESDIS). NASA does not endorse this project.
+
+================================================================================
 Textures - thanks to Sneeze
 ================================================================================
 Thanks to Sneeze for the textures he has provided for NVGX.

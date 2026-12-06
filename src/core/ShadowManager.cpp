@@ -1,6 +1,7 @@
 #define ShadowMapFarPlane 32768;
 #include "ShadowFaceCull.h"
 #include "GpuProfiler.h"
+#include "LampShadowSplit.h"
 
 static bool sAccumLand = false;			// inside AccumChildren of a land node (near land, not LOD)
 static float SunLandDropScale = 0.0f;	// Terrain Blending ShadowDrop: fades out as the sun gets low (a vertical drop shifts a low sun's shadow)
@@ -585,7 +586,9 @@ void ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightInde
 
 void ShadowManager::RenderShadowCubeMap(ShadowSceneLight** Lights, UInt32 LightIndex) {
 	if (Lights[LightIndex] == NULL) return; // No light at current index
-	
+	if (LampShadowSplit::RenderLamp(this, Lights, LightIndex)) return; // static layer + moving casters
+	LampShadowSplit::SlotWritten(LightIndex);
+
 	ShadowsExteriorEffect* Shadows = TheShaderManager->Effects.ShadowsExteriors;
 	ShadowsExteriorEffect::InteriorsStruct* Settings = &Shadows->Settings.Interiors;
 
@@ -1140,6 +1143,7 @@ void ShadowManager::RenderShadowMaps() {
 	auto shadowMapTimer = TimeLogger();
 	GpuScope gpuLampScope(TheRenderManager->device, "Shadow maps: lamps");
 	if ((isExterior && usePointLights) || (!isExterior && InteriorEnabled)) {
+		LampShadowSplit::BeginFrame();
 		const int cubeMapsDrawn = TheSettingManager->SettingsMain.Main.SkipUnusedCubeMap ?
 			min(ShadowsInteriors->LightPoints, (int)ShadowCubeMapsSampled) : ShadowsInteriors->LightPoints;
 		for (int i = 0; i < cubeMapsDrawn; i++) {

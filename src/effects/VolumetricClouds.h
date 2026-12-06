@@ -21,6 +21,7 @@ public:
 		float	Coverage[4];					// pleasant, cloudy, rainy, snow
 		float	TypeBias[4];					// flat layers (-1) .. tall heaps (+1), the same four
 		float	CoverageScale;					// multiplies the final coverage (for per-weather presets)
+		float	MinSkyFill;						// least share of the sky around the player that has cloud (0 = no floor)
 		float	Density;
 		float	ShapeSize, DetailSize, WeatherSize;	// metres per tile of each noise texture
 		float	Erosion;
@@ -67,7 +68,7 @@ public:
 
 	struct ConstantsStruct {
 		D3DXVECTOR4	Shape;		// x: base altitude (m), y: thickness (m), z: coverage, w: density
-		D3DXVECTOR4	Noise;		// x: shape tile (m), y: detail tile (m), z: erosion, w: weather map tile (m)
+		D3DXVECTOR4	Noise;		// x: shape tile (m), y: detail tile (m), z: erosion, w: weather map tile (m); x and w are look A's
 		D3DXVECTOR4	Light;		// x: sun strength, y: ambient strength, z: forward scattering, w: rain darkening
 		D3DXVECTOR4	Wind;		// xy: wind offset (m), z: detail drift (m), w: cloud type bias
 		D3DXVECTOR4	March;		// x: steps, y: max distance (m), z: frame number, w: haze distance (m)
@@ -83,7 +84,7 @@ public:
 		D3DXMATRIX	HistoryViewProj;	// the view-projection the cloud history was drawn with
 		D3DXVECTOR4	ReflectData;		// x: strength, yz: the reflection target's size (texels), w: the far plane's depth
 		D3DXVECTOR4	Tint;		// xyz: the weather's cloud colour now (linear, brightness 1), w: WeatherTint
-		D3DXVECTOR4	Blend;		// x: look fade 0..1 (0 = only slot A is sampled), y: 1 when the two looks' shape sets differ
+		D3DXVECTOR4	Blend;		// x: look fade 0..1 (0 = only slot A is sampled), y: 1 when the two looks' shapes differ, zw: 1 / look B's shape and weather map tile
 		D3DXVECTOR4	Mid;		// x: mid layer strength, y: altitude (m), z: tile (m), w: bands
 		D3DXVECTOR4	Mid2;		// x: share in the cloud shadows, y: debug
 		D3DXVECTOR4	Cirrus;		// x: cirrus density of look A (0 = none), y: of look B, z: altitude (m), w: texture tile (m)
@@ -140,7 +141,10 @@ public:
 	void	CaptureReflection(IDirect3DDevice9* Device);
 	// RenderReflectionsHook, right after the game's reflection pass: draws the clouds into the noted target.
 	void	EndReflectionPass(IDirect3DDevice9* Device);
-	// SetShadersHook, at a water pixel shader outside the reflection pass: s0 holds the reflection texture the water samples.
+	// SetShadersHook, at a water pixel shader outside the reflection pass, before it draws: the clouds go into the texture an
+	// earlier water draw showed to be the one the water samples, so the frame's first water draw has them too.
+	void		CopyReflectionBeforeWater(IDirect3DDevice9* Device);
+	// SetShadersHook, at the bind after a water pass: s0 holds the reflection texture that water sampled.
 	bool		ReflectionCopyPending() const { return reflectResolve != nullptr; }
 	void		CopyReflectionToWater(IDirect3DDevice9* Device);
 
@@ -200,6 +204,8 @@ private:
 	// the first water draw, which shows the texture the water samples (CopyReflectionToWater).
 	IDirect3DSurface9*	reflectResolve = nullptr;
 	bool		reflectCopyLogged = false;
+	IDirect3DTexture9*	reflectWaterMap = nullptr;	// the texture the water samples, as last seen (a reference is held)
+	bool		reflectCopied = false;		// this reflection has been copied into reflectWaterMap
 	bool		reflectNoted = false, reflectLogged = false;
 	IDirect3DSurface9*	reflectTarget = nullptr;
 	IDirect3DSurface9*	reflectDepth = nullptr;
@@ -257,6 +263,8 @@ private:
 	float		glowOn = 0.0f;			// seconds the glow has been on without a break (a flash is short: see UpdateLightningGlow)
 	std::unordered_map<std::string, std::vector<unsigned char>>	coverCache;	// per look map: the 64 x 64 coverage copy (empty = none found)
 	const std::vector<unsigned char>&	CoverFor(const Look* look);
+	float	CoverageFor(const Look* look, float fill);	// the coverage that gives this share of cloud around the player
+	float	coverageFloor = -1.0f;		// MinSkyFill's coverage floor, eased (-1 = not set yet)
 	float		engineFlashSeen = 0.0f;	// the engine flash last frame, for a new spot per flash
 	D3DXVECTOR3	engineFlashSpot = D3DXVECTOR3(0, 0, 0);
 	struct ProbeJob { std::string path; IDirect3DBaseTexture9* texture; float lod; UINT width, height; };

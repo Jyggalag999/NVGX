@@ -130,9 +130,12 @@
 #include "Occlusion.h"
 #include "OcclusionMath.h"
 #include "Scheduler.h"
+#include "Governor.h"
 
 void (*GpuItemBegin)(void* device, const char* name) = nullptr;
 void (*GpuItemEnd)(void* device) = nullptr;
+void (*ProfCount)(const char* name, unsigned count) = nullptr;
+void (*ProfCpu)(const char* name, long long startTick) = nullptr;
 
 namespace Occ {
 
@@ -361,6 +364,9 @@ static int gFadeDepth = 0;
 static uint32_t gFrame = 1;
 static bool gFaulted = false;
 static bool gCullingOn = true;      // hiding (the hotkey flips it)
+static PerfGov::Governor gGovernor;
+static bool gGovOff = false;        // the governor has culling switched off here: nothing is collected, tested or hidden
+static LONGLONG gHookTicks = 0;     // CPU time in the OnVisible hooks this frame (profiler only)
 static bool gToggleMessage = false; // show the new state on the HUD after the scene
 static bool gOrientedOn = true;     // bOrientedBoxes, then the compare key
 static bool gActorsOn = true;       // bActorCulling, then the compare key
@@ -1676,6 +1682,16 @@ static void SafeLampNote(void* light, void* culler) {
 typedef void(__thiscall* LampTest_t)(void*, void*);
 static LampTest_t OrigLampTest = nullptr;
 
+// The governor switched culling off while this lamp was switched off: its shapes build their lamp lists with it again.
+static __declspec(noinline) void SafeLampRelease(void* light, Lamp& lamp) {
+	__try {
+		MarkLampShapes(light);
+		lamp.hiddenApplied = false;
+		lamp.onSince = gFrame;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER) { OnFault("the lamp release"); }
+}
+
 static void __fastcall LampTestHook(void* light, void*, void* culler) {
 	// Put back what the game and NVR left before we switched the lamp off, so their own bookkeeping sees its value.
 	const bool mainThread = GetCurrentThreadId() == gMainThread;
@@ -1685,9 +1701,10 @@ static void __fastcall LampTestHook(void* light, void*, void* culler) {
 			Game::At<uint16_t>(light, Game::SSL_FrustumCull) = it->second.savedCull;
 			it->second.overrideActive = false;
 		}
+		if (gGovOff && it != gLamps.end() && it->second.hiddenApplied) SafeLampRelease(light, it->second);
 	}
 	OrigLampTest(light, culler);
-	if (mainThread && gSet.enabled && !gFaulted && culler && culler == gMainCuller)
+	if (mainThread && gSet.enabled && !gFaulted && !gGovOff && culler && culler == gMainCuller)
 		SafeLampNote(light, culler);
 }
 
@@ -1711,17 +1728,27 @@ static void __cdecl AccumulateHook(void* camera, void* scene, void* culler) {
 		gMainCuller = culler;
 		gMainCamera = camera;
 		gVertexBudget = kVertexBudget;
-		ComputeGuard();
+		if (!gGovOff) ComputeGuard();
 		gFadeDepth = 0;
-		gInMain = true;
+		gInMain = !gGovOff;
 	}
 	OrigAccumulate(camera, scene, culler);
 	gInMain = false;
 }
 
+static bool TimedCollect(void* node, bool tree) {
+	if (!ProfCpu) return SafeCollect(node, tree);
+	LARGE_INTEGER a, b;
+	QueryPerformanceCounter(&a);
+	const bool hide = SafeCollect(node, tree);
+	QueryPerformanceCounter(&b);
+	gHookTicks += b.QuadPart - a.QuadPart;
+	return hide;
+}
+
 static void __fastcall FadeOnVisibleHook(void* node, void*, void* culler) {
 	if (gInMain && culler == gMainCuller && GetCurrentThreadId() == gMainThread) {
-		if (gFadeDepth == 0 && SafeCollect(node, false) && gCullingOn && !gFaulted) return;   // proven covered: not drawn
+		if (gFadeDepth == 0 && TimedCollect(node, false) && gCullingOn && !gFaulted) return;   // proven covered: not drawn
 		++gFadeDepth;
 		OrigFadeOnVisible(node, culler);
 		--gFadeDepth;
@@ -1732,7 +1759,7 @@ static void __fastcall FadeOnVisibleHook(void* node, void*, void* culler) {
 
 static void __fastcall TreeOnVisibleHook(void* node, void*, void* culler) {
 	if (gInMain && culler == gMainCuller && GetCurrentThreadId() == gMainThread) {
-		if (gFadeDepth == 0 && SafeCollect(node, true) && gCullingOn && !gFaulted) return;   // proven covered: not drawn
+		if (gFadeDepth == 0 && TimedCollect(node, true) && gCullingOn && !gFaulted) return;   // proven covered: not drawn
 		++gFadeDepth;
 		OrigTreeOnVisible(node, culler);
 		--gFadeDepth;
@@ -1757,13 +1784,14 @@ static void __cdecl OpaqueHook(void* camera, void* accumulator) {
 		Log("Warning: 600 main opaque passes and none followed the hooked main accumulate (multithreaded rendering on, or "
 			"the camera differs): nothing is measured");
 	if (!camera || camera != gMainCamera || GetCurrentThreadId() != gMainThread) return;
-	LARGE_INTEGER start = {};
-	if (kDevTools) QueryPerformanceCounter(&start);
+	LARGE_INTEGER start;
+	QueryPerformanceCounter(&start);
 
 	// Frame time between main views, credited to the state the frame was drawn in (pauses and loads left out).
 	static LARGE_INTEGER last = {};
-	if (kDevTools && last.QuadPart) {
-		const double ms = (double)(start.QuadPart - last.QuadPart) * 1000.0 / (double)gQpcFreq.QuadPart;
+	const double frameMs = last.QuadPart ? (double)(start.QuadPart - last.QuadPart) * 1000.0 / (double)gQpcFreq.QuadPart : -1.0;
+	if (kDevTools && last.QuadPart && !gGovOff) {
+		const double ms = frameMs;
 		if (ms > 0.0 && ms < 250.0) {
 			if (gCullingOn) { gStats.onMs += ms; gStats.onFrames += 1; }
 			else { gStats.offMs += ms; gStats.offFrames += 1; }
@@ -1798,8 +1826,21 @@ static void __cdecl OpaqueHook(void* camera, void* accumulator) {
 		if (r) profDevice = *(IDirect3DDevice9**)(r + Game::R_Device);
 		if (profDevice) GpuItemBegin(profDevice, "Occlusion queries");
 	}
-	SafeRunQueries(camera);
+	if (!gGovOff) SafeRunQueries(camera);
 	if (profDevice) GpuItemEnd(profDevice);
+	if (ProfCount) {
+		static double hiddenBefore = 0;
+		const double hidden = gStats.hiddenGeoms - hiddenBefore;
+		hiddenBefore = gStats.hiddenGeoms;
+		if (hidden > 0) ProfCount("Occlusion: hidden shapes", (unsigned)hidden);
+		if (gGovOff) ProfCount("Occlusion: governor off", 1);
+	}
+	if (ProfCpu && gHookTicks) {
+		LARGE_INTEGER now;
+		QueryPerformanceCounter(&now);
+		ProfCpu("Occlusion: visible hooks", now.QuadPart - gHookTicks);
+		gHookTicks = 0;
+	}
 	if (kDevTools) gStats.queryUs += MicrosSince(start);
 	gCandidates.clear();
 	gLampCandidates.clear();
@@ -1810,6 +1851,23 @@ static void __cdecl OpaqueHook(void* camera, void* accumulator) {
 	for (int i = 0; i < 9; ++i) gCamRot[slot][i] = gNowRot[i];
 	++gFrame;
 	if (gFrame % 600 == 0) { gSeenActors.Prune(gFrame); }
+	// The governor's choice is for the next frame.
+	if (gSet.governor && gCullingOn && !gFaulted) {
+		char line[256];
+		if (gGovernor.Step("occlusion", Game::IsInMenuMode() ? -1.0 : frameMs, line, sizeof(line))) Log("%s", line);
+	}
+	else gGovernor.Stop();
+	gGovOff = gGovernor.off;
+#ifdef NVR_DEV
+	static unsigned diag = 0;
+	if (gSet.governor && ++diag >= 600) {
+		diag = 0;
+		char state[256];
+		gGovernor.Describe(state, sizeof(state));
+		Log("[GovDiag] occlusion: setting %d cullingOn %d faulted %d menu %d | %s", (int)gSet.governor, (int)gCullingOn, (int)gFaulted,
+			(int)Game::IsInMenuMode(), state);
+	}
+#endif
 	gStats.frames += 1;
 	if (gStats.frames >= gSet.logInterval) {
 		if (kDevTools) LogBlock();
@@ -1850,7 +1908,7 @@ typedef void(__thiscall* SetDelayUpdateScenegraph_t)(void*, bool);
 // again normally. Animations, AI and movement still run every frame; only the bone positions wait.
 static char __fastcall QueuedScenegraphHook(void* animation, void*) {
 	void* actor = Game::At<void*>(animation, Game::Anim_Actor);
-	const bool throttle = gAnimThrottleOn && gCullingOn && !gFaulted && gSet.animInterval > 1;
+	const bool throttle = gAnimThrottleOn && gCullingOn && !gGovOff && !gFaulted && gSet.animInterval > 1;
 	if (!actor || actor == *(void**)Game::PlayerPtr || !(throttle || kDevTools))
 		return ((QueuedScenegraph_t)Game::Fn_QueuedScenegraph)(animation);
 	const uint32_t now = gFrame;

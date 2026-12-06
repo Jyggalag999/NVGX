@@ -57,7 +57,7 @@ void BloomEffect::UpdateSettings() {
 	Settings.GlowLightLevel = Settings.GlowLightLevel > 0.0f ? std::clamp(Settings.GlowLightLevel, 0.25f, 50.0f) : 1.5f;
 	Settings.LinearLight = TheSettingManager->GetSettingI("Shaders.Bloom.Main", "LinearLight") != 0;
 	Settings.AntiFlicker = TheSettingManager->GetSettingI("Shaders.Bloom.Main", "AntiFlicker") != 0;
-	if (!OurFeatures::Active(OurFeatures::BloomLook)) {	// stock NVR or the New features switch: stock bloom
+	if (!OurFeatures::Active(OurFeatures::BloomLook)) {	// stock NVR or the BloomLook switch: stock bloom
 		for (BloomSettings* p : periods) { p->Spread = 0.0f; p->GlowBoost = 0.0f; }
 		Settings.LinearLight = Settings.AntiFlicker = false;
 	}
@@ -125,14 +125,14 @@ void BloomEffect::RenderPass(IDirect3DDevice9* Device, UINT techniqueIndex, bool
 		Effect->SetTechnique(technique);
 		SetCT(); // update the constant table
 		UINT Passes;
-		Effect->Begin(&Passes, NULL);
+		BeginEffect(&Passes);
 		for (UINT p = 0; p < Passes; p++) {
 			if (ClearRenderTarget) Device->Clear(0L, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0L);
 			Effect->BeginPass(p);
 			Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			Effect->EndPass();
 		}
-		Effect->End();
+		EndEffect();
 	}
 	catch (const std::exception& e) {
 		Logger::Log("Error during rendering of effect %s: %s", Name, e.what());

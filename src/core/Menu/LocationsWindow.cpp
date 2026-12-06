@@ -264,6 +264,12 @@ namespace {
 		ImGui::EndChild();
 	}
 
+	// Read the files from disk again; unsaved editor changes go.
+	void Reload() {
+		PresetsPage::DiscardEdits();
+		Data().LocReload();
+	}
+
 	// Fixed bar: title, tabs, unsaved marker and Reload.
 	void DrawHeaderBar(bool presetsTab) {
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -294,8 +300,19 @@ namespace {
 			Tip("Edited preset files that are not saved yet. They are kept while the game runs.");
 			ImGui::SameLine(0, style.ItemSpacing.x * 2.0f);
 		}
-		if (MenuWidgets::Button("Reload", ImVec2(bw, 0))) Data().LocReload();
-		Tip("Re-reads Data\\Config\\Cartographer and Data\\KEYWORDS and re-applies them to where you are now (blends if BlendSeconds > 0).");
+		if (MenuWidgets::Button("Reload", ImVec2(bw, 0))) {
+			if (unsaved) ImGui::OpenPopup("Reload presets");
+			else Reload();
+		}
+		Tip("Re-read the preset files from disk (for edits made outside the menu). Unsaved menu edits are lost.");
+		ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		if (ImGui::BeginPopupModal("Reload presets", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+			ImGui::Text("%s. Reload throws those edits away.", text);
+			if (MenuWidgets::Button("Reload", ImVec2(bw, 0))) { Reload(); ImGui::CloseCurrentPopup(); }
+			ImGui::SameLine();
+			if (MenuWidgets::Button("Cancel", ImVec2(bw, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
 		ImGui::EndChild();
 	}
 }
@@ -339,6 +356,7 @@ void LocationsWindow::Draw() {
 			ImGui::EndChild();
 		}
 		else DrawCurrentLocation();
+		PresetsPage::PushPreviews();	// unsaved preset edits show in the game at once
 	}
 
 	ImGui::End();

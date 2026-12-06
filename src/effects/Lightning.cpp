@@ -1186,7 +1186,7 @@ void LightningEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Render
 		if (chained && bolt) Device->StretchRect(TheTextureManager->RenderedSurface, NULL, destination, NULL, D3DTEXF_NONE);	// the ribbons are added over a copy
 		Device->SetRenderTarget(0, destination);
 		UINT passes = 0;
-		if (SUCCEEDED(Effect->Begin(&passes, NULL))) {
+		if (SUCCEEDED(BeginEffect(&passes))) {
 			Effect->BeginPass(0);
 			if (chained) RebindSlotTextures();
 			IDirect3DBaseTexture9* previous = nullptr;
@@ -1203,7 +1203,7 @@ void LightningEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Render
 			}
 			else Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			Effect->EndPass();
-			Effect->End();
+			EndEffect();
 		}
 		if (chained) chain.Commit();
 		else if (RenderedSurface && RenderedSurface != RenderTarget) Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_LINEAR);

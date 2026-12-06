@@ -248,6 +248,7 @@ int main(int argc, char** argv) {
 		LocationsWindow::OnOpened();
 		LocationsWindow::ShowTab(opt.tab == "current" ? 1 : 0);
 		if (!opt.preset.empty()) PresetsPage::SelectPreset(opt.feature, opt.preset.c_str());
+		if (!opt.select.empty()) MenuUI::SelectPresetPage(opt.select.c_str());
 		PresetsPage::ShowSubTab(opt.sub == "used" ? 1 : 0);
 	}
 	else {

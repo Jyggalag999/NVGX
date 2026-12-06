@@ -99,6 +99,7 @@ VSOUT FrameVS(VSIN IN)
 #include "Includes/Depth.hlsl"
 #include "Includes/Normals.hlsl"
 #include "Includes/BlurDepth.hlsl"
+#include "Includes/WaterPlanes.hlsl"
 
 
 float GetOrtho(float4 worldPos){
@@ -190,7 +191,8 @@ float4 SnowCoverage( VSOUT IN ) : COLOR0
     float depth;
     float4 world = reconstructWorldPosition(uv, depth);
 
-	if (depth > TESR_OrthoData.x) return white; // early out for the sky pixels
+	float water = OnWaterPlane(world.xyz, max((depth / farZ) * 200, 8.0f));	// kept in green, for the last pass
+	if (depth > TESR_OrthoData.x) return float4(1.0f, water, 1.0f, 1.0f); // early out for the sky pixels
 
 	// sample an average ortho
     float ortho = GetOrtho(world);
@@ -212,7 +214,7 @@ float4 SnowCoverage( VSOUT IN ) : COLOR0
     ortho = lerp(ortho, 1, smoothstep(0.6 * TESR_OrthoData.x, TESR_OrthoData.x, depth)); // fade out ortho with distance
 
 
-	return float4(ortho.xxx, 1);
+	return float4(ortho, water, ortho, 1);
 }
 
 
@@ -517,10 +519,19 @@ float4 Snow( VSOUT IN ) : COLOR0
 	float3 norm = GetWorldNormal(IN.UVCoord);
 
 	// early out for the character gun, water surfaces/areas and surfaces above the ortho map (such as actors)
-	// at least 8 units: near the camera depth/farZ*200 is under 1 unit, and a few units of frame-to-frame drift in the
-	// water height / camera height then dropped whole frames of water out of the test (snow flickered on lakes)
-	float waterTreshold = max((depth/farZ) * 200, 8.0f);
-	float isWaterSurface = (dot(norm, float3(0, 0, 1)) > 0.9) && (worldPos.z > TESR_WaterSettings.x - waterTreshold) && (worldPos.z < TESR_WaterSettings.x + waterTreshold);
+	// early out for water. The first pass marks (green) where a water plane is at the pixel's height. Water planes are not
+	// in the height map: a surface that is in the map at the pixel's own height is solid ground, not water.
+	float isWaterSurface = step(0.9, norm.z) * step(0.5f, tex2D(TESR_RenderedBuffer, IN.UVCoord).y);
+	float topValid;
+	float top = OrthoTop(camera_vector.xy, topValid);
+	float4 own = mul(float4(camera_vector, 1.0f), TESR_ShadowCameraToLightTransformOrtho);
+	isWaterSurface *= (topValid < 0.5f || (top - own.z / own.w) * TESR_SnowDepthFlags.w > 16.0f);
+	// Debug 3: which test rejects a pixel. r = ground mask from the height map, g = the surface faces up, b = nothing
+	// overhead in the height map; magenta = taken for water. White passes everything.
+	[branch] if (TESR_SnowDepthWind.w > 2.5f) {
+		if (isWaterSurface) return float4(1.0f, 0.0f, 1.0f, 1.0f);
+		return float4(ortho, smoothstep(0.5f, 0.8f, norm.z), topValid < 0.5f || own.z / own.w < top + 0.0025f, 1.0f);
+	}
 	float objectMask = 0.0f;
 	if (TESR_SnowObjectParams.x > 0.0f && !isWaterSurface && depth < TESR_OrthoData.x)
 		objectMask = SnowObjectMask(worldPos, float4(camera_vector, 1.0f), norm, depth);
@@ -694,7 +705,7 @@ float4 Snow( VSOUT IN ) : COLOR0
 
 	float3 diffuse = snow_tex * shade(TESR_SunDirection, normal) * sunColor * diffusePower * shadow.r;
 	float3 spec = snowSpec * sunColor * specularPower * shadow.r;
-	float3 fresnel = fresnelCoeff * sunColor * fresnelPower;
+	float3 fresnel = (0.25f * fresnelCoeff + 0.12f) * sunColor * fresnelPower;	// mostly view independent: snow looks alike from above and along it
 	float3 sparkles = pows(shades(eyeDirection, normalize(expand(tex2D(TESR_BlueNoiseSampler, worldPos.xy / 200).rgb))), 1000) * 0.2 * shadow.r;
 	if (sand) {	// dry sand is rough: hardly any shine, no glints
 		spec *= 0.12f;

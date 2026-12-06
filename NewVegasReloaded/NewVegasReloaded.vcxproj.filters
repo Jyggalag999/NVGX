@@ -8,9 +8,6 @@
     <Filter Include="Main">
       <UniqueIdentifier>{d824b335-cb77-4743-b092-330dbd2a3180}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Core\Device">
-      <UniqueIdentifier>{1075d60f-cbc0-4adc-8a42-769f6929cc77}</UniqueIdentifier>
-    </Filter>
     <Filter Include="Core\Hooks">
       <UniqueIdentifier>{e2b555f5-e8d6-4c6e-9e2c-98ef530c5c66}</UniqueIdentifier>
     </Filter>
@@ -51,12 +48,6 @@
   <ItemGroup>
     <ClInclude Include="resource.h">
       <Filter>Main</Filter>
-    </ClInclude>
-    <ClInclude Include="..\src\core\Device\Device.h">
-      <Filter>Core\Device</Filter>
-    </ClInclude>
-    <ClInclude Include="..\src\core\Device\Hook.h">
-      <Filter>Core\Device</Filter>
     </ClInclude>
     <ClInclude Include="..\src\effects\AmbientOcclusion.h">
       <Filter>Effects</Filter>
@@ -377,12 +368,6 @@
   <ItemGroup>
     <ClCompile Include="Main.cpp">
       <Filter>Main</Filter>
-    </ClCompile>
-    <ClCompile Include="..\src\core\Device\Device.cpp">
-      <Filter>Core\Device</Filter>
-    </ClCompile>
-    <ClCompile Include="..\src\core\Device\Hook.cpp">
-      <Filter>Core\Device</Filter>
     </ClCompile>
     <ClCompile Include="..\src\effects\AmbientOcclusion.cpp">
       <Filter>Effects</Filter>

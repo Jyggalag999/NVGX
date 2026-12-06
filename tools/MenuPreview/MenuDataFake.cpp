@@ -280,6 +280,10 @@ namespace {
 		const LocationStatus& LocStatus() override { return Status; }
 		const Locations::LocationConfig& LocConfig() override { return Config; }
 		void LocReload() override { LoadLocations(); }
+		void LocPreviewPreset(const std::string&, const std::string&) override {}
+		void LocEndPreview(const std::string&) override {}
+		bool LocCommitPreview(const std::string&, const std::string&) override { return false; }
+		bool LocPresetActive(const std::string&) override { return true; }
 		const MenuInstalled* FindInstalled(const std::string& id) override {
 			static const char* worlds[] = { "goodsprings", "nvstrip", "wastelandnv" };
 			static const char* cells[] = { "vault21", "gssaloon", "gssaloonint", "nvstripcasinocell", "gssaloon_interior" };

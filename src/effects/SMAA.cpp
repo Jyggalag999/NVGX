@@ -82,11 +82,11 @@ void SMAAEffect::EdgesDetectionPass(Input input) {
     }
 
     UINT passes;
-    Effect->Begin(&passes, 0);
+    BeginEffect(&passes);
     Effect->BeginPass(0);
 	Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
     Effect->EndPass();
-    Effect->End();
+    EndEffect();
 }
 
 
@@ -100,11 +100,11 @@ void SMAAEffect::BlendingWeightsCalculationPass() {
     Effect->SetTechnique(Effect->GetTechniqueByName("BlendWeightCalculation"));
 
 	UINT passes;
-	Effect->Begin(&passes, 0);
+	BeginEffect(&passes);
 	Effect->BeginPass(0);
 	Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 	Effect->EndPass();
-	Effect->End();
+	EndEffect();
 }
 
 
@@ -115,9 +115,9 @@ void SMAAEffect::NeighborhoodBlendingPass(IDirect3DSurface9* RenderTarget) {
     Effect->SetTechnique(Effect->GetTechniqueByName("NeighborhoodBlending"));
 
 	UINT passes;
-	Effect->Begin(&passes, 0);
+	BeginEffect(&passes);
 	Effect->BeginPass(0);
 	Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 	Effect->EndPass();
-	Effect->End();
+	EndEffect();
 }

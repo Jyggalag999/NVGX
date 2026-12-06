@@ -1,5 +1,9 @@
 #include <regex>
+#ifdef NVR_DEV
+#include "ShaderCoverage.h"
+#endif
 #include "GpuProfiler.h"
+#include "OptCounters.h"
 /*
 * Class that wraps an effect shader, in order to load it/render it/set constants.
 */
@@ -123,6 +127,9 @@ bool EffectRecord::LoadEffect() {
 				&Errors
 			);
 			if (FAILED(compiled)) {
+#ifdef NVR_DEV
+				ShaderCov::Error("effect-compiler", Name, Errors ? (const char*)Errors->GetBufferPointer() : EffectSourcePath);
+#endif
 				ReportError(compiled);
 				if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
 				if (Compiler) Compiler->Release();
@@ -136,6 +143,9 @@ bool EffectRecord::LoadEffect() {
 
 			compiled = Compiler->CompileEffect(NULL, &EffectBuffer, &Errors);
 			if (FAILED(compiled)) {
+#ifdef NVR_DEV
+				ShaderCov::Error("effect-compile", Name, Errors ? (const char*)Errors->GetBufferPointer() : EffectSourcePath);
+#endif
 				ReportError(compiled);
 				if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
 				if (Compiler) Compiler->Release();
@@ -163,6 +173,9 @@ bool EffectRecord::LoadEffect() {
 
 			HRESULT loaded = D3DXCreateEffectFromFileA(TheRenderManager->device, EffectCompiledPath, NULL, NULL, D3DXFX_LARGEADDRESSAWARE, NULL, &Effect, &Errors);
 			if (FAILED(loaded)) {
+#ifdef NVR_DEV
+				ShaderCov::Error("effect-load", Name, Errors ? (const char*)Errors->GetBufferPointer() : EffectCompiledPath);
+#endif
 				ReportError(loaded);
 				if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
 				if (Compiler) Compiler->Release();
@@ -181,6 +194,9 @@ bool EffectRecord::LoadEffect() {
 	else {
 		ReportError(prepass);
 		if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
+#ifdef NVR_DEV
+		ShaderCov::Error("effect-preprocess", Name, Errors ? (const char*)Errors->GetBufferPointer() : EffectSourcePath);
+#endif
 	}
 
 	if (Effect) {
@@ -256,6 +272,9 @@ void EffectRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 		Handle = Effect->GetParameter(NULL, c);
 		Effect->GetParameterDesc(Handle, &ConstantDesc);
 		if (memcmp(ConstantDesc.Name, "TESR_", 5)) continue; // Only treat constants named with TESR prefix
+#ifdef NVR_DEV
+		if (ConstantDesc.Class == D3DXPC_VECTOR || ConstantDesc.Class == D3DXPC_MATRIX_ROWS) ShaderCov::Constant(Name, ConstantDesc.Name);
+#endif
 
 		switch (ConstantDesc.Class) {
 		case D3DXPC_VECTOR:
@@ -322,6 +341,9 @@ void EffectRecord::SetCT() {
 		if (Constant->Value == nullptr) {
 			if (!Constant->Reported) {
 				Logger::Log("[Error] %s : Couldn't get value for Constant %s", Name, Constant->Name);
+#ifdef NVR_DEV
+				ShaderCov::Error("constant", Name, Constant->Name);
+#endif
 				Constant->Reported = true;
 			}
 			continue;
@@ -376,6 +398,17 @@ bool EffectRecord::SwitchEffect() {
 }
 
 
+HRESULT EffectRecord::BeginEffect(UINT* Passes) {
+	OPT_COUNT(EffectBegins);
+	return Effect->Begin(Passes, 0);
+}
+
+
+HRESULT EffectRecord::EndEffect() {
+	return Effect->End();
+}
+
+
 /**
 * Renders the given effect shader.
 */
@@ -391,19 +424,23 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 
 	FrameChain& chain = TheShaderManager->Chain;
 	if (chain.Owns(RenderTarget, RenderedSurface)) {
-		if (SourceBuffer && usesSourceBuffer && SourceBuffer != RenderTarget)
+		if (SourceBuffer && usesSourceBuffer && SourceBuffer != RenderTarget) {
+			OPT_COUNT(CopyEffect);
 			Device->StretchRect(TheTextureManager->RenderedSurface, NULL, SourceBuffer, NULL, D3DTEXF_LINEAR);
+		}
 		D3DXHANDLE technique = Effect->GetTechnique(techniqueIndex);
 		Effect->SetTechnique(technique);
 		SetCT();
 		UINT Passes = 0;
-		if (SUCCEEDED(Effect->Begin(&Passes, NULL))) {
+		if (SUCCEEDED(BeginEffect(&Passes))) {
 			const bool prefill = !ClearRenderTarget && needsPrefill;
 			for (UINT p = 0; p < Passes; p++) {
 				const bool direct = p == Passes - 1 && !prefill && chain.IsDirectFinal(this);
 				IDirect3DSurface9* destination = direct ? chain.FinalSurface() : chain.Output();
-				if (prefill)
+				if (prefill) {
+					OPT_COUNT(CopyEffect);
 					Device->StretchRect(TheTextureManager->RenderedSurface, NULL, destination, NULL, D3DTEXF_NONE);
+				}
 				Device->SetRenderTarget(0, destination);
 				if (ClearRenderTarget) Device->Clear(0L, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0L);
 				GpuScope passScope(Device, PassProfileName(p));
@@ -414,7 +451,7 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 				if (direct) chain.CommitFinal();
 				else chain.Commit();
 			}
-			Effect->End();
+			EndEffect();
 		}
 		Device->SetRenderTarget(0, RenderTarget);
 		std::string name = "EffectRecord::Render " + std::string(Name);
@@ -422,27 +459,35 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 		return;
 	}
 
-	if (SourceBuffer && usesSourceBuffer && SourceBuffer != RenderTarget)
+	if (SourceBuffer && usesSourceBuffer && SourceBuffer != RenderTarget) {
+		OPT_COUNT(CopyEffect);
 		Device->StretchRect(RenderTarget, NULL, SourceBuffer, NULL, D3DTEXF_LINEAR);
+	}
 
 	try {
 		D3DXHANDLE technique = Effect->GetTechnique(techniqueIndex);
 		Effect->SetTechnique(technique);
 		SetCT(); // update the constant table
 		UINT Passes;
-		Effect->Begin(&Passes, NULL);
+		BeginEffect(&Passes);
 		for (UINT p = 0; p < Passes; p++) {
 			if (ClearRenderTarget) Device->Clear(0L, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0L);
 			GpuScope passScope(Device, PassProfileName(p));
 			Effect->BeginPass(p);
 			Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			Effect->EndPass();
-			if (RenderedSurface && RenderedSurface != RenderTarget) Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_LINEAR); // copy the result from the pass into the texture
+			if (RenderedSurface && RenderedSurface != RenderTarget) {
+				OPT_COUNT(CopyEffect);
+				Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_LINEAR); // copy the result from the pass into the texture
+			}
 		}
-		Effect->End();
+		EndEffect();
 	}
 	catch (const std::exception& e) {
 		Logger::Log("Error during rendering of effect %s: %s", Name, e.what());
+#ifdef NVR_DEV
+		ShaderCov::Error("effect-render", Name, e.what());
+#endif
 	}
 
 	std::string name = "EffectRecord::Render " + std::string(Name);
