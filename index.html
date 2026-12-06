@@ -1,15 +1,16 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NVGX: New Vegas Graphics Extender</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html" class="on">Home</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NVGX: New Vegas Graphics Extender</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html" class="on">Home</a><a href="install.html">Install</a><a href="showcase.html">Showcase</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header>
 <section class="hero"><div class="in"><img src="assets/docs-images-headers-title.png" alt="NVGX: New Vegas Graphics Extender">
 <p>A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools.</p>
-<a class="btn main" href="https://github.com/Jyggalag999/NVGX/releases">Download</a><a class="btn" href="guide.html">Read the user guide</a></div></section>
+<a class="btn main" href="https://www.nexusmods.com/newvegas/mods/100877">Download on Nexus</a><a class="btn" href="https://github.com/Jyggalag999/NVGX/releases">GitHub releases</a><a class="btn" href="install.html">How to install</a><a class="btn" href="guide.html">Read the user guide</a></div></section>
 <main class="wrap">
 <div class="cards">
 <div class="card"><h3>Performance</h3><p>Cuts per-frame overhead, with built-in occlusion culling. The defaults trade a little shadow quality for speed, and you can switch that off.</p><p><a href="performance.html">What got faster</a></p></div>
 <div class="card"><h3>New looks</h3><p>Volumetric clouds, lightning, wet surfaces and puddles, snow cover, sky colours and more. Most stay off until you switch them on.</p><p><a href="guide.html">Every feature</a></p></div>
-<div class="card"><h3>Presets</h3><p>Location, weather and time-of-day presets built in, a settings menu you can use with a mouse, and a converter for old NVR presets.</p><p><a href="guide.html#13-making-presets-a-walkthrough">Make a preset</a></p></div>
+<div class="card"><h3>Presets</h3><p>Location, weather and time-of-day presets built in, a settings menu you can use with a mouse, and a converter for older presets.</p><p><a href="guide.html#13-making-presets-a-walkthrough">Make a preset</a></p></div>
 </div>
-<div class="text"><p>I love how NVR looks, I just didn't love what it cost on my modlist. In the casinos it spent 14 to 17 ms of CPU time on
-its own work every frame, and outdoors its shadow maps alone took about 5 ms of GPU time. So NVGX goes after that
+<div class="text"><p>I love what a graphics extender does for this game, I just didn't love what it cost on my modlist. In the casinos it
+spent 14 to 17 ms of CPU time on its own work every frame, and outdoors its shadow maps alone took about 5 ms of GPU
+time. So NVGX goes after that
 per-frame overhead. It also has a settings menu you can actually use with a mouse.</p>
 <p><strong>The defaults trade a little visual quality for performance.</strong> <code>PerformancePreset</code> is on and trims the sun and lamp
 shadows (shorter range, a bit softer, fewer tiny objects casting them) for roughly 2 ms back per frame. Since 1.2 two small
@@ -194,15 +195,14 @@ indoors.</p>
 </details>
 <p><a id="why-nvgx-exists"></a></p>
 <h2><img src="assets/docs-images-headers-why-nvgx-exists.png" alt="Why NVGX exists" /></h2>
-<p>Full credit goes to everyone who has worked on NVR and pushed it as far as it has gone. NVGX wouldn't exist without them.</p>
-<p>I started it because the forks out there weren't after what I wanted. They tend to pile features in without much profiling, or
+<p>I started it because what was out there wasn't after what I wanted. They tend to pile features in without much profiling, or
 without asking whether a feature is worth what it costs. With an aging renderer and an engine this old, I'd rather measure
 first.</p>
 <p>It began as a test of how far I could push performance in the extender. Over a few weeks it turned into my own benchmarking
 and testing playground: fixing annoyances, trying out new effects, and adding things I felt the game
 was missing.</p>
 <p>Compatibility mattered just as much. Having to remake your whole preset is one of the biggest reasons not to switch, so any
-NVR preset should work in NVGX without breaking. Every addition was built to stay compatible and configurable, with a full
+preset you already have should work in NVGX without breaking. Every addition was built to stay compatible and configurable, with a full
 set of options for preset makers and for anyone who just wants to change how their game looks.</p>
 <p>To bring an old preset up to date there is a drag-and-drop converter in <code>tools\PresetConvert</code>. It keeps your values,
 renames what NVGX renamed, lists what NVGX does not use, and keeps your original files, marked <code>.original</code> when it converts a folder in place.</p>
@@ -211,8 +211,7 @@ renames what NVGX renamed, lists what NVGX does not use, and keeps your original
 <p>Each version's changes are in <a href="changelog.html">CHANGELOG.md</a>, newest first. In short, 2.0 is faster, adds a pile of new
 looks that stay off until you switch them on (volumetric clouds, distant lightning, physical sky, fog, TAA and more) with
 a switch for each on the New features page, and fixes PBR changing brightness as you turn the camera.</p>
-<p>2.1 adds a see-through mode for the menu (press Home to watch the picture change while you edit), an &quot;Add NVR
-settings&quot; button and proper controls in the preset editor, and fixes metal objects blinking in PBR mode 2.</p>
+<p>2.1 adds a see-through mode for the menu (press Home to watch the picture change while you edit), a button for adding settings and proper controls in the preset editor, and fixes metal objects blinking in PBR mode 2.</p>
 <p>3.0 renames the project to NVGX and turns the snow effects on by default. It also adds a Sky colours page (presets can
 set the sky and light colours instead of the weather), puddles and wet surfaces in rain, and location presets for each
 time of day.</p>
@@ -223,6 +222,11 @@ One speed-up (<code>SkipRedundantConstants</code>) is now on by default.
 The menu and the shader compile screen also have a new western look you can recolour, and Save now writes preset-controlled
 settings into the preset <code>.ini</code> that applies where you are.</p>
 <p>3.1.1 slows the volumetric clouds down to a gentle drift. They used to cross the sky at 30 to 120 m/s.</p>
+<p>3.2 changes the preset editor to look and work like the settings menu, and drops the New features page: its switches
+now sit on the pages of the effects they belong to.</p>
+<p>3.3 swaps the cloud looks for a smaller hand-picked set of eleven, and lets you pick the tonemapper by name.</p>
+<p>3.4 adds an aurora, a fantasy night sky and sun glare (all off by default), fixes flickering sun shadows, and removes a
+speed-up that could break first-person arm animations after using a door.</p>
 <p><a id="how-to-use-it"></a></p>
 <h2><img src="assets/docs-images-headers-how-to-use-it.png" alt="How to use it" /></h2>
 <p>The <a href="guide.html">user guide</a> covers every feature in plain language: what it does, where it is in the
@@ -232,8 +236,8 @@ menu, whether it's on by default, and how to make your own location, weather and
 <p>Bug reports, feature requests or anything else go to the Discord: https://discord.gg/sThTxBRNxm</p>
 <p><a id="the-door-freeze-is-gone"></a></p>
 <h2><img src="assets/docs-images-headers-the-door-freeze-is-gone.png" alt="The door freeze is gone" /></h2>
-<p>This was the big one for me. Cartographer sets NVR's values with scripts every time you change cells, and each of those
-calls rebuilt NVR's whole settings table. On my setup at Mojave Outpost that was 95 rebuilds per door, over a full second of frozen
+<p>This was the big one for me. Cartographer sets the graphics values with scripts every time you change cells, and each of those
+calls rebuilt the whole settings table. On my setup at Mojave Outpost that was 95 rebuilds per door, over a full second of frozen
 game!</p>
 <p>Now script calls get batched into one rebuild per frame, and better still, Cartographer's job is built right into the DLL.
 Location presets get applied during the loading screen instead of after you're already standing in the room.</p>
@@ -269,33 +273,12 @@ automatically; if <code>Cartographer.esp</code> is enabled, NVGX leaves location
 <a href="requirements.html">docs/REQUIREMENTS.md</a>.</p>
 <p><a id="faster-frames"></a></p>
 <h2><img src="assets/docs-images-headers-faster-frames.png" alt="Faster frames" /></h2>
-<p>Most of the per-frame savings come from the <strong>UNOFFICIAL Boutique fork by CountessAshe and Winston</strong>, which this build sits
-on top of. They measured it on a GTX 1070 at 1440p with 4.4.1's default settings:</p>
-<div class="scroll"><table>
-<thead>
-<tr>
-<th>Scene</th>
-<th>4.4.1</th>
-<th>Boutique</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Lamp-lit casino interior</td>
-<td>24.7 ms (40.5 FPS)</td>
-<td>15.8 ms (63.1 FPS)</td>
-</tr>
-<tr>
-<td>Desert at noon</td>
-<td>27.8 ms (36.0 FPS)</td>
-<td>19.7 ms (50.7 FPS)</td>
-</tr>
-</tbody>
-</table></div>
-<p>What each of their changes does is in <a href="boutique.html">docs/UNOFFICIAL-4.4.1-BOUTIQUE.md</a>.</p>
+<p>Most of the per-frame savings come from the base NVGX is built on (see <a href="#credits-and-license">Credits</a>): effects chain
+into each other without copying the whole frame after each one, the depth buffer is slimmer, ambient occlusion and god
+rays get their own small buffers, and lamp shadows skip cube map sides nobody can see.</p>
 <p>On top of that I added a few sun shadow tricks. <code>PartialShadowAtlasUpdate</code> and <code>SharedShadowWalk</code> are always on. <code>SpreadLod</code> spreads the far shadow update out so you don't get a spike every 4th frame, and it comes
 with the preset. I haven't measured them one by one yet, so I'm not putting numbers on them.</p>
-<p>And the preset: on my RX 7900 XTX it took NVR's own GPU time from about <strong>6.2 to 4.0 ms</strong> per frame in the Wasteland. That's
+<p>And the preset: on my RX 7900 XTX it took the extender's own GPU time from about <strong>6.2 to 4.0 ms</strong> per frame in the Wasteland. That's
 one card in one area, so if you benchmark it on yours, I'd love to see the results!</p>
 <p>New in 1.2, measured on my RX 7900 XTX with DXVK in the Wasteland (Mojave Outpost), flipping one setting on and off in
 the same spot:</p>
@@ -342,44 +325,13 @@ Interiors and the Strip/Freeside weren't measured for the 1.2 features at all.</
 measure something, it says so.</p>
 <p><a id="dxvk-optional-but-wow"></a></p>
 <h2><img src="assets/docs-images-headers-dxvk-optional-but-wow.png" alt="DXVK (optional, but wow)" /></h2>
-<p>Honestly, the biggest jump on my PC wasn't NVR at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
-130 in the same build, because the native driver was choking on draw calls. NVR's own passes cost 2.4-4 ms either way.</p>
+<p>Honestly, the biggest jump on my PC wasn't the graphics extender at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
+130 in the same build, because the native driver was choking on draw calls. The extender's own passes cost 2.4-4 ms either way.</p>
 <p>It's included in <a href="https://github.com/Jyggalag999/NVGX/tree/main/DXVK%20%28optional%29"><code>DXVK (optional)/</code></a>, the unmodified official DXVK 3.1.1 with its license. You need a
 GPU with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
 files and you're back to normal.</p>
 <p>My <code>dxvk.conf</code> makes the launcher report the same AMD GPU as the game. DXVK only does that for <code>FalloutNV.exe</code> on its own,
 so the launcher saw your real card and could pick different settings.</p>
-<p><a id="install"></a></p>
-<h2><img src="assets/docs-images-headers-install.png" alt="Install" /></h2>
-<p>Grab the zip from <a href="https://github.com/Jyggalag999/NVGX/releases">Releases</a>. It's
-the whole thing: DLL, shaders and textures. Install it like any other mod with
-your mod manager (or unzip it into <code>Data</code>), and disable or remove New Vegas Reloaded and any older version of NVGX. The zip has <code>NVGX.dll</code> and a small
-<code>NewVegasReloaded.dll</code> of its own, so installing over an old NVR replaces its DLL. If a real NVR DLL still wins, NVGX
-shows a message and closes the game. The End
-key opens the menu and Delete opens the Locations window; both can be changed on the menu's Keybinds page.</p>
-<p><strong>The first launch is slow.</strong> The first time you start the game (and after an update that changes shaders), NVGX compiles
-all its shaders, which can take 3 minutes or more before the main menu shows up. The game isn't frozen, so let it
-finish. Later launches load the saved shaders and start at normal speed. Changing a setting that alters shader
-code (PBR mode, Terrain blending or variation, Physical sky, Skin shader, Sunlight through grass, Rain wetness on
-people, Blood on your weapon and hands) compiles the affected shaders again on the next start.</p>
-<p>Updating from NVR or an older version of NVGX? There is nothing to rename. NVGX uses the same
-<code>NewVegasReloaded.dll.toml</code> and the same <code>Data\Shaders\NewVegasReloaded</code> folder, so your settings, preset mods and shader
-addons keep working. The zip doesn't include a toml; on a fresh install the settings come from the defaults.</p>
-<p>The <code>NewVegasReloaded.dll</code> in the zip is not New Vegas Reloaded and has none of its code. It only lets mods that check
-for NVR see NVGX, so keep it.</p>
-<p><strong>The shader cache clears itself after an update.</strong> On the first launch with a new version, the DLL deletes the old
-compiled shaders and builds them again, so that launch is slow once. If the picture still looks wrong after an update,
-you can delete the two <code>Cache</code> folders by hand: <code>Data\Shaders\NewVegasReloaded\Shaders\Cache</code> and
-<code>Data\Shaders\NewVegasReloaded\Effects\Cache</code>. On MO2 they usually sit in Overwrite or inside the NVGX mod folder, so
-check both.</p>
-<p>For DXVK, grab the separate DXVK zip from the same release and copy <code>d3d9.dll</code> and <code>dxvk.conf</code> next to <code>FalloutNV.exe</code>.</p>
-<p><strong>Preset not kicking in?</strong> If you ran an earlier build of NVGX, your toml might already say
-<code>PerformancePreset = false</code>. Flip it on in the menu and it sticks.</p>
-<p><strong>Can I use it with the official NVR or the Boutique build?</strong> Not at the same time. NVGX replaces them.</p>
-<p><strong>Game won't reach the main menu?</strong> Since 1.1 you get a popup if the defaults toml or the shader folder is missing, which
-means only part of the zip got installed. If it still won't start, set <code>StartupLog = true</code> under <code>[_Main.Main.Profiler]</code> in
-<code>NewVegasReloaded.dll.toml</code> and send me <code>NVGX.log</code> and your <code>CrashLogger.log</code>. The last <code>[Startup]</code> line shows
-where it stopped.</p>
 <p><a id="compile-it-yourself"></a></p>
 <h2><img src="assets/docs-images-headers-compile-it-yourself.png" alt="Compile it yourself" /></h2>
 <p>You'll want Windows, Visual Studio 2019 (Build Tools is fine) with the C++ x86 toolset and Windows SDK, and git. Run these
@@ -415,8 +367,9 @@ contributors (zlib/libpng license, see <code>DXVK (optional)/LICENSE-DXVK.txt</c
 NVR Unofficial Optimized (p84) and from Vegas Shaders by adeesababa, the lightning bolts are made from the Resource Boy
 lightning pack, and the thunder, wind and snow step sounds are CC0 recordings; the details are in
 <a href="notices.html">THIRD-PARTY-NOTICES.txt</a>. Dear ImGui, toml11 and the rest of <code>lib/</code> keep their own licenses.</p>
+<p>Some cloud maps are derived from NASA MODIS imagery, obtained through NASA's Global Imagery Browse Services (GIBS).</p>
 <p>Thanks to Sneeze for the textures he has provided for NVGX.</p>
 <p>Same license as the original: GPL-3.0 with the extra terms in <a href="license.html">License.md</a>, provided as is. Builds have to keep
 a custom name and can't be sold.</p>
-<p>The original NVR 4.4.1 / Boutique readme is still here: <a href="base-readme.html">docs/README-NVR-441-and-Boutique.md</a>.</p>
-</div></main><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a><a href="boutique.html">Boutique build notes</a><a href="base-readme.html">Base build readme</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>
+<p>The original NVR 4.4.1 / Boutique readme is still here: <a href="https://github.com/Jyggalag999/NVGX/blob/main/docs/README-NVR-441-and-Boutique.md">docs/README-NVR-441-and-Boutique.md</a>.</p>
+</div></main><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>

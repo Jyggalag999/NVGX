@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Requirements - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html" class="on">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#required">Required</a><a class="l2" href="#optional">Optional</a><a class="l2" href="#no-longer-needed-for-location-presets">No longer needed for location presets</a><a class="l2" href="#works-with-reads-the-same-files">Works with (reads the same files)</a><a class="l2" href="#conflicts">Conflicts</a><a class="l2" href="#plugins-checked-for-code-conflicts-source-review-2026-11-21">Plugins checked for code conflicts (source review, 2026-11-21)</a></details></aside><article><p><a id="nvgx-new-vegas-graphics-extender---requirements-and-compatibility"></a></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Requirements - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html">Install</a><a href="showcase.html">Showcase</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html" class="on">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#required">Required</a><a class="l2" href="#optional">Optional</a><a class="l2" href="#no-longer-needed-for-location-presets">No longer needed for location presets</a><a class="l2" href="#works-with-reads-the-same-files">Works with (reads the same files)</a><a class="l2" href="#conflicts">Conflicts</a><a class="l2" href="#plugins-checked-for-code-conflicts-source-review-2026-11-21">Plugins checked for code conflicts (source review, 2026-11-21)</a></details></aside><article><p><a id="nvgx-new-vegas-graphics-extender---requirements-and-compatibility"></a></p>
 <h1><img src="assets/docs-images-headers-requirements-nvgx-new-vegas-graphics-extender--requirements-and-compatibility.png" alt="NVGX: New Vegas Graphics Extender - requirements and compatibility" /></h1>
 <p>What NVGX needs, what it replaces and what it clashes with. &quot;Checked&quot; below means checked against the other plugin's
 source code, which is not the same as tested in game.</p>
@@ -21,8 +21,8 @@ source code, which is not the same as tested in game.</p>
 <td>NVGX is an xNVSE plugin. xNVSE also switches the game's keyboard/mouse to shared mode, which the menu relies on for normal mouse input</td>
 </tr>
 <tr>
-<td>Everything NVR already needs</td>
-<td>Same as the official NVR install guide (xNVSE, LOD Flicker Fix, etc.)</td>
+<td>LOD Flicker Fix</td>
+<td>The usual companion for a graphics extender</td>
 </tr>
 </tbody>
 </table></div>
@@ -108,7 +108,7 @@ DLL:</p>
 <code>Lighting.ini</code>, <code>Fog.ini</code>, <code>GameSettings.ini</code> and the <code>*Presets</code> folders), e.g. Mojave Nights NVR and Mojave
 Nights Performance Mode.</li>
 <li>Cell keywords from <code>Data\KEYWORDS\*.ini</code> (all three formats: <code>[0]</code>, <code>[1]</code>, <code>[Keyword]</code>).</li>
-<li>No preset mod needed: without <code>Settings.ini</code> the NVR presets are on (Lighting, Fog and GameSettings off), and without
+<li>No preset mod needed: without <code>Settings.ini</code> the graphics presets are on (Lighting, Fog and GameSettings off), and without
 <code>NVR.ini</code> there are just no location presets yet; weather presets and the Presets page still work and create the
 folders and files on the first save.</li>
 </ul>
@@ -130,13 +130,13 @@ folders and files on the first save.</li>
 </tr>
 <tr>
 <td>Atlas</td>
-<td>Also swaps NVR settings per location</td>
+<td>Also swaps graphics settings per location</td>
 <td>Use one or the other</td>
 </tr>
 <tr>
-<td>Other NVR builds (official NVR, Unofficial Optimized/Boutique)</td>
+<td>Other graphics extenders</td>
 <td>Do the same job</td>
-<td>Disable or remove them. NVGX ships a small <code>NewVegasReloaded.dll</code> of its own so mods that check for NVR still find it; if a real one is installed instead, NVGX shows a message and closes the game</td>
+<td>Disable or remove them. Keep the small <code>NewVegasReloaded.dll</code> that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game</td>
 </tr>
 <tr>
 <td>Standalone OcclusionCulling.dll</td>
@@ -159,4 +159,4 @@ vanilla-plus particles, zlib update, dxvk. This review covered the menu and the 
 later are not part of it.</p>
 <p>While the NVGX menu is open, script hotkeys are blocked, and keys that a script has disabled still work in the menu
 (not yet confirmed in game).</p>
-</article></main><script>if(innerWidth<=900)document.querySelector(".toc details").open=false</script><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a><a href="boutique.html">Boutique build notes</a><a href="base-readme.html">Base build readme</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>
+</article></main><script>if(innerWidth<=900)document.querySelector(".toc details").open=false</script><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>

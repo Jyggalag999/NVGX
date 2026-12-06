@@ -1,6 +1,44 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Changelog - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html" class="on">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#311-2026-12-04">3.1.1 (2026-12-04)</a><a class="l2" href="#31-2026-12-04">3.1 (2026-12-04)</a><a class="l2" href="#30-2026-12-03">3.0 (2026-12-03)</a><a class="l2" href="#21-2026-11-30">2.1 (2026-11-30)</a><a class="l2" href="#20-2026-11-30">2.0 (2026-11-30)</a><a class="l2" href="#v12-2026-11-23">v1.2 (2026-11-23)</a><a class="l2" href="#v11-2026-11-23">v1.1 (2026-11-23)</a><a class="l2" href="#v10-2026-11-23">v1.0 (2026-11-23)</a></details></aside><article><p><a id="changelog"></a></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Changelog - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html">Install</a><a href="showcase.html">Showcase</a><a href="guide.html">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html" class="on">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#unreleased">Unreleased</a><a class="l2" href="#34-2026-12-05">3.4 (2026-12-05)</a><a class="l2" href="#33-2026-12-05">3.3 (2026-12-05)</a><a class="l2" href="#32-2026-12-04">3.2 (2026-12-04)</a><a class="l2" href="#311-2026-12-04">3.1.1 (2026-12-04)</a><a class="l2" href="#31-2026-12-04">3.1 (2026-12-04)</a><a class="l2" href="#30-2026-12-03">3.0 (2026-12-03)</a><a class="l2" href="#21-2026-11-30">2.1 (2026-11-30)</a><a class="l2" href="#20-2026-11-30">2.0 (2026-11-30)</a><a class="l2" href="#v12-2026-11-23">v1.2 (2026-11-23)</a><a class="l2" href="#v11-2026-11-23">v1.1 (2026-11-23)</a><a class="l2" href="#v10-2026-11-23">v1.0 (2026-11-23)</a></details></aside><article><p><a id="changelog"></a></p>
 <h1><img src="assets/docs-images-headers-changelog-changelog.png" alt="Changelog" /></h1>
 <p>NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.</p>
+<h2 id="unreleased">Unreleased</h2>
+<p><a id="34-2026-12-05"></a></p>
+<h2>3.4 (2026-12-05)</h2>
+<ul>
+<li>Aurora (new, off by default): northern lights in the night sky, behind the clouds, with six ready colour sets or your own colours. It can light the ground faintly and show in the water. Settings are under <code>[_Shaders.Aurora.Main]</code>.</li>
+<li>Fantasy night sky (new, off by default): nebulae, a galaxy band, coloured stars and two moons replace the night sky, in six styles. Settings are under <code>[_Shaders.FantasySky.Main]</code>.</li>
+<li>Sun glare (new, off by default): a glow, aperture spikes, a ring and lens ghosts when the sun is in view. Hills, buildings and volumetric clouds hide it. Settings are under <code>[_Shaders.SunGlare.Main]</code>.</li>
+<li>Volumetric clouds: changing cloud looks no longer sweeps across the sky. New <code>MinSkyFill</code> (0.25) keeps some cloud around you in every weather; 0 turns the minimum off.</li>
+<li>Fixed: first-person arm and weapon animations could break after using a door. The cause was the <code>BatchBoneUploads</code> optimization, which is now removed. It had no measurable speed gain.</li>
+<li>Fixed: thin sun shadows flickered as the sun moved.</li>
+<li>Fixed: puddles now stay off real water only, so flat ground at the height of some other water is no longer treated as water.</li>
+<li>Fixed: with MSAA forced on, one piece of water could lose the volumetric clouds from its reflection, a different
+piece as the camera turned.</li>
+<li>Preset editor: changes apply at once, your edits hold while presets blend between time slots, and Reload asks before it drops unsaved edits.</li>
+<li>Menu: dragging a number no longer stutters.</li>
+<li>Culling governor (off by default): it now turns culling off only where culling clearly makes frames longer.</li>
+<li>Registered some shader constants that material rules use.</li>
+</ul>
+<p><a id="33-2026-12-05"></a></p>
+<h2>3.3 (2026-12-05)</h2>
+<ul>
+<li>Tonemapping page: the tonemapper is now picked by name (exteriors and interiors) instead of typed as a number from 0 to 11.</li>
+<li>Clouds: a smaller, hand-picked set of cloud skies. Eleven looks replace the sixteen from before. The ones that came out nearly empty, clumped or oddly shaped are gone, and two new fair-weather skies place their clouds the way a satellite photographed them. The cloud maps now take about 61 MB on disk instead of 87 MB.</li>
+<li>Some cloud maps are derived from NASA MODIS imagery, obtained through NASA's Global Imagery Browse Services (GIBS).</li>
+</ul>
+<p><a id="32-2026-12-04"></a></p>
+<h2>3.2 (2026-12-04)</h2>
+<ul>
+<li>Preset editor: graphics presets now open in the same layout as the settings menu, with the effect list, switches, sliders and value boxes. Settings the preset sets have a dot and <strong>Remove</strong>; the rest show the value in the game and have <strong>Add</strong>. <strong>All keys in the file</strong> keeps the key and value view. The old settings picker is gone.</li>
+<li>The <strong>New features</strong> page is gone. Its switches are on the pages of the effects they belong to, SkyColors is in the Shaders list, and settings that need a restart say so. The All on / All off / Defaults buttons and the cost notes went with it.</li>
+<li>Fixed the <strong>Reset</strong> button not showing in the settings tables.</li>
+<li>Snow, sand and puddles: fixed the ground cover coming and going as you turned or looked down. The top-down height map it is tested against now stays centred on the camera.</li>
+<li>Sandstorm sand: rain washes it off much faster (<code>RainWash</code> under Sand piling up now defaults to 24, about one game hour for open ground).</li>
+<li>Snow and sand: fixed large bare patches on roads and flat ground that came and went as you looked around (flat ground at the height of some other water was taken for water).</li>
+<li>Puddles and wet ground: the same fix as for snow, so flat ground at the height of some other water is no longer left dry.</li>
+<li>Snow: much less change in brightness with the viewing angle (it turned grey when you looked down).</li>
+<li>Blood on weapon and hands: bare first-person hands now get blood spots too (needs the Skin shader on).</li>
+</ul>
 <p><a id="311-2026-12-04"></a></p>
 <h2>3.1.1 (2026-12-04)</h2>
 <ul>
@@ -17,7 +55,6 @@
 <li>Deep snow trails: they draw, and the effect is subtle when seen from behind.</li>
 </ul>
 <p><strong>Known issue.</strong> If ground snow turns grey and patchy as you tilt the camera, check <code>Range</code> under Ambient Occlusion, Exteriors in your preset. Very large values (some older presets use 99999) cause it; the default is 30.</p>
-<p><strong>Benchmarked against 4.4.1 and Boutique.</strong> Across 12 tests a 3.1 development build averaged 61.5 FPS, Boutique 47.2 and 4.4.1 43.0. It ran with the lower-detail shadow preset and extra effects on. The table and its limits are in the readme.</p>
 <p><strong>Western menu.</strong> The settings menu, the Locations window, the main menu load line and the shader compile screen have a new western look: the Rye font, gold-edged buttons, star check marks and themed scroll bars. The five menu colours still recolour all of it. On the Style page, Plain body font swaps body text back to a plain font, Reset to western restores the new colours and Black &amp; blue brings back the old ones. If your settings file holds the old black and blue defaults, you now see western; colours you changed yourself are kept.</p>
 <p><strong>Sandstorm (off by default, still being reworked).</strong> Dust is drawn at half resolution in plumes stretched along the wind, with shadows inside it, a sun that dims in the storm, and wind that comes in gusts. When the weather turns into a sandstorm a wall of dust rolls in from upwind, and it rolls away when the storm ends. The Sandstorm page has ready dust colours. Its look is not final. <code>StreakStrength</code> is gone.</p>
 <p><strong>Sand piles up (new, off by default).</strong> During sandstorms sand collects on the ground and on object tops and coats walls that face the wind. It drifts behind obstacles, takes footprints, thins out over a day of game time and washes away faster in rain. It is drawn by the Snow accumulation effect, which has to be on. Settings are under <code>[_Shaders.SandAccumulation.Main]</code>.</p>
@@ -28,7 +65,7 @@
 <p><strong>Sunlight through grass (new, off by default).</strong> Grass glows when you look toward the sun and darkens toward its roots. Only the grass pixel shaders are replaced, so LOD Flicker Fix keeps working. Tree leaves are not covered: the game draws them like any other cut-out object. Settings are under <code>[_Shaders.GrassLighting.Main]</code>; restart after turning it on.</p>
 <p><strong>A second, higher cloud layer (off by default).</strong> The volumetric clouds can add a thin mid-height layer, as patches or in rows (a mackerel sky). Some cloud looks use it; <code>MidStrength</code> under <code>[_Shaders.VolumetricClouds.Main]</code> sets it for the rest.</p>
 <p><strong>Mist pockets (new, off by default).</strong> Patchy ground mist gathers in hollows and near water, mostly at dawn and dusk and after rain. It needs the volumetric fog on, and it reaches as far as the shadow system's top-down map (<code>Distance</code> under <code>[_Shaders.ShadowsExteriors.Ortho]</code>). Settings are the <code>Mist...</code> keys under <code>[_Shaders.VolumetricFog.Main]</code>.</p>
-<p><strong>A desert haze preset.</strong> <code>Presets\MojaveHazeAfternoon.ini</code> gives clear Mojave afternoons a dusty, warm horizon with heat shimmer. It is in the release's <code>NVGX Optional Presets</code> folder; copy it into your NVR presets folder to use it. It has not been tuned in game yet.</p>
+<p><strong>A desert haze preset.</strong> <code>Presets\MojaveHazeAfternoon.ini</code> gives clear Mojave afternoons a dusty, warm horizon with heat shimmer. It is in the release's <code>NVGX Optional Presets</code> folder; copy it into your <code>NVRPresets</code> folder to use it. It has not been tuned in game yet.</p>
 <p><strong>Deep snow trails (off by default).</strong> With footprints on, <code>TrailDepth</code> under <code>[_Shaders.SnowAccumulation.Depth]</code> turns the prints near you into dips with walls, a shaded floor and a rim of pushed-up snow. They fill in while it snows. This is a screen trick: the ground itself does not move, so feet stay on top and a print seen edge-on has no real cut.</p>
 <p><strong>Volumetric clouds: steadier march.</strong> Each cloud pixel now spreads its samples evenly over its own updates, which should reduce layering. New <code>MarchSpacing</code> (off by default) under <code>[_Shaders.VolumetricClouds.Main]</code> takes finer steps where the ray enters the clouds and longer, smoother ones behind.</p>
 <p><strong>Cloud shafts (new, off by default).</strong> <code>CloudShafts</code> under <code>[_Shaders.VolumetricLight.Main]</code> lets the volumetric clouds shade the air, far into the sky. <code>CloudMask</code> under <code>[_Shaders.GodRays.Main]</code> makes god rays come through the gaps in the clouds, and <code>Dither</code> there breaks up stripes in the rays.</p>
@@ -36,7 +73,7 @@
 <p><strong>Lightning colours.</strong> Strikes can keep the cold white, take the weather's lightning colour, or pick one of four colours per strike.</p>
 <p><strong>Skip redundant shader constants is on by default.</strong> NVGX no longer sends the GPU shader values it already has, with no intended change to the picture. Measured at +3 FPS at the Mojave Outpost, +8 on the Strip and +6 in the Tops (native D3D9). The switch is <code>SkipRedundantConstants</code> on the Performance page.</p>
 <p><strong>Documentation.</strong> Every section of the documentation has a header image in the western style.</p>
-<p><strong>Preset converter.</strong> A small Windows program turns an old New Vegas Reloaded preset into an NVGX one: drag a preset file, folder, .zip or .7z onto it. It keeps your values, renames what NVGX renamed, turns settings NVGX does not have into comments with the reason, and always keeps your originals: a folder or file is converted where it is, with each old file kept beside it as <code>.original</code>, and an archive is left alone with the converted files in a new folder. It has a built-in help screen. After converting, it lists NVGX features your preset does not use yet, without adding them. Source and build script are in <code>tools\PresetConvert</code>.</p>
+<p><strong>Preset converter.</strong> A small Windows program turns an older preset into an NVGX one: drag a preset file, folder, .zip or .7z onto it. It keeps your values, renames what NVGX renamed, turns settings NVGX does not have into comments with the reason, and always keeps your originals: a folder or file is converted where it is, with each old file kept beside it as <code>.original</code>, and an archive is left alone with the converted files in a new folder. It has a built-in help screen. After converting, it lists NVGX features your preset does not use yet, without adding them. Source and build script are in <code>tools\PresetConvert</code>.</p>
 <p><strong>User guide.</strong> It now has a section for each new feature and marks the ones that have not been confirmed in game.</p>
 <p><strong>Thanks</strong> to Sneeze for the textures he has provided for NVGX.</p>
 <p><strong>Fixes</strong></p>
@@ -55,15 +92,15 @@
 <p><strong>Picture-in-picture scopes (B42 Optics).</strong> NVGX now draws the scope picture with the scope camera's own view settings. This is meant to remove the black stair-stepped outlines on road cracks in the scope and to match its sky to the main view. By default parallax is off inside the picture, and water there uses the game's own shaders. The new settings are under <code>[_Main.Main.Scope]</code>: <code>Detect</code>, <code>OwnCamera</code>, <code>Shaders</code>, <code>Water</code> and <code>Clouds</code>. Scope camera handling adapted from Vegas Shaders by adeesababa.</p>
 <p><strong>Snow is on by default.</strong> Falling snow, snow building up over time (drifts, melting near lamps, fires and in the sun), footprints, ground snow textures, snow on object tops and snow on the lens are now on in the defaults. They only show while it snows; a preset or your toml can still switch each one off.</p>
 <p><strong>Locations is always on.</strong> The built-in Cartographer now runs whenever <code>Cartographer.esp</code> is not loaded. The <code>[_Main.Main.Locations] Enabled</code> setting and its menu entry are gone; an old value in your toml is ignored.</p>
-<p><strong>Renamed to NVGX: New Vegas Graphics Extender</strong> (formerly Jyggs NVR Unofficial Vibecode Slop (Optimization Edition)). It is still an unofficial fork of New Vegas Reloaded.</p>
+<p><strong>Renamed to NVGX: New Vegas Graphics Extender</strong>.</p>
 <ul>
 <li>The DLL is now <code>NVGX.dll</code> and the log is <code>NVGX.log</code>. The settings files (<code>NewVegasReloaded.dll.toml</code> and the others) and the <code>Data\Shaders\NewVegasReloaded</code> folder keep their names, so your settings, preset mods and shader addons keep working.</li>
-<li>NVSE now sees the plugin as <code>NVGX</code>. NVGX also ships a small <code>NewVegasReloaded.dll</code> with no NVR code in it, so mods that check for New Vegas Reloaded (by plugin name or file) find it. It reports version 441.</li>
+<li>NVSE now sees the plugin as <code>NVGX</code>. NVGX also ships a small <code>NewVegasReloaded.dll</code> so mods that look for that plugin name or file still work. It reports version 441.</li>
 <li>The game closes with a message if a real <code>NewVegasReloaded.dll</code> is installed in place of that file.</li>
 </ul>
 <p><strong>Look</strong></p>
 <ul>
-<li>New <strong>Sky colours</strong> page (New features, Look tab) lets presets set the outdoor colours that normally come from the weather: sky, fog, ambient light, sunlight, sun disk, stars, horizon and the vanilla cloud layers. Turn off &quot;Use the weather's colours&quot; and five time tables (sunrise, day, high noon, sunset, night) take over. A Strength slider mixes the weather's colours with the tables. Vanilla and NVR shaders, actors, grass, LOD, water, fog and clouds all follow the tables. &quot;Copy from current weather&quot; fills them from the weather you're standing in, so the picture stays the same until you change a colour. The values blend through location, weather and time presets like any other NVR setting. It's off by default, which keeps the weather's colours and the stock picture. Interiors and underwater fog don't change, and lit windows at night still follow the weather.</li>
+<li>New <strong>Sky colours</strong> page (New features, Look tab) lets presets set the outdoor colours that normally come from the weather: sky, fog, ambient light, sunlight, sun disk, stars, horizon and the vanilla cloud layers. Turn off &quot;Use the weather's colours&quot; and five time tables (sunrise, day, high noon, sunset, night) take over. A Strength slider mixes the weather's colours with the tables. Vanilla and NVGX shaders, actors, grass, LOD, water, fog and clouds all follow the tables. &quot;Copy from current weather&quot; fills them from the weather you're standing in, so the picture stays the same until you change a colour. The values blend through location, weather and time presets like any other setting. It's off by default, which keeps the weather's colours and the stock picture. Interiors and underwater fog don't change, and lit windows at night still follow the weather.</li>
 </ul>
 <p><strong>Rain and snow</strong></p>
 <ul>
@@ -104,10 +141,10 @@
 </ul>
 <p><strong>Preset editor (Locations &gt; Presets)</strong></p>
 <ul>
-<li>New <strong>Add NVR settings...</strong> button for NVR presets: pick an effect section from a searchable list and add some or all of its settings with their current values.</li>
-<li>NVR settings in a preset now get proper controls: a checkbox for on/off values, a number box for whole numbers, a slider for decimals, and the setting's description as a tooltip.</li>
+<li>New button for adding settings to a graphics preset: pick an effect section from a searchable list and add some or all of its settings with their current values.</li>
+<li>Settings in a preset now get proper controls: a checkbox for on/off values, a number box for whole numbers, a slider for decimals, and the setting's description as a tooltip.</li>
 <li>New keys follow the file's own style (<code>key = value</code> or <code>key=value</code>).</li>
-<li>Locations no longer needs any Cartographer files. Without <code>Settings.ini</code> the NVR presets are on, without <code>NVR.ini</code> weather presets still apply, and the editor creates the folders and files when you save. Cartographer preset mods still work and take over when installed.</li>
+<li>Locations no longer needs any Cartographer files. Without <code>Settings.ini</code> the graphics presets are on, without <code>NVR.ini</code> weather presets still apply, and the editor creates the folders and files when you save. Cartographer preset mods still work and take over when installed.</li>
 </ul>
 <p><strong>Fixes</strong></p>
 <ul>
@@ -115,7 +152,7 @@
 </ul>
 <p><a id="20-2026-11-30"></a></p>
 <h2><img src="assets/docs-images-headers-changelog-20-2026-11-30.png" alt="2.0 (2026-11-30)" /></h2>
-<p>The first release under version 2.0, and the name changes again: the DLL and the menu now say <strong>Jyggs NVR Unofficial Vibecode Slop (Optimization Edition)</strong>. Measured against the unmodified Boutique fork on the same save and settings, this build averages 27.7 FPS more (+42%), and the Outpost save spot holds 67-68 FPS.</p>
+<p>The first release under version 2.0, and the name changes again.</p>
 <p><strong>Speed</strong></p>
 <ul>
 <li><strong>SkipRedundantConstants</strong>: shader constants that did not change are not sent again. In the test scenes about 82% of the pixel and 48% of the vertex uploads were skipped.</li>
@@ -131,7 +168,7 @@
 <li>Terrain Variation and Terrain Blending (restart needed), HueSafeClip tonemapping and a Parallax night-shadow switch.</li>
 <li>Tonemapper 11, Khronos PBR Neutral: texture colours stay as they are and only the brightest parts roll off to white.</li>
 <li>LUT: night and interior slots, PNG and 2-D strip LUTs, an in-game grade editor and bake, and a drag-and-drop converter in <code>tools</code>.</li>
-<li><strong>PBR Mode</strong> switch: 0 original NVR, 1 our PBR (hemisphere ambient, specular from the specular mask, roughness from gloss), 2 original shaders with the P84 metal look and per-texture material rules. Restart to apply.</li>
+<li><strong>PBR Mode</strong> switch: 0 original, 1 our PBR (hemisphere ambient, specular from the specular mask, roughness from gloss), 2 original shaders with the P84 metal look and per-texture material rules. Restart to apply.</li>
 <li>Sun: disk colour forcing, a Sun page with a colour picker, and sun shadows that glide instead of stepping (<code>SmoothingTime</code>, default 4 s; 0 gives the old per-frame behaviour).</li>
 </ul>
 <p><strong>Menu</strong></p>
@@ -140,7 +177,7 @@
 <li>The menu header and the line on the main menu use the colour you pick on the Style page.</li>
 <li>Every number setting has a box to type the value into.</li>
 <li>The LUT switch and the other p84-named switches now read and write the same setting.</li>
-<li>Version info and texts no longer carry the upstream version number. <code>Compat.OriginalBehaviour</code> still switches back to stock NVR behaviour, and existing tomls keep working.</li>
+<li>Version info and texts no longer carry the upstream version number. <code>Compat.OriginalBehaviour</code> still switches back to stock behaviour, and existing tomls keep working.</li>
 </ul>
 <p><strong>Fixes</strong></p>
 <ul>
@@ -154,7 +191,7 @@
 </ul>
 <p><a id="v12-2026-11-23"></a></p>
 <h2><img src="assets/docs-images-headers-changelog-v12-2026-11-23.png" alt="v1.2 (2026-11-23)" /></h2>
-<p>New name: <strong>NVR Unofficial Jyggs Vibecoded Slop</strong> (it used to be &quot;Jyggs Vibe-code Slop (Optimization Edition)&quot;).</p>
+<p>A new name for the project.</p>
 <p><strong>Speed</strong></p>
 <ul>
 <li>Built-in <strong>occlusion culling</strong> (Conor's Occlusion Culling plugin, integrated): objects, land, grass, trees, NPCs and doors that are completely hidden behind something are not drawn. On by default; you no longer need the separate plugin. Under <em>Main &gt; Main &gt; Occlusion</em>.</li>
@@ -187,5 +224,5 @@
 </ul>
 <p><a id="v10-2026-11-23"></a></p>
 <h2><img src="assets/docs-images-headers-changelog-v10-2026-11-23.png" alt="v1.0 (2026-11-23)" /></h2>
-<p>First release, everything in one zip. Official NVR with the Boutique optimizations (no full-frame copies between effects, smaller AO and god-ray buffers, merged lamp shadows, culled shadow cube maps, a lighter depth buffer), a Performance preset (on by default, trims sun and lamp shadows for about 2 ms per frame), the built-in Locations feature (Cartographer inside the DLL, applied during the loading screen), batched script settings, and an optional DXVK 3.1.1 package.</p>
-</article></main><script>if(innerWidth<=900)document.querySelector(".toc details").open=false</script><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a><a href="boutique.html">Boutique build notes</a><a href="base-readme.html">Base build readme</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>
+<p>First release, everything in one zip. The base optimizations (no full-frame copies between effects, smaller AO and god-ray buffers, merged lamp shadows, culled shadow cube maps, a lighter depth buffer), a Performance preset (on by default, trims sun and lamp shadows for about 2 ms per frame), the built-in Locations feature (Cartographer inside the DLL, applied during the loading screen), batched script settings, and an optional DXVK 3.1.1 package.</p>
+</article></main><script>if(innerWidth<=900)document.querySelector(".toc details").open=false</script><footer><div><a href="license.html">License</a><a href="gpl.html">GPL-3.0</a><a href="notices.html">Third-party notices</a></div><p>Unofficial. Not made, endorsed or supported by the New Vegas Reloaded / TESReloaded team.</p></footer></body></html>
