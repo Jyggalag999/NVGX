@@ -2,6 +2,11 @@
 <h1><img src="assets/docs-images-headers-requirements-nvgx-new-vegas-graphics-extender--requirements-and-compatibility.png" alt="NVGX: New Vegas Graphics Extender - requirements and compatibility" /></h1>
 <p>What NVGX needs, what it replaces and what it clashes with. &quot;Checked&quot; below means checked against the other plugin's
 source code, which is not the same as tested in game.</p>
+<blockquote class="warn">
+<p><strong>Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.</strong> Run one graphics extender at a time. NVGX
+replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
+closes the game until you disable one of them.</p>
+</blockquote>
 <p><a id="required"></a></p>
 <h2><img src="assets/docs-images-headers-requirements-required.png" alt="Required" /></h2>
 <div class="scroll"><table>
@@ -142,7 +147,7 @@ folders and files on the first save.</li>
 <tr>
 <td>New Vegas Reloaded, Vegas Shaders and other graphics extenders</td>
 <td>Do the same job</td>
-<td>Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small <code>NewVegasReloaded.dll</code> that ships with NVGX, since some mods look for that file name. If another extender's DLL is installed instead, NVGX shows a message and closes the game</td>
+<td>Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small <code>NewVegasReloaded.dll</code> that ships with NVGX, since some mods look for that file name. If New Vegas Reloaded or Vegas Shaders is installed too, under any file name, NVGX shows a message naming it and closes the game</td>
 </tr>
 <tr>
 <td>NV Forever</td>
