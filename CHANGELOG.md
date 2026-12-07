@@ -6,6 +6,8 @@ NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.
 <a id="342-2026-12-07"></a>
 ## 3.4.2 (2026-12-07)
 
+Tested in game, except the sand changes.
+
 - Fixed: grass, leaves and hair looked dithered under DXVK. NVGX now turns transparency multisampling off when DXVK is in use (`DisableTMSAAWithDXVK`, on by default).
 - Fixed: the sky darkened with the view angle in interiors that show it (New Vegas Reloaded does this too).
 - Fixed: if the settings file can't be written, the menu now says so and keeps your changes as unsaved.

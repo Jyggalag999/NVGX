@@ -121,7 +121,8 @@ usually sit in Overwrite or inside the NVGX mod folder, so check both. Keep your
 - **End** opens and closes the settings menu.
 - **Delete** opens and closes the Locations window (preset manager).
 - Changes show up right away, but they're only kept if you **save**: press **Enter** with the menu open, or click
-  Save in the menu's top bar. Revert (top bar) throws away what you changed since the last save. Where Save writes
+  Save in the menu's top bar. If the settings file can't be written, the menu says so and your changes stay unsaved.
+  Revert (top bar) throws away what you changed since the last save. Where Save writes
   is described under [Your settings file](#your-settings-file).
 - All keys can be changed on the [Keybinds page](#keybinds-page).
 
@@ -291,6 +292,7 @@ in game). About +12% FPS where it was measured.
 `MaxQueriesPerFrame` and `MaxAnswerAge` tune how fast it reacts. `AnimThrottle` (off) updates the bones of
 far-away hidden NPCs every other frame.
 `Governor` (off) switches culling off in places where it clearly makes frames longer.
+`TerrainLOD` (off) also culls distant terrain. It is off because far terrain could flicker.
 
 ### Profiler and logs
 
@@ -800,9 +802,9 @@ and sunset, aerial perspective on distant hills. Separate settings for exteriors
 Visible light shafts and glow in the air from the sun. Outdoors only, and sun shadows have to be on. It doesn't replace
 the god rays.
 
-- `Strength`: how much light the lit air adds.
+- `Strength`: how much light the lit air adds. Capped at 3.
 - `Darken`: how much shaded air dims what's behind it.
-- `Density`: thicker air gives stronger, hazier shafts over a shorter distance.
+- `Density`: thicker air gives stronger, hazier shafts over a shorter distance. Capped at 2.
 - `Anisotropy`: how much the glow gathers around the sun.
 - `RainStrength`: how much of the effect stays in rain.
 - The Night section has its own values.
@@ -843,7 +845,7 @@ A half-resolution ambient light and occlusion pass (GTAO) that replaces the olde
 corners and the ground under things.
 
 - `OcclusionStrength` and `DarkestOcclusion`: how dark it gets.
-- `Radius`: how far it reaches.
+- `Radius`: how far it reaches (100 by default). Larger values give a wider dark halo around people.
 - `DrawDistance`: where it has faded out.
 
 ### Heat haze
@@ -1055,6 +1057,10 @@ Tips:
 - **Game won't reach the main menu**: a popup tells you if the defaults toml or shader folder is missing (only part
   of the zip got installed). Otherwise check the last `[Startup]` line in `NVGX.log`. If there is none,
   turn on `StartupLog` (Main > Main > Profiler) and start again.
+- **A message about NVAC and the game closes**: NVGX does not work with New Vegas Anti-Crash (`nvac.dll`). Disable it.
+- **Grass, leaves, hair or fences look dotted under DXVK**: `DisableTMSAAWithDXVK` (Main > Main > Misc, on by default)
+  fixes this by turning transparency multisampling off, so those edges are not smoothed by MSAA. Needs a restart.
+  Your game INI is not changed.
 - **Locations does nothing**: check that `Cartographer.esp` is disabled, then look at the Current location tab for
   the reason.
 - **Performance preset not active**: an older toml may say `PerformancePreset = false`. Switch it on and save.
