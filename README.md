@@ -70,6 +70,8 @@ speed-up that could break first-person arm animations after using a door.
 
 3.4.1 fixes a crash when the menu's Weathers page was drawn.
 
+3.4.2 fixes the dithered grass, leaves and hair under DXVK, along with a few smaller problems.
+
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
 
@@ -209,6 +211,8 @@ so the launcher saw your real card and could pick different settings.
   is still installed, NVGX shows a message and closes the game.
 - **Doesn't work with** NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV Forever is 64-bit, so it
   can't load there.
+- **Doesn't work with** NVAC (New Vegas Anti-Crash, `nvac.dll`). Disable it. If it is still installed, NVGX shows a
+  message and closes the game.
 
 **Download:** from the [Files tab on Nexus](https://www.nexusmods.com/newvegas/mods/100877?tab=files). The main file,
 `NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip`, is the whole mod. The preset converter and DXVK zips are optional extras.
@@ -284,9 +288,9 @@ remove it, delete those two files.
 - **NVGX shows a message and closes the game:** another graphics extender is still active, so disable that mod. Keep
   the small `NewVegasReloaded.dll` that comes with NVGX. Some mods look for that file name to find NVGX.
 - **A popup says the defaults toml or shader folder is missing:** only part of the zip got installed. Install it again.
-- **The game won't reach the main menu:** open `NewVegasReloaded.dll.toml`, set `StartupLog = true` under
-  `[_Main.Main.Profiler]`, start again, and send me `NVGX.log` and your `CrashLogger.log`. The last `[Startup]` line shows
-  where it stopped.
+- **The game won't reach the main menu:** send me `NVGX.log` and your `CrashLogger.log`. The startup log is on by default, and the
+  last `[Startup]` line shows where it stopped. If there are no `[Startup]` lines, set `StartupLog = true` under
+  `[_Main.Main.Profiler]` in `NewVegasReloaded.dll.toml` and start again.
 - **The picture looks wrong after an update:** delete `Data\Shaders\NewVegasReloaded\Shaders\Cache` and
   `Data\Shaders\NewVegasReloaded\Effects\Cache`. On MO2 look in both **Overwrite** and the `NVGX` mod folder.
 - **The performance preset isn't kicking in:** an earlier NVGX build may have saved `PerformancePreset = false` in your

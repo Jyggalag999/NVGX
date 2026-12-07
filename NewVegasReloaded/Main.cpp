@@ -90,6 +90,17 @@ static void CheckOtherExtenders() {
 	ExitProcess(0);
 }
 
+// NVAC (New Vegas Anti-Crash, nvac.dll): NVGX does not work with it. Matched by file name only.
+static void CheckNvac() {
+	if (GetFileAttributesA("Data\\NVSE\\Plugins\\nvac.dll") == INVALID_FILE_ATTRIBUTES) return;
+	Logger::Log("[Startup] ERROR: NVAC (Data\\NVSE\\Plugins\\nvac.dll) is installed, exiting");
+	MessageBoxA(NULL,
+		"NVAC (New Vegas Anti-Crash) is installed:\n\n    Data\\NVSE\\Plugins\\nvac.dll\n\n"
+		"NVGX does not work with NVAC. Disable NVAC in your mod manager (or delete nvac.dll), then start the game again.",
+		"NVGX", MB_OK | MB_ICONERROR);
+	ExitProcess(0);
+}
+
 // Clears the compiled shader/effect cache when the DLL version changes, so users don't have to delete the
 // Cache folders by hand after an update. version.txt in Shaders\Cache holds the version that built the cache.
 // Files only (folders stay; ShaderManager creates missing ones). Locked files are logged and skipped.
@@ -251,6 +262,7 @@ extern "C" {
 
 			CheckOldDllName();
 			CheckOtherExtenders();
+			CheckNvac();
 
 			StartupTrace::Stage("Loading settings (toml)");
 			SettingManager::Initialize();

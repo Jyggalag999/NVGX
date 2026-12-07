@@ -10,6 +10,7 @@ struct SettingsMainStruct {
 	struct MainStruct {
 		bool	RemoveUnderwater;
 		bool	ForceMSAA;
+		bool	DisableTMSAAWithDXVK;
 		bool	ForceReflections;
 		bool	RemovePrecipitations;
 		bool	MemoryHeapManagement;
@@ -397,7 +398,7 @@ public:
 	void					LoadSettings();
 	bool					SetSettingLive(Configuration::ConfigNode* Node); // a menu number the effects alone read: no full reload; false = not that kind, nothing written
 	void					FlushPendingReload(); // runs the LoadSettings that script/Locations setters deferred (once, however many values changed)
-	void					SaveSettings();
+	bool					SaveSettings();	// false: the file could not be written
 	int						GetSettingI(const char* Section, const char* Key);
 	float					GetSettingF(const char* Section, const char* Key);
 	char*					GetSettingS(const char* Section, const char* Key, char* Value);

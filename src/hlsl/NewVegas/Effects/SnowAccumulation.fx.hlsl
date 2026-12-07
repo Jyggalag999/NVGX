@@ -670,6 +670,7 @@ float4 Snow( VSOUT IN ) : COLOR0
 	[branch] if (sand) {
 		float3 photo = textured ? pows(lerp(ground.rgb, groundWide.rgb, 0.35f), 2.2f) : sandMean;
 		snow_tex *= photo * (1.0f + 0.16f * (noise(float3(worldPos.xy / 900.0f, 3.7f)) - 0.5f)) * (1.0f - 0.18f * leeFace);
+		snow_tex = lerp(luma(snow_tex), snow_tex, 0.65f);	// the photo is a strong orange: thick sand read as a saturated patch
 	}
 	else if (textured) {
 		float3 grain = ground.rgb * groundWide.rgb / 0.64f;	// both centred on 0.8
@@ -742,10 +743,31 @@ float4 Snow( VSOUT IN ) : COLOR0
 		float2 q = float2(dot(worldPos.xy, wind) / (TESR_SandPileNoise.z * 0.25f), dot(worldPos.xy, float2(-wind.y, wind.x)) / TESR_SandPileNoise.z);
 		q.x += noise(float3(q.y * 1.7f, q.x * 0.3f, 7.3f)) * 0.9f;	// bent ridges
 		float dunes = smoothstep(0.3f, 0.7f, noise(float3(q, 0.5f)));
-		float deep = (TESR_SnowDepthParams.w > 0.5f ? mapDepth : all) + 0.35f * dunes + 0.25f * (height - 0.5f);
+		// the ground under it: its darker spots (cracks, gaps between stones) count as low and fill first, its bright high
+		// points poke through at the edges: its brightness against the ground around it (same surface: depth within 2.5%).
+		// Four corner taps, one at a time. The shader is at the temp and constant register limits: only numbers it already
+		// uses here, and nothing worked out from the settings alone (each such value takes a constant register).
+		float relief = 0.0f;
+		{
+			const float near = clamp(1000.0f / depth, 1.5f, 4.0f);
+			const float2 px = abs(float2(ddx(IN.UVCoord.x), ddy(IN.UVCoord.y))) * near;	// one pixel: gradients of an input are allowed in a branch
+			const float4 o = IN.UVCoord.xyxy + float4(px, -px);
+			float sum = 0.0f, n = 0.0f;
+			[unroll] for (int k = 0; k < 4; k++) {
+				float2 uvk = k == 0 ? o.xy : (k == 1 ? o.zw : (k == 2 ? o.xw : o.zy));
+				float w = step(abs(readDepthLod(uvk) - depth), depth * 0.025f);	// lod taps: inside a branch
+				sum += luma(tex2Dlod(TESR_SourceBuffer, float4(uvk, 0.0f, 0.0f))) * w;
+				n += w;
+			}
+			if (n > 0.5f) relief = clamp(log2(max(luma(tex2Dlod(TESR_SourceBuffer, float4(IN.UVCoord, 0.0f, 0.0f))), 0.005f) * n / max(sum, 0.005f)), -1.0f, 1.0f);
+			// fine detail only: farther out a pixel covers more ground than the texture grain and the taps flicker as
+			// the view moves. Full up to 400 units, gone at about 670 (only numbers the shader already has).
+			relief *= saturate(near - 1.5f);
+		}
+		float deep = (TESR_SnowDepthParams.w > 0.5f ? mapDepth : all) + 0.35f * dunes + 0.3f * (height - 0.5f) - 0.18f * relief;
 		float level = lerp(0.45f, 1.175f + (0.5f - TESR_SandPileNoise.y) * 0.5f, all);
-		coverage = smoothstep(level - 0.12f, level + 0.08f, deep) * saturate(all * 8.0f + deep);
-		solid = smoothstep(level, level + 0.35f, deep);
+		coverage = smoothstep(level - 0.2f, level + 0.12f, deep) * saturate(all * 8.0f + deep);	// a wide, grainy edge, not a contour line
+		solid = smoothstep(level - 0.02f, level + 0.4f, deep);
 	}
 	else {
 		// create a noisy pattern of accumulation over time
@@ -774,9 +796,11 @@ float4 Snow( VSOUT IN ) : COLOR0
 	}
 	[branch] if (sand) {
 		if (TESR_SandPileNoise.w > 0.5f) return float4(alpha, alpha * solid, alpha * solid, 1.0f);	// debug: red thin sand, white solid
-		// thin sand multiplies the ground's own picture (the road shows through), deep sand replaces it
+		// thin sand is dust on the ground: its colours greyed and warmed a little toward the sand's, its light and shape kept
+		// (the road shows through). Deep sand replaces it.
 		float3 tone = snow_tex / max(dot(snow_tex, float3(0.2126f, 0.7152f, 0.0722f)), 0.005f);
-		snowColor.rgb = lerp(lerp(color.rgb * tone, snowColor.rgb, 0.4f), snowColor.rgb, solid);
+		float3 dusty = lerp(color.rgb, luma(color.rgb) * lerp(1.0f, tone, 0.35f), 0.65f);
+		snowColor.rgb = lerp(lerp(dusty, snowColor.rgb, 0.35f), snowColor.rgb, solid);
 	}
 	color = lerp(color, snowColor, alpha);
 	color.a = 1;

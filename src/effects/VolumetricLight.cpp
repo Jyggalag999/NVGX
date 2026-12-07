@@ -2,9 +2,9 @@
 #include "../core/GpuProfiler.h"
 
 static void ReadLook(const char* section, VolumetricLightEffect::LookStruct& look) {
-	look.Strength = std::clamp(TheSettingManager->GetSettingF(section, "Strength"), 0.0f, 10.0f);
+	look.Strength = std::clamp(TheSettingManager->GetSettingF(section, "Strength"), 0.0f, 3.0f);
 	look.Darken = std::clamp(TheSettingManager->GetSettingF(section, "Darken"), 0.0f, 1.0f);
-	look.Density = std::clamp(TheSettingManager->GetSettingF(section, "Density"), 0.0f, 10.0f);
+	look.Density = std::clamp(TheSettingManager->GetSettingF(section, "Density"), 0.0f, 2.0f);
 	look.MaxDistance = std::clamp(TheSettingManager->GetSettingF(section, "MaxDistance"), 100.0f, 30000.0f);
 	look.Anisotropy = std::clamp(TheSettingManager->GetSettingF(section, "Anisotropy"), 0.0f, 0.9f);
 }

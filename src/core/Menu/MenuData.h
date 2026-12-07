@@ -61,7 +61,7 @@ public:
 	virtual void	SetBool(const char* section, const char* key, bool value) = 0;
 	virtual void	ApplyChanges() = 0;			// LoadSettings + refresh of the menu colors
 	virtual bool	HasUnsaved() = 0;
-	virtual void	Save() = 0;
+	virtual bool	Save() = 0;					// false: something could not be written
 	virtual std::string SaveDestination() = 0;	// preset INIs Save will write, "" if only the settings file
 	virtual void	Revert(const std::set<std::string>& toggledShaders) = 0;
 

@@ -1,5 +1,6 @@
 #include "Terrain.h"
 #include "../core/GpuProfiler.h"
+#include <string>
 
 void TerrainShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_TerrainData", &Constants.Data);
@@ -21,6 +22,10 @@ void TerrainShaders::BeginWorldScene() {
 	BlendDepthState = 0;
 	BlendWorldDepth = nullptr;
 	BindsBeforeCopy = 0;
+#ifdef NVR_DEV
+	DevBeforeN = DevAfterN = DevBindsAfter = DevLandDraws = DevLandDrawsLate = 0;
+	DevProjCopy[0] = DevProjCopy[1] = DevProjLate[0] = DevProjLate[1] = 0.0f;
+#endif
 	TerrainShaders* terrain = TheShaderManager->Shaders.Terrain;
 	if (!terrain || !terrain->BlendingSettings.Enabled || !TheTextureManager->TerrainBlendDepthTexture || !TheShaderManager->GameState.isExterior) return;
 	IDirect3DSurface9* depth = nullptr;
@@ -32,6 +37,9 @@ void TerrainShaders::BeginWorldScene() {
 }
 
 void TerrainShaders::EndWorldScene() {
+#ifdef NVR_DEV
+	DevEndFrame();
+#endif
 	BlendDepthState = 0;
 	BlendWorldDepth = nullptr;
 }
@@ -56,11 +64,64 @@ bool TerrainShaders::CopySceneDepth() {
 			GpuScope gpu(TheRenderManager->device, "Terrain blend depth copy");
 			TheRenderManager->ResolveDepthBuffer(TheTextureManager->TerrainBlendDepthTexture);
 			BlendDepthState = 2;
+#ifdef NVR_DEV
+			DevProjCopy[0] = TheRenderManager->projMatrix._33;
+			DevProjCopy[1] = TheRenderManager->projMatrix._43;
+#endif
 			if (log) Logger::Log("[Terrain] Blending: depth copied at the first land draw, after %u other shader binds", BindsBeforeCopy);
 		}
 	}
 	return BlendDepthState == 2;
 }
+
+#ifdef NVR_DEV
+// Dev log for the Nexus report "terrain blending breaks up close, first person only". Logs a summary of the world scene when it changes
+// (at most every 15 frames, heartbeat every 600, 3000 lines): binds before / after the depth copy, land draws that come after objects
+// drawn after the copy (those objects get no blend), and the projection used to linearise depth (copy time vs the land constant).
+static void DevAdd(const char** list, unsigned& n, const char* name) {
+	for (unsigned i = 0; i < n; i++) if (list[i] == name) return;
+	if (n < 32) list[n++] = name;
+}
+
+void TerrainShaders::DevNoteBind(const char* name, bool land) {
+	if (BlendDepthState == 0 || !name) return;
+	if (land) {
+		DevLandDraws++;
+		if (BlendDepthState == 2 && DevBindsAfter > 0) {
+			DevLandDrawsLate++;
+			DevProjLate[0] = TheRenderManager->projMatrix._33;
+			DevProjLate[1] = TheRenderManager->projMatrix._43;
+		}
+	}
+	else if (BlendDepthState == 1) DevAdd(DevBefore, DevBeforeN, name);
+	else { DevAdd(DevAfter, DevAfterN, name); DevBindsAfter++; }
+}
+
+void TerrainShaders::DevEndFrame() {
+	static unsigned frame = 0, lastLogged = 0, lines = 0;
+	static std::string lastKey;
+	frame++;
+	if (BlendDepthState == 0 || lines >= 3000) return;
+	TerrainShaders* terrain = TheShaderManager->Shaders.Terrain;
+	const float c33 = terrain ? terrain->BlendProj.x : 0.0f, c43 = terrain ? terrain->BlendProj.y : 0.0f;
+	std::string before, after;
+	for (unsigned i = 0; i < DevBeforeN; i++) { before += DevBefore[i]; before += ' '; }
+	for (unsigned i = 0; i < DevAfterN; i++) { after += DevAfter[i]; after += ' '; }
+	char buf[160];
+	snprintf(buf, sizeof(buf), "fp%d s%d late%d %.4g %.4g %.4g %.4g|", DevFirstPerson, BlendDepthState, DevLandDrawsLate > 0, DevProjCopy[0], DevProjCopy[1], c33, c43);
+	const std::string key = std::string(buf) + before + "|" + after;
+	if (key == lastKey && frame - lastLogged < 600) return;
+	if (key != lastKey && frame - lastLogged < 15) return;
+	lastKey = key;
+	lastLogged = frame;
+	lines += 3;
+	Logger::Log("[TerrainDbg] frame %u firstPerson %d state %d (1 no land drawn, 2 copied, 3 skipped) binds before copy %u, after copy %u, land draws %u (%u after post-copy objects)",
+		frame, DevFirstPerson, BlendDepthState, BindsBeforeCopy, DevBindsAfter, DevLandDraws, DevLandDrawsLate);
+	Logger::Log("[TerrainDbg]   proj _33/_43 at copy %.6g / %.6g, land constant %.6g / %.6g, at late land draw %.6g / %.6g",
+		DevProjCopy[0], DevProjCopy[1], c33, c43, DevProjLate[0], DevProjLate[1]);
+	Logger::Log("[TerrainDbg]   before: %s| after: %s", before.c_str(), after.c_str());
+}
+#endif
 
 void TerrainShaders::PrepareBlending() {
 	BlendData.x = 0.0f;

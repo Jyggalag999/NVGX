@@ -3,7 +3,19 @@
 
 NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.
 
-## Unreleased
+<a id="342-2026-12-07"></a>
+## 3.4.2 (2026-12-07)
+
+- Fixed: grass, leaves and hair looked dithered under DXVK. NVGX now turns transparency multisampling off when DXVK is in use (`DisableTMSAAWithDXVK`, on by default).
+- Fixed: the sky darkened with the view angle in interiors that show it (New Vegas Reloaded does this too).
+- Fixed: if the settings file can't be written, the menu now says so and keeps your changes as unsaved.
+- Fixed: distant terrain flickered. `TerrainLOD` occlusion is now off by default.
+- Sand now blends with the ground it lands on, thick sand is less orange, and the fine grain no longer flickers in the distance.
+- The default Ambient Light `Radius` is 100 instead of 250, which shrinks the dark halo around NPCs.
+- Fixed: a very high Volumetric Light `Strength` or `Density` (from a preset or hand-edited settings file) could wash the whole view out in white haze. They are now capped at 3 and 2.
+- The startup log (`StartupLog`) is now on by default, so a log from a game that won't start shows where it stopped. A settings file that already has it set to `false` keeps it off.
+- New: NVGX does not work with NVAC (New Vegas Anti-Crash). If `nvac.dll` is installed, NVGX now shows a message and closes the game. Disable NVAC and start again.
+- Fixed: the menu's Blood switch (Oblivion's blood shader, which does nothing in New Vegas) wouldn't flip. It now turns on and off like the others.
 
 <a id="341-2026-12-06"></a>
 ## 3.4.1 (2026-12-06)

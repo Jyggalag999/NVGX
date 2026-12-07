@@ -131,10 +131,11 @@ namespace {
 
 		bool HasUnsaved() override { return TheSettingManager->hasUnsavedChanges; }
 
-		void Save() override {
+		bool Save() override {
 			std::string message;
-			TheLocationManager->SaveMenuEdits(message);
+			const bool saved = TheLocationManager->SaveMenuEdits(message);
 			InterfaceManager->ShowMessage(message.c_str());
+			return saved;
 		}
 
 		std::string SaveDestination() override { return TheLocationManager->SaveDestination(); }

@@ -53,6 +53,7 @@ HealthEnabled = false                # Not used by NVGX (Oblivion Reloaded lefto
 
 [_Main.Main.Misc]
 ForceMSAA = false           # Override game setting to force MSAA.
+DisableTMSAAWithDXVK = true # Under DXVK only: turn the game's transparency multisampling off (needs restart). Stops the dithered screen-door look on grass, leaves, hair and fences; their edges are no longer smoothed by MSAA. Your INI is not changed.
 RenderEffects = true        # Toggle rendering of all effects.
 RenderPreTonemapping = true # Toggle rendering of some effects in HDR before the game image space effects (can cause glitches).
 ReplaceIntro = false        # Controls rendering of the main menu custom video.
@@ -115,7 +116,7 @@ RevealDepth = 150.0         # Pop-in when stepping out from behind a wall: while
 ScreenPadPixels = 1.5       # Every test box reaches at least this many pixels past its object on screen (TAA/DLSS jitter). 0 = off.
 LandCulling = true          # Land quadrants (each cell's ground in four 2048-unit squares) are tested and hidden when proven covered.
 LandMargin = 32.0           # Game units added above and below a land quadrant's height range.
-TerrainLOD = true           # Distant terrain LOD chunks are tested and hidden the same way.
+TerrainLOD = false          # Distant terrain LOD chunks are tested and hidden the same way. Off: on, far hills and mesas could flicker.
 GrassCulling = true         # Grass groups are tested and hidden when proven covered.
 GrassMargin = 32.0          # Game units added around a grass group's box (blades sway in the wind).
 LampCulling = false         # Each lamp's reach is tested; true = a lamp with no visible pixel in its reach is also switched off for the main view. false = only counted in the log.
@@ -166,7 +167,7 @@ AutoBenchmark = false   # Tooling: flips the Performance preset off/on every Aut
 AutoBenchmarkSeconds = 20.0  # Length of each measured window (a 3 s settling period after every flip is discarded).
 WorldBreakdown = false   # Tooling: add a per-category GPU breakdown of the world render (Terrain, Objects, Parallax, Skin, Grass, Water, Sky, Lamp passes, Other) to each report. Costs a few GPU timestamps per frame; off = no queries. Needs Enabled = true.
 CellChangeTiming = false # After every change of cell or worldspace, measure the next 300 frames (frame times, script setting calls, settings reloads, shader switches, Locations apply) and log one [CellChange] line.
-StartupLog = false      # Debug: log each startup step ([Startup] lines, with timestamps) plus Windows/game/d3d9 (DXVK) versions and every loaded plugin DLL. Turn on when the game will not reach the main menu and send NVGX.log.
+StartupLog = true       # Debug: log each startup step ([Startup] lines, with timestamps) plus Windows/game/d3d9 (DXVK) versions and every loaded plugin DLL. On by default; if the game will not reach the main menu, send NVGX.log.
 
 [_Main.Main.Scope]
 Detect = true # Picture-in-picture scopes (B42 Optics): recognise the second render of the world that draws the scope picture. Read at startup (restart to switch on).
@@ -449,7 +450,7 @@ TransmissionBalance = 0.5            # [0-1] Share of the light that goes throug
 Enabled = false                      # Sunlight shows through grass. Replaces the grass pixel shaders only. Restart to apply.
 
 [_Shaders.AmbientLight.Main]
-Radius = 250.0                      # How far the occlusion reaches, in world units.
+Radius = 100.0                      # How far the occlusion reaches, in world units.
 OcclusionStrength = 2.5             # [0-4] How dark creases, corners and the ground under things get.
 DrawDistance = 6000.0               # Distance from the camera where the effect has faded out.
 DarkestOcclusion = 0.25             # [0-1] The darkest the occlusion may make a pixel.

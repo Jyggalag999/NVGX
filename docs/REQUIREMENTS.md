@@ -73,6 +73,7 @@ DLL:
 | Atlas | Also swaps graphics settings per location | Use one or the other |
 | New Vegas Reloaded, Vegas Shaders and other graphics extenders | Do the same job | Disable or remove them. Your presets for them still work in NVGX (see above). Keep the small `NewVegasReloaded.dll` that ships with NVGX, since some mods look for that file name. If New Vegas Reloaded or Vegas Shaders is installed too, under any file name, NVGX shows a message naming it and closes the game |
 | NV Forever | NVGX is a 32-bit DLL made for the normal 32-bit `FalloutNV.exe`. NV Forever is 64-bit | NVGX can't load into it at all. Use the normal game |
+| NVAC (New Vegas Anti-Crash, `nvac.dll`) | NVGX does not work with it | Disable or remove it. If `nvac.dll` is still installed, NVGX shows a message and closes the game |
 | Standalone OcclusionCulling.dll | NVGX has occlusion culling built in | The built-in one is skipped (and logged) while the standalone DLL is loaded. Use one |
 
 Interior lighting mods (ALT, SILO, GLO, Natural Interiors...): the built-in version only changes the lighting

@@ -299,7 +299,7 @@ far-away hidden NPCs every other frame.
 - `Enabled`: writes the GPU cost of every effect and shadow pass to `NVGX.log` every few seconds.
 - `WorldBreakdown`: adds a per-category split (terrain, objects, grass, water and so on).
 - `CellChangeTiming`: logs how the 300 frames after each cell change went.
-- `StartupLog`: logs every startup step. Turn this on if the game won't reach the main menu.
+- `StartupLog` (on by default): logs every startup step, your Windows, game and DXVK versions and the loaded plugin DLLs.
 
 <a id="4-locations-built-in-cartographer"></a>
 ![4. Locations (built-in Cartographer)](images/headers/guide-4-locations-built-in-cartographer.png)
@@ -1053,8 +1053,8 @@ Tips:
 - **Stuck on a black screen at the first start**: shaders are compiling, which can take 3 minutes or more the first
   time. Give it time before assuming it hung.
 - **Game won't reach the main menu**: a popup tells you if the defaults toml or shader folder is missing (only part
-  of the zip got installed). Otherwise turn on `StartupLog` (Main > Main > Profiler) and check the last `[Startup]`
-  line in `NVGX.log`.
+  of the zip got installed). Otherwise check the last `[Startup]` line in `NVGX.log`. If there is none,
+  turn on `StartupLog` (Main > Main > Profiler) and start again.
 - **Locations does nothing**: check that `Cartographer.esp` is disabled, then look at the Current location tab for
   the reason.
 - **Performance preset not active**: an older toml may say `PerformancePreset = false`. Switch it on and save.

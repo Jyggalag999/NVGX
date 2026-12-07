@@ -159,7 +159,7 @@ namespace {
 		void SetBool(const char* s, const char* k, bool v) override { User[std::string(s) + "|" + k] = v ? "1" : "0"; Unsaved = true; }
 		void ApplyChanges() override {}
 		bool HasUnsaved() override { return Unsaved; }
-		void Save() override { Unsaved = false; }
+		bool Save() override { Unsaved = false; return true; }
 		std::string SaveDestination() override { return ""; }
 		void Revert(const std::set<std::string>&) override { User.clear(); PresetUser.clear(); Unsaved = false; }
 

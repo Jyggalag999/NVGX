@@ -114,10 +114,21 @@ public:
 	static void	EndWorldScene();
 	void	PrepareBlending();			// from ShaderRecord::SetCT of a land shader that reads TESR_TerrainBlendDepth
 	static void	NoteWorldBind() { if (BlendDepthState == 1) BindsBeforeCopy++; }
+#ifdef NVR_DEV
+	static void	DevNoteBind(const char* name, bool land);	// dev log: shader binds before / after the blend depth copy (Nexus bug: blend lost up close in first person)
+	static inline bool					DevFirstPerson = false;
+#endif
 
 private:
 	bool	CopySceneDepth();
 	static inline int					BlendDepthState = 0;	// 0 off, 1 waiting for the first land draw, 2 copied, 3 nothing to blend this frame
 	static inline IDirect3DSurface9*	BlendWorldDepth = nullptr;
 	static inline unsigned				BindsBeforeCopy = 0;
+#ifdef NVR_DEV
+	static void	DevEndFrame();
+	static inline const char*			DevBefore[32] = {};
+	static inline const char*			DevAfter[32] = {};
+	static inline unsigned				DevBeforeN = 0, DevAfterN = 0, DevBindsAfter = 0, DevLandDraws = 0, DevLandDrawsLate = 0;
+	static inline float					DevProjCopy[2] = {}, DevProjLate[2] = {};
+#endif
 };

@@ -2015,8 +2015,7 @@ namespace {
 }
 
 void MenuUI::Save() {
-	Data().Save();
-	gToggledShaders.clear();
+	if (Data().Save()) gToggledShaders.clear();	// failed: Revert still has to switch them back
 }
 
 void MenuUI::BeginRebind(const char* key) {

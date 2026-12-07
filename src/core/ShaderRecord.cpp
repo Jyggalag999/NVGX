@@ -520,6 +520,9 @@ void ShaderRecord::SetCT() {
 	}
 	if (HasTerrainBlendDepth && TheShaderManager->Shaders.Terrain) TheShaderManager->Shaders.Terrain->PrepareBlending();
 	else if (strncmp(Name, "SLS2", 4)) TerrainShaders::NoteWorldBind();	// counts the object shaders bound before the first land draw of the world scene
+#ifdef NVR_DEV
+	TerrainShaders::DevNoteBind(Name, HasTerrainBlendDepth);
+#endif
 
 	// reset samplers
 	if (ClearSamplers) {

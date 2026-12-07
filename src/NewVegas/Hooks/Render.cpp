@@ -550,6 +550,9 @@ void __fastcall RenderWorldSceneGraphHook(Main* This, UInt32 edx, Sun* SkySun, U
 #ifdef NVR_DEV
 	Overdraw::BeginWorld(TheRenderManager->device);
 #endif
+#ifdef NVR_DEV
+	TerrainShaders::DevFirstPerson = IsFirstPerson != 0;
+#endif
 	TerrainShaders::BeginWorldScene();
 	(*RenderWorldSceneGraph)(This, SkySun, IsFirstPerson, WireFrame, Arg4);
 	TerrainShaders::EndWorldScene();

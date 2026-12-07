@@ -252,6 +252,13 @@ float getHeightFogM(float distance, float falloff, float3 worldPos, float height
 	return fog * saturate(distance / max(length(eyeVector), 0.0001));
 }
 
+// Sky seen from an interior cell that shows it (Caesar's tent and the like): the cell's fog colour and its very short
+// interior fog distance are meant for walls, and the height fog keyed on the far sky point's height darkened the sky
+// more the lower you looked. Stock NVR does the same. Sky pixels (far plane) in interiors are left unfogged.
+float InteriorSky(float depth) {
+	return (1.0f - isExterior) * (depth / farZ >= 0.9961f);
+}
+
 // gradient-free sky test for the p84 path (it sits inside a forced branch)
 float getSkyM(float2 uv, float3 linearColor) {
 	float d = 0.5 * TESR_ReciprocalResolution.xy;
@@ -459,7 +466,7 @@ float4 VolumetricFog(VSOUT IN) : COLOR0
 		float modernDepth = readDepthLod(IN.UVCoord);
 		float3 modernSky;
 		float3 fogged = ModernFog(color.rgb, IN.UVCoord, modernDepth, getSkyM(IN.UVCoord, color.rgb), modernSky);
-		return delinearize(float4(ModernFinish(color.rgb, fogged, modernSky, IN.UVCoord, modernDepth), 1));
+		return delinearize(float4(lerp(ModernFinish(color.rgb, fogged, modernSky, IN.UVCoord, modernDepth), color.rgb, InteriorSky(modernDepth)), 1));
 	}
 	float4 pureFogColor = linearize(TESR_FogColor);
 
@@ -534,6 +541,7 @@ float4 VolumetricFog(VSOUT IN) : COLOR0
 
 	[branch] if (isExterior && TESR_VolumetricFogScatter.x > 0) finalColor.rgb = applyScatterFog(finalColor.rgb, eyeVector, eyeDirection, skyColor.rgb, pureFogColor.rgb, isDayTime);
 
+	finalColor = lerp(finalColor, color, InteriorSky(depth));
     finalColor = max(lerp(color, finalColor, FogAmount), 0.0f);
 	[branch] if (TESR_VolumetricFogMist.x > 0) finalColor.rgb = applyMist(finalColor.rgb, IN.UVCoord, depth, skyColor.rgb);
 
@@ -623,7 +631,7 @@ float4 VolumetricFogOnColor(float2 uv, float4 inputColor)
 		float modernDepth = readDepthLod(uv);
 		float3 modernSky;
 		float3 fogged = ModernFog(color.rgb, uv, modernDepth, getSkyM(uv, color.rgb), modernSky);
-		return delinearize(float4(ModernFinish(color.rgb, fogged, modernSky, uv, modernDepth), 1));
+		return delinearize(float4(lerp(ModernFinish(color.rgb, fogged, modernSky, uv, modernDepth), color.rgb, InteriorSky(modernDepth)), 1));
 	}
 	float4 pureFogColor = linearize(TESR_FogColor);
 
@@ -693,6 +701,7 @@ float4 VolumetricFogOnColor(float2 uv, float4 inputColor)
 
 	[branch] if (isExterior && TESR_VolumetricFogScatter.x > 0) finalColor.rgb = applyScatterFog(finalColor.rgb, eyeVector, eyeDirection, skyColor.rgb, pureFogColor.rgb, isDayTime);
 
+	finalColor = lerp(finalColor, color, InteriorSky(depth));
     finalColor = max(lerp(color, finalColor, FogAmount), 0.0f);
 	[branch] if (TESR_VolumetricFogMist.x > 0) finalColor.rgb = applyMist(finalColor.rgb, uv, depth, skyColor.rgb);
 

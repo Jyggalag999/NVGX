@@ -531,6 +531,7 @@ void SettingManager::LoadSettings() {
 	SettingsMain.Main.HDRScreenshot = GetSettingI("Main.Main.Misc", "HDRScreenshot");
 	SettingsMain.Main.ReplaceIntro = GetSettingI("Main.Main.Misc", "ReplaceIntro");
 	SettingsMain.Main.ForceMSAA = GetSettingI("Main.Main.Misc", "ForceMSAA");
+	SettingsMain.Main.DisableTMSAAWithDXVK = GetSettingI("Main.Main.Misc", "DisableTMSAAWithDXVK");
 	SettingsMain.Main.SkipFog = GetSettingI("Main.Main.Misc", "SkipFog");
 	SettingsMain.Main.RenderEffects = GetSettingI("Main.Main.Misc", "RenderEffects");
 	SettingsMain.Main.RenderPreTonemapping = GetSettingI("Main.Main.Misc", "RenderPreTonemapping");
@@ -908,7 +909,7 @@ void SettingManager::GetFormList(const char* SectionName, FormsList* SettingList
 /*
 * Saves the state of the config to the config file
 */
-void SettingManager::SaveSettings() {
+bool SettingManager::SaveSettings() {
 
 	char Filename[MAX_PATH];
 
@@ -934,7 +935,14 @@ void SettingManager::SaveSettings() {
 	ConfigurationFile << out << std::endl;
 	ConfigurationFile.close();
 
+	// open, write or close failed (read-only file, antivirus, folder protection, full disk): keep the changes unsaved
+	if (ConfigurationFile.fail()) {
+		Logger::Log("save: ERROR, could not write %s", Filename);
+		return false;
+	}
+
 	hasUnsavedChanges = false;
+	return true;
 }
 
 int SettingManager::GetSettingI(const char* Section, const char* Key) {

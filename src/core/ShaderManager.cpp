@@ -1125,6 +1125,10 @@ void ShaderManager::SwitchShaderStatus(const char* Name) {
 		IsMenuSwitch = false;
 		return;
 	}
+
+	// a section with no effect or shader behind it in New Vegas (e.g. Oblivion's Blood): flip the setting so the switch still moves
+	TheSettingManager->SetMenuShaderEnabled(Name, !TheSettingManager->GetMenuShaderEnabled(Name));
+	IsMenuSwitch = false;
 }
 
 void ShaderManager::SetCustomConstant(const char* Name, D3DXVECTOR4 Value) {

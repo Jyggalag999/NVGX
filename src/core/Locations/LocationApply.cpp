@@ -1688,10 +1688,10 @@ bool LocationManager::SaveMenuEdits(std::string& arMessage) {
 	// keys of a file that failed stay out of the toml too
 	for (const auto& file : byFile) for (const std::string& id : file.second) NotePresetKey(PendingEdits[id].Section, PendingEdits[id].Key);
 
-	TheSettingManager->SaveSettings();
+	const bool tomlSaved = TheSettingManager->SaveSettings();
 	for (const std::string& id : done) PendingEdits.erase(id);
 	for (auto it = PendingEdits.begin(); it != PendingEdits.end();) {
-		if (it->second.Target.empty()) it = PendingEdits.erase(it);
+		if (tomlSaved && it->second.Target.empty()) it = PendingEdits.erase(it);	// not written: kept for the next Save
 		else ++it;
 	}
 	if (!byFile.empty()) {
@@ -1699,6 +1699,7 @@ bool LocationManager::SaveMenuEdits(std::string& arMessage) {
 		TakeEditBaseline();
 		TheSettingManager->hasUnsavedChanges = false;	// re-applying the presets is not an edit
 	}
+	if (!tomlSaved) failed += " Your settings file could not be written (read-only, or blocked by antivirus?).";
 	if (!failed.empty()) {
 		TheSettingManager->hasUnsavedChanges = true;
 		arMessage = "Not everything was saved:" + failed;
