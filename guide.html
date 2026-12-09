@@ -955,7 +955,8 @@ turn on <code>StartupLog</code> (Main &gt; Main &gt; Profiler) and start again.<
 <li><strong>A message about NVAC and the game closes</strong>: NVGX does not work with New Vegas Anti-Crash (<code>nvac.dll</code>). Disable it.</li>
 <li><strong>Grass, leaves, hair or fences look dotted under DXVK</strong>: <code>DisableTMSAAWithDXVK</code> (Main &gt; Main &gt; Misc, on by default)
 fixes this by turning transparency multisampling off, so those edges are not smoothed by MSAA. Needs a restart.
-Your game INI is not changed.</li>
+Your game INI is not changed. The DXVK download that comes with NVGX has a patch that fixes the dots and keeps the
+smooth edges: with it, set <code>DisableTMSAAWithDXVK = false</code>.</li>
 <li><strong>Locations does nothing</strong>: check that <code>Cartographer.esp</code> is disabled, then look at the Current location tab for
 the reason.</li>
 <li><strong>Performance preset not active</strong>: an older toml may say <code>PerformancePreset = false</code>. Switch it on and save.</li>

@@ -335,8 +335,9 @@ measure something, it says so.</p>
 <h2><img src="assets/docs-images-headers-dxvk-optional-but-wow.png" alt="DXVK (optional, but wow)" /></h2>
 <p>Honestly, the biggest jump on my PC wasn't the graphics extender at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
 130 in the same build, because the native driver was choking on draw calls. The extender's own passes cost 2.4-4 ms either way.</p>
-<p>It's included in <a href="https://github.com/Jyggalag999/NVGX/tree/main/DXVK%20%28optional%29"><code>DXVK (optional)/</code></a>, the unmodified official DXVK 3.1.1 with its license. You need a
-GPU with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
+<p>It's included in <a href="https://github.com/Jyggalag999/NVGX/tree/main/DXVK%20%28optional%29"><code>DXVK (optional)/</code></a>: DXVK 3.1.1 with one NVGX patch that stops grass, leaves, hair and
+fences turning into a dithered see-through pattern, plus its license and the patch. To use the patch, set
+<code>DisableTMSAAWithDXVK = false</code> (Main &gt; Main &gt; Misc). You need a GPU with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
 files and you're back to normal.</p>
 <p>My <code>dxvk.conf</code> makes the launcher report the same AMD GPU as the game. DXVK only does that for <code>FalloutNV.exe</code> on its own,
 so the launcher saw your real card and could pick different settings.</p>
