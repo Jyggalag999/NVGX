@@ -1,0 +1,117 @@
+From 7629238666a54b8cb522359d6b3c17aea76b8f69 Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Sun, 6 Dec 2026 16:22:41 -0500
+Subject: [PATCH] d3d9: d3d9.sharpenAlphaToCoverage, feeds alpha-to-coverage a
+ sharpened alpha instead of the raw alpha (NVGX)
+
+---
+ build-nvgx.sh             |  9 +++++++++
+ src/d3d9/d3d9_device.cpp  | 13 +++++++++++++
+ src/d3d9/d3d9_options.cpp |  1 +
+ src/d3d9/d3d9_options.h   |  6 ++++++
+ src/d3d9/d3d9_shader.cpp  |  2 +-
+ subprojects/dxbc-spirv    |  2 +-
+ 6 files changed, 31 insertions(+), 2 deletions(-)
+ create mode 100644 build-nvgx.sh
+
+diff --git a/build-nvgx.sh b/build-nvgx.sh
+new file mode 100644
+index 00000000..99f299bc
+--- /dev/null
++++ b/build-nvgx.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# Builds the 32-bit d3d9.dll in MSYS2 (mingw32 gcc/meson/ninja, glslang from mingw64). Usage: build-nvgx.sh <builddir>
++set -e
++export PATH=/mingw32/bin:$PATH:/mingw64/bin
++cd "$(dirname "$0")"
++B=${1:-build.w32}
++[ -d "$B" ] || meson setup "$B" --buildtype release -Denable_d3d8=false -Denable_d3d10=false -Denable_d3d11=false -Denable_dxgi=false -Db_ndebug=if-release
++ninja -C "$B" src/d3d9/d3d9.dll 2>&1 | tail -15
++ls -la "$B/src/d3d9/d3d9.dll"
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index 9b72bb2e..fb14f492 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -6926,9 +6926,17 @@ namespace dxvk {
+       if (m_atocEnabled != alphaToCoverageEnabled) {
+         m_dirty.set(D3D9DeviceDirtyFlag::MultiSampleState);
+         m_atocEnabled = alphaToCoverageEnabled;
++
++        // NVGX: the sharpened-coverage flag lives in the alpha test state
++        if (m_d3d9Options.sharpenAlphaToCoverage)
++          m_dirty.set(D3D9DeviceDirtyFlag::AlphaTestState);
+       }
+     }
+ 
++    // NVGX: with A2C on, the alpha test enable decides the sharpened-coverage flag
++    if (m_atocEnabled && m_d3d9Options.sharpenAlphaToCoverage)
++      m_dirty.set(D3D9DeviceDirtyFlag::AlphaTestState);
++
+     // Update alpha test state
+     bool alphaTestEnabled = m_state.renderStates[D3DRS_ALPHATESTENABLE] && !m_atocEnabled;
+     if (m_alphaTestEnabled != alphaTestEnabled) {
+@@ -7179,6 +7187,11 @@ namespace dxvk {
+ 
+     if (m_alphaTestEnabled)
+       alphaOp = DecodeCompareOp(D3DCMPFUNC(rs[D3DRS_ALPHAFUNC]));
++    else if (m_atocEnabled && rs[D3DRS_ALPHATESTENABLE] && m_d3d9Options.sharpenAlphaToCoverage) {
++      // NVGX: bit 3 of the compare op tells the pixel shader to sharpen the
++      // alpha that feeds alpha-to-coverage instead of running the alpha test.
++      alphaOp = VkCompareOp(uint32_t(DecodeCompareOp(D3DCMPFUNC(rs[D3DRS_ALPHAFUNC]))) | 8u);
++    }
+ 
+     if (m_specData.setAlphaCompareOp(alphaOp))
+       m_dirty.set(D3D9DeviceDirtyFlag::SpecializationEntries);
+diff --git a/src/d3d9/d3d9_options.cpp b/src/d3d9/d3d9_options.cpp
+index e46864e2..53fd32ab 100644
+--- a/src/d3d9/d3d9_options.cpp
++++ b/src/d3d9/d3d9_options.cpp
+@@ -59,6 +59,7 @@ namespace dxvk {
+     this->memoryTrackTest               = config.getOption<bool>        ("d3d9.memoryTrackTest",               false);
+     this->forceSamplerTypeSpecConstants = config.getOption<bool>        ("d3d9.forceSamplerTypeSpecConstants", false);
+     this->forceSampleRateShading        = config.getOption<bool>        ("d3d9.forceSampleRateShading",        false);
++    this->sharpenAlphaToCoverage        = config.getOption<bool>        ("d3d9.sharpenAlphaToCoverage",        false);
+     this->forceAspectRatio              = config.getOption<std::string> ("d3d9.forceAspectRatio",              "");
+     this->forceRefreshRate              = config.getOption<int32_t>     ("d3d9.forceRefreshRate",              0u);
+     this->modeCountCompatibility        = config.getOption<bool>        ("d3d9.modeCountCompatibility",        false);
+diff --git a/src/d3d9/d3d9_options.h b/src/d3d9/d3d9_options.h
+index e69a39a6..bea8266c 100644
+--- a/src/d3d9/d3d9_options.h
++++ b/src/d3d9/d3d9_options.h
+@@ -113,6 +113,12 @@ namespace dxvk {
+     /// Forces sample rate shading
+     bool forceSampleRateShading;
+ 
++    /// NVGX: with the ATOC/A2M1 alpha-to-coverage hack, keep the alpha test's
++    /// reference and feed the coverage a sharpened alpha (1-pixel ramp around
++    /// the reference) instead of the raw alpha, so the driver's dithered
++    /// coverage pattern only shows on the edge pixels.
++    bool sharpenAlphaToCoverage;
++
+     /// Allow D3DLOCK_DISCARD
+     bool allowDiscard;
+ 
+diff --git a/src/d3d9/d3d9_shader.cpp b/src/d3d9/d3d9_shader.cpp
+index e0f77eb4..6e80e10f 100644
+--- a/src/d3d9/d3d9_shader.cpp
++++ b/src/d3d9/d3d9_shader.cpp
+@@ -746,7 +746,7 @@ namespace dxvk {
+         switch (ir::LegacyAlphaTestLayout(i)) {
+           case ir::LegacyAlphaTestLayout::eAlphaCompareOp: {
+             resultOp.addOperand(emitSpecConstantLoad(offsetof(D3D9SpecData, alphaTest),
+-              0u, 3u, "alphaCompareOp", ref, ir::ScalarType::eU32, ir::SsaDef()));
++              0u, 4u, "alphaCompareOp", ref, ir::ScalarType::eU32, ir::SsaDef()));
+           } break;
+ 
+           case ir::LegacyAlphaTestLayout::eAlphaPrecision: {
+diff --git a/subprojects/dxbc-spirv b/subprojects/dxbc-spirv
+index bf14419e..fe8c5362 160000
+--- a/subprojects/dxbc-spirv
++++ b/subprojects/dxbc-spirv
+@@ -1 +1 @@
+-Subproject commit bf14419e5fa7eacb817b7b632f03cb61d61bbad7
++Subproject commit fe8c536247042155234192031cb96e95a1c24ef1
+-- 
+2.54.0.windows.1
+

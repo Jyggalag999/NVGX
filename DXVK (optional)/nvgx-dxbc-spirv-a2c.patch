@@ -1,0 +1,113 @@
+From fe8c536247042155234192031cb96e95a1c24ef1 Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Sun, 6 Dec 2026 16:22:41 -0500
+Subject: [PATCH] sm3: sharpened alpha-to-coverage when bit 3 of the alpha
+ compare op is set (NVGX)
+
+---
+ sm3/sm3_converter.cpp | 61 ++++++++++++++++++++++++++++++++++++++++++-
+ sm3/sm3_converter.h   |  1 +
+ 2 files changed, 61 insertions(+), 1 deletion(-)
+
+diff --git a/sm3/sm3_converter.cpp b/sm3/sm3_converter.cpp
+index 81a3bf3..b9f0409 100644
+--- a/sm3/sm3_converter.cpp
++++ b/sm3/sm3_converter.cpp
+@@ -335,8 +335,63 @@ bool Converter::finalize(ir::Builder& builder, ShaderType shaderType) {
+     auto alpha = builder.add(ir::Op::CompositeExtract(ir::ScalarType::eF32, color, builder.makeConstant(3u)));
+     auto alphaTest = builder.add(ir::Op::FunctionCall(ir::ScalarType::eBool, m_alphaTestFunction).addParam(alpha));
+ 
++    /* NVGX: sharpened alpha-to-coverage. With the ATOC/A2M1 hack, the device sets bit 3 of the
++     * alpha compare op instead of enabling the alpha test. The alpha that feeds coverage is then
++     * turned into a ramp one pixel wide around the alpha reference, so texels well inside or
++     * outside the cutout get full or no coverage (no dithered screen door) and only the edge
++     * pixels get partial coverage. The flag is a spec constant, so drivers fold this away
++     * in every other pipeline. */
++    auto alphaCompareRaw = builder.add(ir::Op::InputLoad(ir::ScalarType::eU32, m_alphaTestInput,
++      builder.makeConstant(uint32_t(ir::LegacyAlphaTestLayout::eAlphaCompareOp))));
++    auto sharpenCoverage = builder.add(ir::Op::INe(ir::ScalarType::eBool,
++      builder.add(ir::Op::IAnd(ir::ScalarType::eU32, alphaCompareRaw, builder.makeConstant(8u))),
++      builder.makeConstant(0u)));
++
++    auto coverageRef = builder.add(ir::Op::FDiv(ir::ScalarType::eF32,
++      builder.add(ir::Op::ConvertItoF(ir::ScalarType::eF32,
++        builder.add(ir::Op::InputLoad(ir::ScalarType::eU32, m_alphaTestInput,
++          builder.makeConstant(uint32_t(ir::LegacyAlphaTestLayout::eAlphaRef)))))),
++      builder.makeConstant(255.0f)));
++
++    /* fwidth(alpha), at least one 8-bit step */
++    auto alphaWidth = builder.add(ir::Op::FMax(ir::ScalarType::eF32,
++      builder.add(ir::Op::FAdd(ir::ScalarType::eF32,
++        builder.add(ir::Op::FAbs(ir::ScalarType::eF32,
++          builder.add(ir::Op::DerivX(ir::ScalarType::eF32, alpha, ir::DerivativeMode::eDefault)))),
++        builder.add(ir::Op::FAbs(ir::ScalarType::eF32,
++          builder.add(ir::Op::DerivY(ir::ScalarType::eF32, alpha, ir::DerivativeMode::eDefault)))))),
++      builder.makeConstant(1.0f / 255.0f)));
++
++    auto sharpAlpha = builder.add(ir::Op::FClamp(ir::ScalarType::eF32,
++      builder.add(ir::Op::FAdd(ir::ScalarType::eF32,
++        builder.add(ir::Op::FDiv(ir::ScalarType::eF32,
++          builder.add(ir::Op::FSub(ir::ScalarType::eF32, alpha, coverageRef)), alphaWidth)),
++        builder.makeConstant(0.5f))),
++      builder.makeConstant(0.0f), builder.makeConstant(1.0f)));
++
++    /* if (sharpen) { oC0.a = sharpAlpha; } */
++    auto sharpenIf = builder.add(ir::Op::ScopedIf(ir::SsaDef(), sharpenCoverage));
++
++    auto sharpColor = builder.add(ir::Op::CompositeConstruct(ir::BasicType(ir::ScalarType::eF32, 4u),
++      builder.add(ir::Op::CompositeExtract(ir::ScalarType::eF32, color, builder.makeConstant(0u))),
++      builder.add(ir::Op::CompositeExtract(ir::ScalarType::eF32, color, builder.makeConstant(1u))),
++      builder.add(ir::Op::CompositeExtract(ir::ScalarType::eF32, color, builder.makeConstant(2u))),
++      sharpAlpha));
++
++    if (!m_ioMap.emitColorStore(builder, sharpColor))
++      return false;
++
++    auto sharpenIfEnd = builder.add(ir::Op::ScopedEndIf(sharpenIf));
++    builder.rewriteOp(sharpenIf, ir::Op(builder.getOp(sharpenIf)).setOperand(0u, sharpenIfEnd));
++
++    /* Fog below keeps whatever alpha is now in oC0 */
++    alpha = builder.add(ir::Op::Select(ir::ScalarType::eF32, sharpenCoverage, sharpAlpha, alpha));
++
++    /* With sharpened coverage, the alpha test is replaced by coverage: never discard */
+     auto discardIf = builder.add(ir::Op::ScopedIf(ir::SsaDef(),
+-      builder.add(ir::Op::BNot(ir::ScalarType::eBool, alphaTest))));
++      builder.add(ir::Op::BAnd(ir::ScalarType::eBool,
++        builder.add(ir::Op::BNot(ir::ScalarType::eBool, alphaTest)),
++        builder.add(ir::Op::BNot(ir::ScalarType::eBool, sharpenCoverage))))));
+     builder.add(ir::Op::Demote());
+     auto discardEndIf = builder.add(ir::Op::ScopedEndIf(discardIf));
+     builder.rewriteOp(discardIf, ir::Op(builder.getOp(discardIf)).setOperand(0u, discardEndIf));
+@@ -2295,6 +2350,7 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
+ 
+   /* Declare alpha test inputs */
+   auto alphaTestInput = emitAlphaTestInput(builder);
++  m_alphaTestInput = alphaTestInput;
+ 
+   /* The lower 8 bits of the alpha ref contain the actual reference value
+    * from the API, the upper bits store the accuracy bit count minus 8.
+@@ -2304,6 +2360,9 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
+   auto alphaComparisonMode = builder.add(ir::Op::InputLoad(ir::ScalarType::eU32, alphaTestInput,
+     builder.makeConstant(uint32_t(ir::LegacyAlphaTestLayout::eAlphaCompareOp))));
+ 
++  /* NVGX: bit 3 is the sharpened alpha-to-coverage flag, not part of the compare op */
++  alphaComparisonMode = builder.add(ir::Op::IAnd(ir::ScalarType::eU32, alphaComparisonMode, builder.makeConstant(7u)));
++
+   auto needsCompare = builder.add(ir::Op::ULt(ir::ScalarType::eBool, alphaComparisonMode,
+     builder.makeConstant(uint32_t(AlphaTestComparisonMode::eAlways))));
+ 
+diff --git a/sm3/sm3_converter.h b/sm3/sm3_converter.h
+index 19f8a7e..40097c1 100644
+--- a/sm3/sm3_converter.h
++++ b/sm3/sm3_converter.h
+@@ -73,6 +73,7 @@ private:
+   ir::SsaDef       m_psSharedData;
+ 
+   ir::SsaDef       m_alphaTestFunction;
++  ir::SsaDef       m_alphaTestInput = { };
+   ir::SsaDef       m_fogFunction = { };
+   ir::SsaDef       m_fogInput = { };
+   ir::SsaDef       m_clippingFunction = { };
+-- 
+2.54.0.windows.1
+
