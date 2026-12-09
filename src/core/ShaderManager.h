@@ -132,6 +132,7 @@ public:
 		AuroraEffect*			Aurora;
 		FantasySkyEffect*		FantasySky;
 		SunGlareEffect*			SunGlare;
+		MeshBlendEffect*		MeshBlend;
 		AvgLumaEffect*			AvgLuma;
 		BloodLensEffect*		BloodLens;
 		BloodStainsEffect*		BloodStains;

@@ -1,5 +1,9 @@
 #include "CellProfiler.h"
 #ifdef NVR_DEV
+#include "Locations/HotReload.h"
+#endif
+#include "MemoryLog.h"
+#ifdef NVR_DEV
 #include "ShaderCoverage.h"
 #endif
 #define RESZ_CODE 0x7FA05000
@@ -82,6 +86,7 @@ void ShaderManager::Initialize() {
 	TheShaderManager->RegisterEffect<AuroraEffect>(&TheShaderManager->Effects.Aurora);	// before FantasySky: it makes the shared noise
 	TheShaderManager->RegisterEffect<FantasySkyEffect>(&TheShaderManager->Effects.FantasySky);
 	TheShaderManager->RegisterEffect<SunGlareEffect>(&TheShaderManager->Effects.SunGlare);
+	TheShaderManager->RegisterEffect<MeshBlendEffect>(&TheShaderManager->Effects.MeshBlend);
 	TheShaderManager->RegisterEffect<ShadowsExteriorEffect>(&TheShaderManager->Effects.ShadowsExteriors);
 	TheShaderManager->RegisterEffect<ShadowsInteriorsEffect>(&TheShaderManager->Effects.ShadowsInteriors);
 	TheShaderManager->RegisterEffect<PointShadowsEffect>(&TheShaderManager->Effects.PointShadows);
@@ -263,6 +268,10 @@ Updates the values of the constants that can be accessed from shader code, with 
 void ShaderManager::UpdateConstants() {
 
 	CellProfiler::Update(); // before anything else, so a location change is seen on its first frame
+#ifdef NVR_DEV
+	HotReload::Update(); // dev build: preset INIs / toml edited outside the game are read again
+#endif
+	MemoryLog::Update();
 	if (TheLocationManager) TheLocationManager->Update(); // may change settings and weather values, before the flush below
 	TheSettingManager->FlushPendingReload(); // apply settings changed by scripts/Locations since the last frame, before anything reads them
 
@@ -882,6 +891,9 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 		if (GameState.isExterior) {
 			Effects.VolumetricClouds->RenderShadowMap(Device);	// the clouds' shadow, read by SunShadows
 			RenderEffectToRT(Effects.ShadowsExteriors->Textures.ShadowPassSurface, Effects.SunShadows, false);
+#ifdef NVR_DEV
+			Effects.ShadowsExteriors->ForwardReadback(Device);	// forward sun shadows: mark vs depth (log every 300 frames)
+#endif
 		}
 	}
 
@@ -947,6 +959,8 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 	Effects.Flashlight->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, Effects.Flashlight->selectedPass, true, SourceSurface);
 	Effects.Specular->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 	Effects.Underwater->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
+	// mesh seams, on the lit picture and before the fog and anti-aliasing
+	Effects.MeshBlend->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 
 	Fog->compositeShadow = composite && shadowApplies;
 	Fog->compositeAO = composite && AO->deferredReady;

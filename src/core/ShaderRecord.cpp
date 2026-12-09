@@ -2,6 +2,7 @@
 #include "OptCounters.h"
 #ifdef NVR_DEV
 #include "ShaderCoverage.h"
+#include <algorithm>
 #endif
 ShaderProgram::ShaderProgram() {
 
@@ -342,6 +343,14 @@ void ShaderRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 	if (FAILED(get)) Logger::Log("CreateCT : failed to get constants desc");
 	ReportError(get);
 
+	// vertex: hands the forward position to the pixel shader (Includes/ForwardShadow.hlsl; it uses no constants, so look at the source)
+	if (ShaderSource) {
+		const char* text = (const char*)ShaderSource->GetBufferPointer();
+		const char* end = text + ShaderSource->GetBufferSize();
+		const char* call = "= ForwardShadowPosition";	// the preprocessor spaces tokens out: "= ForwardShadowPosition ("; the definition has no "="
+		ForwardPosition = std::search(text, end, call, call + strlen(call)) != end;
+	}
+
 	//Logger::Log("CreateCT: Shader %s has %i constants", Name, ConstantTableDesc.Constants);
 	//Logger::Log("%s", (const char*)ShaderSource->GetBufferPointer());
 
@@ -349,6 +358,8 @@ void ShaderRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 		Handle = ConstantTable->GetConstant(NULL, c);
 		ConstantTable->GetConstantDesc(Handle, &ConstantDesc, &ConstantCount);
 		if (memcmp(ConstantDesc.Name, "TESR_", 5)) continue; // Only treat constants named with TESR prefix
+		if (!strcmp(ConstantDesc.Name, "TESR_ForwardShadowMark")) ForwardMark = true;	// forward shadow mark writer (Includes/ForwardShadow.hlsl)
+		if (!strcmp(ConstantDesc.Name, "TESR_ShadowForwardData")) ForwardLookup = true;
 		if (ConstantDesc.RegisterSet == D3DXRS_FLOAT4) FloatShaderValuesCount += 1;
 		if (ConstantDesc.RegisterSet == D3DXRS_SAMPLER) TextureShaderValuesCount += 1;
 	}

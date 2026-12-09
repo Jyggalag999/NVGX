@@ -23,6 +23,7 @@
 
 #include "includes/Helpers.hlsl"
 #include "includes/Terrain.hlsl"
+#include "includes/ForwardShadow.hlsl"
 #include "includes/Parallax.hlsl"
 
 struct VS_INPUT {
@@ -47,9 +48,9 @@ struct VS_OUTPUT {
 #else
     float3 lPosition : TEXCOORD2;
 #endif
-    float3 tangent : TEXCOORD3;
-    float3 binormal : TEXCOORD4;
-    float3 normal : TEXCOORD5;
+    float4 tangent : TEXCOORD3;	// w = camera-relative world position (forward shadows)
+    float4 binormal : TEXCOORD4;	// w = camera-relative world position (forward shadows)
+    float4 normal : TEXCOORD5;	// w = camera-relative world position (forward shadows)
     float4 projectionPosition : TEXCOORD6;
     float3 viewPosition : TEXCOORD7;
 };
@@ -83,6 +84,11 @@ VS_OUTPUT main(VS_INPUT IN) {
     OUT.projectionPosition.xyzw = posPS;
     OUT.viewPosition.xyz = EyePosition.xyz;
 
+    float3 forwardPos = ForwardShadowPosition(posPS).xyz;
+    OUT.tangent.w = forwardPos.x;
+    OUT.binormal.w = forwardPos.y;
+    OUT.normal.w = forwardPos.z;
+
     return OUT;
 };
 
@@ -97,9 +103,9 @@ struct PS_INPUT
 #else
     float3 lPosition : TEXCOORD2_centroid;
 #endif
-    float3 tangent : TEXCOORD3_centroid;
-    float3 binormal : TEXCOORD4_centroid;
-    float3 normal : TEXCOORD5_centroid;
+    float4 tangent : TEXCOORD3_centroid;
+    float4 binormal : TEXCOORD4_centroid;
+    float4 normal : TEXCOORD5_centroid;
     float4 blend_0 : COLOR0;
     float4 blend_1 : COLOR1;
     float4 projectionPosition : TEXCOORD6_centroid;
@@ -112,6 +118,7 @@ struct PS_INPUT
 
 struct PS_OUTPUT {
     float4 color_0 : COLOR0;
+    float4 mark : COLOR1;   // forward shadow mark (Includes/ForwardShadow.hlsl)
 };
 
 #ifdef PS
@@ -279,6 +286,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     float parallaxShadowMultiplier = getParallaxShadowMultipler(dist, offsetUV, dx, dy, lightTS, texCount, blends, heightStatus, BaseMap);
     
     float3 lighting = getSunLighting(lightTS, SunColor.rgb, eyeDir, combinedNormal, AmbientColor.rgb, baseColor, gloss, specExponent, 1.0, parallaxShadowMultiplier);
+    const float3 sunLit = lighting - getTerrainAmbient(AmbientColor.rgb, baseColor);	// forward sun share
 
     #if defined(NUM_PT_LIGHTS)
         [loop] for (int i = 0; i < PointLightCount; i++) {
@@ -303,6 +311,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     fog.rgb = FogColor.rgb;
     fog.a = pow(fogStrength, FogParam.z);
     
+    const float sunShare = ForwardSunShare(sunLit, lighting);
     float3 finalColor = lighting;
     finalColor = lerp(finalColor, fog.rgb, fog.a); // Apply fog.
 
@@ -311,6 +320,8 @@ PS_OUTPUT main(PS_INPUT IN) {
     if (TESR_TerrainBlendExtra.w > 0.5f && terrainKeep >= 0.0f) OUT.color_0.a = terrainKeep;
 #endif
     OUT.color_0.rgb = finalColor;
+    OUT.color_0 = ForwardDebugColor(float4(IN.tangent.w, IN.binormal.w, IN.normal.w, 1.0f), sunShare, OUT.color_0);
+    OUT.mark = ForwardMark(float4(IN.tangent.w, IN.binormal.w, IN.normal.w, 1.0f), sunShare);
 
     return OUT;
 };

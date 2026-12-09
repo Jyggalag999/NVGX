@@ -18,6 +18,11 @@ per-frame overhead. It also has a settings menu you can actually use with a mous
 shadows (shorter range, a bit softer, fewer tiny objects casting them) for roughly 2 ms back per frame. Since 1.2 two small
 terrain shortcuts (`IsoHeightTaps`, `ParallaxLite`) are on too and change the picture slightly. If you'd rather have full quality, switch them off on the menu's Performance page. Your own settings are never touched.
 
+**Shadows and ambient occlusion are all still here**, on by default: sun shadows, contact shadows, lamp shadows
+indoors and ambient occlusion, with lamp shadows outdoors as an option. Most of the speed-ups go into making them
+cheaper. There's also a newer, optional ambient occlusion (Shaders > AmbientLight). The
+[user guide](docs/USER_GUIDE.md#shadows-and-ambient-occlusion) has the details.
+
 <a id="why-nvgx-exists"></a>
 ![Why NVGX exists](docs/images/headers/why-nvgx-exists.png)
 
@@ -36,7 +41,7 @@ preset you already have should work in NVGX without breaking. Every addition was
 set of options for preset makers and for anyone who just wants to change how their game looks.
 
 To bring an old preset up to date there is a drag-and-drop converter in `tools\PresetConvert`. It keeps your values,
-renames what NVGX renamed, lists what NVGX does not use, and keeps your original files, marked `.original` when it converts a folder in place.
+renames what NVGX renamed, lists what NVGX does not use, and keeps your original files, marked `.original` when it converts a folder in place. [How to use it](docs/PRESET_CONVERTER.md).
 
 <a id="whats-changed"></a>
 ![What's changed](docs/images/headers/whats-changed.png)
@@ -71,6 +76,9 @@ speed-up that could break first-person arm animations after using a door.
 3.4.1 fixes a crash when the menu's Weathers page was drawn.
 
 3.4.2 fixes the dithered grass, leaves and hair under DXVK, along with a few smaller problems.
+
+3.5.0 adds mesh edge blending and forward shadows (both off by default) and a memory log for crash reports. It also
+fixes the blood splash, occlusion flickering around lamps, and purple surfaces at night in PBR mode 0.
 
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
@@ -199,7 +207,7 @@ so the launcher saw your real card and could pick different settings.
 > replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
 > closes the game until you disable one of them.
 
-**You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
+**You need:** Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), xNVSE and Vanilla Plus Terrain. The
 [requirements page](docs/REQUIREMENTS.md) lists the rest.
 
 ![Compatibility](docs/images/headers/compatibility.png)

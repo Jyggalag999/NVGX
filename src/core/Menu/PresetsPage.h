@@ -14,6 +14,9 @@ namespace PresetsPage {
 	void		PushPreviews();
 	// Throws away every unsaved edit and forgets the loaded files, so they are read from disk again.
 	void		DiscardEdits();
+	// Files changed on disk: open files without unsaved edits take the new text, files with edits are flagged so
+	// Save warns before overwriting. Returns how many open files changed.
+	int			RefreshFromDisk();
 	// Selects a preset of a feature (used by the preview program); false if it does not exist.
 	bool		SelectPreset(int feature, const char* name);
 	// Selects a file (feature ini, Settings.ini or a preset) for editing; feature -1 = Settings.ini.

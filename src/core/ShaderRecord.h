@@ -90,6 +90,9 @@ public:
 	bool					HasRenderedBuffer;
 	bool					HasDepthBuffer;
 	bool					HasTerrainBlendDepth = false;
+	bool					ForwardMark = false;	// uses TESR_ForwardShadowMark: writes the forward shadow mark to COLOR1
+	bool					ForwardLookup = false;	// pixel: reads TESR_ShadowForwardData (forward mark gate, c163.x)
+	bool					ForwardPosition = false;	// vertex: writes the forward position (calls ForwardShadowPosition, Includes/ForwardShadow.hlsl)
 	bool					ClearSamplers;
 };
 

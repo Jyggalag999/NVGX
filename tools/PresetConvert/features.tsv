@@ -1,22 +1,27 @@
 # What "New in NVGX" suggests. Columns: name | key | value that means "on" | tested (1) or still being tested (0) | menu | what it does
-Volumetric clouds	_Shaders.VolumetricClouds.Status.Enabled	true	1	New features > Effects	Real 3D clouds in place of the flat ones, lit by the sun and following the weather.
+Volumetric clouds	_Shaders.VolumetricClouds.Status.Enabled	true	1	Shaders > VolumetricClouds	Real 3D clouds in place of the flat ones, lit by the sun and following the weather.
 Lightning	_Shaders.Lightning.Status.Enabled	true	0	Shaders > Lightning	Distant strikes in storms and rain, with the light they throw and thunder after the right delay.
-Modern fog	_Shaders.VolumetricFog.Main.Modern	true	1	New features > Look	A more physical fog: sun glow, stronger colour at sunrise and sunset, haze on far hills.
-Sky colours	_Shaders.SkyColors.Main.UseWeatherColours	false	0	New features > Look > Sky colours	Your preset can own the sky, fog, sunlight and ambient colours instead of the weather.
-Physical sky	_Shaders.Sky.Physical.Enabled	true	1	New features > Look	Sky colour from an atmosphere model: deep blue overhead, red and gold sunsets.
-Volumetric light	_Shaders.VolumetricLight.Status.Enabled	true	1	New features > Effects	Light shafts and glow in the air from the sun. Needs sun shadows.
-Ambient light	_Shaders.AmbientLight.Status.Enabled	true	1	New features > Effects	Darkens creases, corners and the ground under things. Replaces ambient occlusion.
-Heat haze	_Shaders.HeatHaze.Status.Enabled	true	1	New features > Effects	Shimmering air along the horizon on hot afternoons.
-Temporal anti-aliasing (TAA)	_Shaders.TAA.Status.Enabled	true	1	New features > Effects	Smooths jagged edges and shimmer.
-Terrain variation	_Shaders.Terrain.Variation.Enabled	true	1	New features > Effects	Breaks up the repeating pattern in ground textures. Very cheap.
-Terrain blending	_Shaders.Terrain.Blending.Enabled	true	1	New features > Effects	Rocks and objects blend into the ground instead of showing a hard edge.
+Modern fog	_Shaders.VolumetricFog.Main.Modern	true	1	Shaders > VolumetricFog	A more physical fog: sun glow, stronger colour at sunrise and sunset, haze on far hills.
+Sky colours	_Shaders.SkyColors.Main.UseWeatherColours	false	0	Shaders > SkyColors	Your preset can own the sky, fog, sunlight and ambient colours instead of the weather.
+Physical sky	_Shaders.Sky.Physical.Enabled	true	1	Shaders > Sky	Sky colour from an atmosphere model: deep blue overhead, red and gold sunsets.
+Volumetric light	_Shaders.VolumetricLight.Status.Enabled	true	1	Shaders > VolumetricLight	Light shafts and glow in the air from the sun. Needs sun shadows.
+Ambient light	_Shaders.AmbientLight.Status.Enabled	true	1	Shaders > AmbientLight	Darkens creases, corners and the ground under things. Replaces ambient occlusion.
+Heat haze	_Shaders.HeatHaze.Status.Enabled	true	1	Shaders > HeatHaze	Shimmering air along the horizon on hot afternoons.
+Temporal anti-aliasing (TAA)	_Shaders.TAA.Status.Enabled	true	1	Shaders > TAA	Smooths jagged edges and shimmer.
+Terrain variation	_Shaders.Terrain.Variation.Enabled	true	1	Shaders > Terrain	Breaks up the repeating pattern in ground textures. Very cheap.
+Terrain blending	_Shaders.Terrain.Blending.Enabled	true	1	Shaders > Terrain	Rocks and objects blend into the ground instead of showing a hard edge. Fairly buggy: use it with care.
 Weather presets	_Main.Main.WeatherPresets.Enabled	true	1	Weather page > Settings	Give each weather its own look. It blends in as the weather changes.
-Sunlight through grass	_Shaders.GrassLighting.Status.Enabled	true	0	New features > Look	Grass glows when you look toward the sun.
-Skin shader	_Shaders.Skin.Status.Enabled	true	0	New features > Effects	Softer shadow edges and real highlights on faces and bodies. Needs a restart.
-Rain wetness on people	_Shaders.ActorWetness.Status.Enabled	true	0	New features > Effects	People and creatures turn glossy in rain, then dry. Needs a restart.
-Blood on your weapon and hands	_Shaders.HandBlood.Status.Enabled	true	0	New features > Effects	Close hits spatter your weapon and gloves. Needs a restart and PBR.
-Blood in snow and puddles	_Shaders.BloodStains.Status.Enabled	true	0	New features > Effects	Wounds stain snow and rain puddles.
-Sand piling up	_Shaders.SandAccumulation.Main.Enabled	true	0	New features > Effects	Sand collects on the ground and objects during sandstorms.
-Storm sounds	_Shaders.StormAudio.Main.Enabled	true	0	New features > Effects	Looping wind and gusts in sandstorms and snowstorms.
-Deep snow trails	_Shaders.SnowAccumulation.Depth.TrailDepth	number	0	Shaders > SnowAccumulation > Depth	Footprints near you look like real dips in the snow.
+Sunlight through grass	_Shaders.GrassLighting.Status.Enabled	true	0	Shaders > GrassLighting	Grass glows when you look toward the sun.
+Skin shader	_Shaders.Skin.Status.Enabled	true	1	Shaders > Skin	Softer shadow edges and real highlights on faces and bodies. Needs a restart.
+Rain wetness on people	_Shaders.ActorWetness.Status.Enabled	true	0	Shaders > ActorWetness	People and creatures turn glossy in rain, then dry. Needs a restart.
+Blood on your weapon and hands	_Shaders.HandBlood.Status.Enabled	true	1	Shaders > HandBlood	Close hits spatter your weapon and gloves. Needs a restart and PBR.
+Blood in snow and puddles	_Shaders.BloodStains.Status.Enabled	true	1	Shaders > BloodStains	Wounds stain snow and rain puddles.
+Sand piling up	_Shaders.SandAccumulation.Main.Enabled	true	0	Shaders > SandAccumulation	Sand collects on the ground and objects during sandstorms.
+Storm sounds	_Shaders.StormAudio.Main.Enabled	true	0	Shaders > StormAudio	Looping wind and gusts in sandstorms and snowstorms.
+Deep snow trails	_Shaders.SnowAccumulation.Depth.TrailDepth	number	1	Shaders > SnowAccumulation > Depth	Footprints near you look like real dips in the snow.
 Icy water	_Shaders.Water.Ice.Enabled	true	0	Shaders > Water > Ice	Outdoor water freezes while it snows. Looks only.
+Aurora	_Shaders.Aurora.Status.Enabled	true	0	Shaders > Aurora	Northern lights in the night sky.
+Fantasy night sky	_Shaders.FantasySky.Status.Enabled	true	0	Shaders > FantasySky	Nebulae, a galaxy, coloured stars and two moons at night.
+Sun glare	_Shaders.SunGlare.Status.Enabled	true	0	Shaders > SunGlare	Glow, spikes and lens ghosts when the sun is in view.
+Mesh edge blending	_Shaders.MeshBlend.Status.Enabled	true	1	Shaders > MeshBlend	Softens the hard line where two meshes cut into each other, like a rock sunk into the ground. Fairly buggy: use it with care.
+Forward shadows	_Shaders.ShadowsExteriors.Main.ForwardShadows	true	1	Shaders > ShadowsExteriors	Sun shadows only dim the sunlight: lamps, fires and glowing things stay lit inside them.

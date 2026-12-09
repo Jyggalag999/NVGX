@@ -1,15 +1,19 @@
 #pragma once
+#include "../MemoryLog.h"
 
 NiDX9Renderer* (__thiscall* InitializeRenderer)(NiDX9Renderer*) = (NiDX9Renderer* (__thiscall*)(NiDX9Renderer*))Hooks::InitializeRenderer;
 NiDX9Renderer* __fastcall InitializeRendererHook(NiDX9Renderer* This, UInt32 edx) {
 
 	StartupTrace::Stage("Creating the D3D9 device (game renderer)");
+	MemoryLog::Mark("before the D3D9 device");
 	TheRenderManager = (RenderManager*)(*InitializeRenderer)(This);
 	StartupTrace::Stage("D3D9 device created, extending the render manager");
+	MemoryLog::Mark("D3D9 device created");
 	TheRenderManager->Initialize();
 	StartupTrace::Stage("Starting managers (textures, shaders, effects)");
 	InitializeManagers();
 	StartupTrace::Stage("Managers started");
+	MemoryLog::Mark("NVGX managers and effects started (change = NVGX startup cost)");
 	return TheRenderManager;
 
 }

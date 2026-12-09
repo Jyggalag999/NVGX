@@ -36,6 +36,7 @@
 #include "FantasySky.h"
 #include "Aurora.h"
 #include "SunGlare.h"
+#include "MeshBlend.h"
 #include "Specular.h"
 #include "SunShadows.h"
 #include "PointShadows.h"

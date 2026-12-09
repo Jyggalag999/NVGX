@@ -165,7 +165,8 @@ float4 ScreenCoordToTexCoord(float4 coord, float mult){
 //    lines the heights are closed (highest within HOLLOWREACH, then lowest of those), and the lowest of the four is taken. A
 //    pothole is closed all round; a street between two kerbs is open along its length, so it does not fill up like a bath.
 //    Anything more than HOLLOWRIM above the point (walls, poles) is no rim.
-// g: the lowest ground within PuddleReach, used for the flat puddles.
+// g: the local ground level: the average height within about a quarter of PuddleReach, used for the flat puddles. (It was
+//    the lowest ground within the whole reach: one ditch or a gentle fall left every level street around it dry.)
 // b: the lowest ground nearby allowing for a CAPSLOPE slope (min of height + CAPSLOPE x distance): caps the brim, so raised
 //    places (planters) stay dry while a hollow higher up a sloped street still fills.
 // A pixel is under water when it lies below the level, so water is level, reaches the edges of the hole and follows its shape.
@@ -175,6 +176,8 @@ static const float NOGROUND = 1e9;
 static const float CAPSLOPE = 0.1; // rise per unit of distance that counts as the lie of the ground, not as "raised"
 static const float HOLLOWSTEP = 40.0; // tap spacing of the brim search, game units
 static const float HOLLOWRIM = 48.0; // a rim is at most this far above the point looked at, game units
+static const float GROUNDSTEP = 24.0; // heights further than this from the point are not its ground (walls, roofs, pits)
+static const float SLOPETAP = 48.0; // distance of the slope test, game units
 #define HOLLOWTAPS 6 // taps each way: dips up to about 480 units across are found
 
 float OrthoHeight(float2 uv, float depthValue)
@@ -218,48 +221,60 @@ float ClosedAlong(float2 uv, float2 step)
 	return closed;
 }
 
-// pass 0: from the ortho map, the lowest ground (g) and the slope-aware lowest (b) along x
+// pass 0: from the ortho map, the local ground (g) and the slope-aware lowest (b) along x
 float4 LevelFirst(VSOUT IN) : COLOR0
 {
 	float spacing = ReachSpacing();
 	float2 centre = TexelCentre(IN.UVCoord);
-	float low = NOGROUND, base = NOGROUND;
+	float own = tex2Dlod(TESR_OrthoMapBuffer, float4(centre, 0, 0)).r;
+	float ownHeight = OrthoHeight(centre, own);
+	float sum = 0, count = 0, base = NOGROUND;
 	[unroll] for (int j = -20; j <= 20; j++) {
 		float2 uv = centre + float2(j * spacing, 0);
 		float d = tex2Dlod(TESR_OrthoMapBuffer, float4(uv, 0, 0)).r;
-		float h = OrthoHeight(uv, d);
-		low = d < 0.9999 ? min(low, h) : low;
-		base = d < 0.9999 ? min(base, h + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20) : base;
+		base = d < 0.9999 ? min(base, OrthoHeight(uv, d) + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20) : base;
+		float2 close = centre + float2(j * spacing * 0.25, 0);
+		float dc = tex2Dlod(TESR_OrthoMapBuffer, float4(close, 0, 0)).r;
+		float h = OrthoHeight(close, dc);
+		float ok = dc < 0.9999 && abs(h - ownHeight) < GROUNDSTEP;
+		sum += ok ? h : 0;
+		count += ok;
 	}
-	return float4(0, low, base, 1);
+	return float4(0, own < 0.9999 && count > 0 ? sum / count : NOGROUND, base, 1);
 }
 
 // passes 1-3 (TESR_RenderedBuffer is bound to the previous pass by WetWorld.cpp). Pass 1 finishes g and b along y; passes 2
-// and 3 smooth g (averaging the steps the minimum leaves) and carry b over. last: also the brim level r, from the ortho map.
-float4 LevelPass(VSOUT IN, uniform float2 axis, uniform bool smoothLow, uniform bool last) : COLOR0
+// and 3 smooth g further and carry b over. last: also the brim level r, from the ortho map.
+float4 LevelPass(VSOUT IN, uniform float2 axis, uniform bool smoothOnly, uniform bool last) : COLOR0
 {
 	float spacing = ReachSpacing();
 	float2 centre = TexelCentre(IN.UVCoord);
-	float low = NOGROUND, sum = 0, count = 0, base = NOGROUND;
+	float2 own = tex2Dlod(TESR_RenderedBuffer, float4(centre, 0, 0)).gb;
+	float sum = 0, count = 0, base = NOGROUND;
 	[unroll] for (int j = -20; j <= 20; j++) {
-		float2 gb = tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing * (smoothLow ? 0.25 : 1)), 0, 0)).gb;
-		float ok = gb.x < NOGROUND * 0.5;
-		low = min(low, gb.x);
-		base = min(base, gb.y + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20);
-		sum += ok ? gb.x : 0;
+		float low = tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing * 0.25), 0, 0)).g;
+		float ok = abs(low - own.x) < GROUNDSTEP;
+		sum += ok ? low : 0;
 		count += ok;
+		if (!smoothOnly) base = min(base, tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing), 0, 0)).b + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20);
 	}
-	if (smoothLow) {
-		low = count > 0 ? sum / count : NOGROUND;
-		base = tex2Dlod(TESR_RenderedBuffer, float4(centre, 0, 0)).b;
-	}
-	float brim = 0;
+	float ground = own.x < NOGROUND * 0.5 && count > 0 ? sum / count : NOGROUND;
+	if (smoothOnly) base = own.y;
+	float brim = 0, sloped = 1;
 	if (last) {
+		// the lie of the ground: from the local ground level around, the flatter side each way (a wall or ledge on one side
+		// is not a slope). Water does not stand on slopes.
+		float tap = SLOPETAP * OrthoUnit();
+		float east = min(abs(tex2Dlod(TESR_RenderedBuffer, float4(centre + float2(tap, 0), 0, 0)).g - own.x),
+			abs(tex2Dlod(TESR_RenderedBuffer, float4(centre - float2(tap, 0), 0, 0)).g - own.x));
+		float north = min(abs(tex2Dlod(TESR_RenderedBuffer, float4(centre + float2(0, tap), 0, 0)).g - own.x),
+			abs(tex2Dlod(TESR_RenderedBuffer, float4(centre - float2(0, tap), 0, 0)).g - own.x));
+		sloped = smoothstep(0.025, 0.07, length(float2(east, north)) / SLOPETAP);
 		float t = HOLLOWSTEP * OrthoUnit(), d = t * 0.7071;
 		brim = min(min(ClosedAlong(centre, float2(t, 0)), ClosedAlong(centre, float2(0, t))),
 			min(ClosedAlong(centre, float2(d, d)), ClosedAlong(centre, float2(d, -d))));
 	}
-	return float4(brim, low, base, 1);
+	return float4(brim, ground, base, sloped);
 }
 
 // The brim level at uv: blended between the four mask texels around it, but none counts for more than BRIMSPREAD above the
@@ -354,12 +369,17 @@ float4 Wet( VSOUT IN ) : COLOR0
 	// Water depth here. Hollows: below the brim (rim of the hole, but never more than w above the lowest ground nearby, so a
 	// planter or a raised bed stays dry); the water rises with the puddle amount, deepest places first. Flat low ground: shallow
 	// patches that appear in the second half of the fill and join into wider puddles.
-	float3 levels = tex2D(TESR_WetMaskBuffer, ortho_pos.xy).rgb;
+	float4 levels = tex2D(TESR_WetMaskBuffer, ortho_pos.xy);
 	levels.r = BrimAt(ortho_pos.xy);
 	float fill = saturate(TESR_WetWorldData.z);
 	float noise = PuddleNoise(worldPos.xy / max(TESR_WetWorldLevel.z, 1.0)) * 0.7 + PuddleNoise(worldPos.xy / max(TESR_WetWorldLevel.z * 0.35, 1.0) + 17.3) * 0.3;
 	float brimDepth = min(levels.r, levels.b + TESR_WetWorldLevel.w) - 0.7 - height - (1 - fill) * TESR_WetWorldLevel.w;
-	float flatDepth = levels.g + TESR_WetWorldLevel.x * (noise * 3 - 1.5 - (1 - saturate(fill * 2 - 1)) * 2) - height;
+	float flatDepth = levels.g + TESR_WetWorldLevel.x * (noise * 3 - 1.7 - (1 - saturate(fill * 2 - 1)) * 2) - height - levels.a * 20 // a: too sloped (mask pass)
+		- (levels.g - height > 6) * 100; // a "ground level" well above the pixel is a roof or wall leaking into the average at its edge
+
+	// debug 6: red = too sloped for a flat puddle, green = at or below the local ground level, blue = depth of a closed hollow
+	if (TESR_WetWorldTint.w > 5.5)
+		return float4(levels.a, saturate(1 + (levels.g - height) / 4), saturate((levels.r - height) / 12), 1);
 	float waterDepth = max(brimDepth, flatDepth);
 	float inMap = all(abs(ortho_pos.xy - 0.5) < 0.49);
 	float valid = inMap * openSky * saturate(fill * 8) * all(abs(levels) < NOGROUND * 0.5) * (waterDepth < 100);

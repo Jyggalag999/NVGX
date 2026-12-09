@@ -8,6 +8,7 @@
 
 #include "includes/Helpers.hlsl"
 #include "includes/Terrain.hlsl"
+#include "includes/ForwardShadow.hlsl"
 
 struct VS_INPUT {
     float4 position : POSITION;
@@ -22,6 +23,7 @@ struct VS_OUTPUT {
     float3 sunDirection : TEXCOORD1;
     float3 lPosition : TEXCOORD2;
     float3 eyePosition : TEXCOORD3;
+    float4 forwardPos : TEXCOORD8;
 };
 
 #ifdef VS
@@ -65,6 +67,8 @@ VS_OUTPUT main(VS_INPUT IN) {
     OUT.lPosition.xyz = posLS.xyz;
     OUT.eyePosition.xyz = EyePosition.xyz;
 
+    OUT.forwardPos = ForwardShadowPosition(OUT.position);
+
     return OUT;
 };
 
@@ -78,10 +82,12 @@ struct PS_INPUT
     float3 sunDirection : TEXCOORD1_centroid;
     float3 lPosition : TEXCOORD2_centroid;
     float3 eyePosition : TEXCOORD3_centroid;
+    float4 forwardPos : TEXCOORD8;
 };
 
 struct PS_OUTPUT {
     float4 color_0 : COLOR0;
+    float4 mark : COLOR1;   // forward shadow mark (Includes/ForwardShadow.hlsl)
 };
 
 #ifdef PS
@@ -126,6 +132,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     float3 eyeDir = normalize(IN.eyePosition.xyz - IN.lPosition.xyz);
     
     float3 lighting = getSunLighting(IN.sunDirection.xyz, PSLightColor.rgb, eyeDir, normal.xyz, AmbientColor.rgb, baseColor, normal.a, LandLODSpec.x);
+    const float sunShare = ForwardSunShare(lighting - getTerrainAmbient(AmbientColor.rgb, baseColor), lighting);
 
     float3 final = lighting;
     final = lerp(final, final * (0.8 * noise + 0.55), saturate(TESR_TerrainExtraData.z)); // Apply noise.
@@ -134,6 +141,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     OUT.color_0.rgb = final;
     OUT.color_0.a = 1;
 
+    OUT.mark = ForwardMark(IN.forwardPos, sunShare);
     return OUT;
 };
 

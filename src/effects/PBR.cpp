@@ -31,6 +31,7 @@ void PBRShaders::UpdateSettings() {
 		MaterialRulesSettings.MetalOn = metalOn;
 		MaterialRough.z = MaterialRulesSettings.Enabled && MaterialRulesSettings.DebugView ? 1.0f : 0.0f;
 	}
+	SkinRoughness = TheSettingManager->Original() ? 0.0f : std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Main", "SkinRoughness"), 0.0f, 1.0f);
 	Settings.Default.Saturation = TheSettingManager->GetSettingF("Shaders.PBR.Main", "Saturation");
 	Settings.Default.Metallicness = TheSettingManager->GetSettingF("Shaders.PBR.Main", "Metallicness");
 	Settings.Default.Roughness = TheSettingManager->GetSettingF("Shaders.PBR.Main", "Roughness");

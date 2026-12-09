@@ -15,7 +15,7 @@ source code, which is not the same as tested in game.
 |---|---|
 | Fallout: New Vegas 1.4.0.525 (the standard Steam/GOG exe, 4GB-patched as usual) | All engine hooks use addresses from this exe |
 | xNVSE | NVGX is an xNVSE plugin. xNVSE also switches the game's keyboard/mouse to shared mode, which the menu relies on for normal mouse input |
-| LOD Flicker Fix | The usual companion for a graphics extender |
+| Vanilla Plus Terrain | NVGX's terrain shaders are made for its terrain passes. Without `VanillaPlusTerrain.dll` NVGX shows a message and closes the game |
 
 Nothing else is needed for the new features. NVGX's release zip brings its own shaders and textures.
 
@@ -27,7 +27,7 @@ Nothing else is needed for the new features. NVGX's release zip brings its own s
 | B42 Optics | Only if you want its picture-in-picture scopes. NVGX recognises the scope render |
 | JohnnyGuitar NVSE's viewmodel near plane | NVGX takes it into account for weapon depth when it is set |
 | Weather mods that bring their own lightning (Nevada Skies and similar) | Set the lightning's `YieldToWeatherMods` to 1 so you don't get both |
-| LOD Flicker Fix | Sunlight through grass replaces only the grass pixel shaders, so the fix should keep working (not yet confirmed in game) |
+| LOD Flicker Fix | Recommended against distant flicker, no longer required. NVGX works with and without its depth change. Sunlight through grass replaces only the grass pixel shaders, so the fix keeps working |
 | DXVK | Never required. Releases offer it as an extra download |
 
 Some features need another NVGX switch. Terrain variation and blending need the Terrain shader. The PBR modes, rain

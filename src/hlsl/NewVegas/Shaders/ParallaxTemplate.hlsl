@@ -106,6 +106,16 @@
 #include "includes/Parallax.hlsl"
 #include "includes/Object.hlsl"
 
+// Forward sun shadows (Includes/ForwardShadow.hlsl): only the passes lit by the sun; those that start the pixel (with
+// the ambient: ADTS and AD) also write the mark for the screen pass.
+#if !defined(NO_LIGHT) && !defined(DIFFUSE) && !defined(POINT)
+    #define FORWARD_SHADOW
+    #include "includes/ForwardShadow.hlsl"
+    #ifndef ONLY_SPECULAR
+        #define FORWARD_MARK
+    #endif
+#endif
+
 struct VS_INPUT
 {
     float4 position : POSITION;
@@ -152,6 +162,9 @@ struct VS_OUTPUT
     float4 shadowUVs : TEXCOORD8;
 #endif
     float4 viewDir : TEXCOORD7;
+#ifdef FORWARD_SHADOW
+    float4 forwardPos : TEXCOORD9;
+#endif
 };
 
 #ifdef VS
@@ -250,6 +263,10 @@ VS_OUTPUT main(VS_INPUT IN)
         OUT.shadowUVs.zw = ((shadowUV.xy - ShadowProjData.xy) / ShadowProjData.w) * float2(1, -1) + float2(0, 1);
     #endif
 
+    #ifdef FORWARD_SHADOW
+        OUT.forwardPos = ForwardShadowPosition(OUT.sPosition);
+    #endif
+
     return OUT;
 };
 
@@ -288,10 +305,16 @@ struct PS_INPUT
     float4 shadowUVs : TEXCOORD8;
 #endif
     float4 viewDir : TEXCOORD7_centroid;
+#ifdef FORWARD_SHADOW
+    float4 forwardPos : TEXCOORD9;
+#endif
 };
 
 struct PS_OUTPUT {
     float4 color : COLOR0;
+#ifdef FORWARD_MARK
+    float4 mark : COLOR1;
+#endif
 };
 
 #ifdef PS
@@ -410,7 +433,8 @@ PS_OUTPUT main(PS_INPUT IN)
     #endif
     
     #ifndef NO_LIGHT
-        shadowMultiplier *= getParallaxShadowMultipler(distance, offsetUV, dx, dy, normalize(IN.lightDir.xyz), HeightMap);
+        const float parallaxShadow = getParallaxShadowMultipler(distance, offsetUV, dx, dy, normalize(IN.lightDir.xyz), HeightMap);
+        shadowMultiplier *= parallaxShadow;
     #endif
     
     // Lighting.
@@ -431,6 +455,19 @@ PS_OUTPUT main(PS_INPUT IN)
                 lighting = getSunLighting(IN.lightDir.xyz, PSLightColor[0].rgb * shadowMultiplier, IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
             else
                 lighting = getVanillaLightingAtt(IN.lightDir.xyz, 1.f, PSLightColor[0].rgb * shadowMultiplier, IN.viewDir.xyz, normal.xyz, baseColor.rgb, normal.a, glossPower);
+            #ifdef FORWARD_MARK
+                // forward sun share: the sun as applied, and the sun before the vanilla projected shadow
+                const float3 sunLit = lighting;
+                #ifdef PROJ_SHADOW
+                    float3 sunRaw;
+                    if (TESR_ParallaxData.y)
+                        sunRaw = getSunLighting(IN.lightDir.xyz, PSLightColor[0].rgb * parallaxShadow, IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+                    else
+                        sunRaw = getVanillaLightingAtt(IN.lightDir.xyz, 1.f, PSLightColor[0].rgb * parallaxShadow, IN.viewDir.xyz, normal.xyz, baseColor.rgb, normal.a, glossPower);
+                #else
+                    const float3 sunRaw = sunLit;
+                #endif
+            #endif
         #elif defined(DIFFUSE)
             // Pointlight vanilla att.
             if (TESR_ParallaxData.y)
@@ -493,6 +530,10 @@ PS_OUTPUT main(PS_INPUT IN)
         #endif
     #endif
     
+    #ifdef FORWARD_MARK
+        const float sunShare = ForwardSunShare(sunRaw, lighting - sunLit + sunRaw);
+    #endif
+    
     // Fog.
     #ifndef NO_FOG
         #ifndef OPT
@@ -514,6 +555,11 @@ PS_OUTPUT main(PS_INPUT IN)
         OUT.color.a = baseColor.a;
     #else
         OUT.color.a = alpha * AmbientColor.a;
+    #endif
+
+    #ifdef FORWARD_MARK
+        OUT.color = ForwardDebugColor(IN.forwardPos, sunShare, OUT.color);
+        OUT.mark = ForwardMark(IN.forwardPos, sunShare);
     #endif
 
     return OUT;

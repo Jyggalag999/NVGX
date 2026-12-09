@@ -13,6 +13,7 @@ float4 TESR_ShadowFormatData; // x: mode, y: format bits per pixels
 float4 TESR_ShadowScreenSpaceData; // x: Enabled, y: blurRadius, z: renderDistance, w: intensity
 float4 TESR_SunAmbient;
 float4 TESR_ShadowFade; // x: sunset attenuation, y: shadows maps active, z: point lights shadows active
+float4 TESR_ShadowForwardData; // y: 1 = TESR_ForwardMarkBuffer is valid this frame (forward sun shadows)
 float4 TESR_ShadowNearCenter; // x,y,z: center (world space), w: radius
 float4 TESR_ShadowMiddleCenter; // x,y,z: center (world space), w: radius
 float4 TESR_ShadowFarCenter; // x,y,z: center (world space), w: radius
@@ -28,6 +29,8 @@ sampler2D TESR_PointShadowBuffer : register(s3)  = sampler_state { ADDRESSU = CL
 sampler2D TESR_NoiseSampler : register(s4) < string ResourceName = "Effects\bluenoise256.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_CloudShadow : register(s5) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 sampler2D TESR_DepthBufferViewModel : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+// forward mark (Shaders/Includes/ForwardShadow.hlsl): r = camera distance of the pixel a forward shader drew (0 = none), g = its sun share
+sampler2D TESR_ForwardMarkBuffer : register(s7) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 
 #define SSS_STEPNUM 5
 
@@ -88,7 +91,9 @@ float4 ScreenCoordToTexCoord(float4 coord){
 	return coord;
 }
 
-float GetLightAmountValue(float4x4 lightTransform, float4 coord, float offsetX, float offsetY, float bias, float bleedReduction) {
+// gx, gy: screen derivatives of the sample position (taken outside any branch, so the lookup can sit in one). The cascades
+// are orthographic, so the atlas derivatives are the same as tex2D's own.
+float GetLightAmountValue(float4x4 lightTransform, float4 coord, float3 gx, float3 gy, float offsetX, float offsetY, float bias, float bleedReduction) {
     float4 LightSpaceCoord = ScreenCoordToTexCoord(mul(coord, lightTransform));
 	
 	// Offset to the correct position in the atlas.
@@ -96,7 +101,10 @@ float GetLightAmountValue(float4x4 lightTransform, float4 coord, float offsetX, 
     LightSpaceCoord.x += offsetX;
     LightSpaceCoord.y += offsetY;
 	
-    float4 shadowBufferValue = tex2D(TESR_ShadowAtlas, LightSpaceCoord.xy);
+    const float2 toAtlas = float2(0.25f, -0.25f);
+    float2 uvx = mul(float4(gx, 0.0f), lightTransform).xy * toAtlas;
+    float2 uvy = mul(float4(gy, 0.0f), lightTransform).xy * toAtlas;
+    float4 shadowBufferValue = tex2Dgrad(TESR_ShadowAtlas, LightSpaceCoord.xy, uvx, uvy);
 	
     float shadow;
 	
@@ -111,24 +119,27 @@ float GetLightAmountValue(float4x4 lightTransform, float4 coord, float offsetX, 
     return shadow;
 }
 
-float GetLightAmount(float4 positionWS, float3 normal)
+// normal-offset sample position for GetLightAmount
+float4 ShadowSamplePosition(float4 positionWS, float3 normal)
 {
-	// Normal offset.
     float NdotL = dot(normal, TESR_SmoothedSunDir.xyz);
     float offsetScale = saturate(1 - NdotL);
     float3 normalOffset = offsetScale * NormalBias * normal;
-    
-    float4 samplePos = float4(positionWS.xyz + normalOffset.xyz, 1.0f);
+    return float4(positionWS.xyz + normalOffset.xyz, 1.0f);
+}
+
+float GetLightAmount(float4 positionWS, float4 samplePos, float3 gx, float3 gy)
+{
 	
     const float bias = Mode == 0.0f ? 0.00001f : 0.01f;
 	
     const float blend = 0.9f;
 	
 	float4 shadows = {
-        GetLightAmountValue(TESR_ShadowCameraToLightTransformNear, samplePos, 0.0, 0.0, bias, 0.1f),
-		GetLightAmountValue(TESR_ShadowCameraToLightTransformMiddle, samplePos, 0.5, 0.0, bias, 0.2f),
-		GetLightAmountValue(TESR_ShadowCameraToLightTransformFar, samplePos, 0.0, 0.5, bias, 0.6f),
-		GetLightAmountValue(TESR_ShadowCameraToLightTransformLod, samplePos, 0.5, 0.5, bias, 0.8f),
+        GetLightAmountValue(TESR_ShadowCameraToLightTransformNear, samplePos, gx, gy, 0.0, 0.0, bias, 0.1f),
+		GetLightAmountValue(TESR_ShadowCameraToLightTransformMiddle, samplePos, gx, gy, 0.5, 0.0, bias, 0.2f),
+		GetLightAmountValue(TESR_ShadowCameraToLightTransformFar, samplePos, gx, gy, 0.0, 0.5, bias, 0.6f),
+		GetLightAmountValue(TESR_ShadowCameraToLightTransformLod, samplePos, gx, gy, 0.5, 0.5, bias, 0.8f),
     };
 	
     float4 distances = {
@@ -269,8 +280,8 @@ float4 Shadow(VSOUT IN) : COLOR0
 	// ReflectionDebug 3: only the raw cloud shadow (no strength, no shadow maps); 4: a black/white world checker of 4 m squares
 	// (not using the map: shows whether this pass reaches the screen at all and whether the positions are world-locked)
 	// ReflectionDebug 5: the normal result with the point light term (g) shown: dark where g is high
-	[branch] if (TESR_CloudsShadow.w > 4.5) return float4(1.0 - saturate(Shadow.g), 0.0, 0.0, 1.0);
-	[branch] if (TESR_CloudsShadow.w > 2.5) {
+	[branch] if (TESR_CloudsShadow.w > 4.5 && TESR_CloudsShadow.w < 5.5) return float4(1.0 - saturate(Shadow.g), 0.0, 0.0, 1.0);
+	[branch] if (TESR_CloudsShadow.w > 2.5 && TESR_CloudsShadow.w < 4.5) {
 		float3 world = (worldPos.xyz + TESR_CameraPosition.xyz);
 		float value = 1.0;
 		if (viewDepth < farZ * 0.9961) {
@@ -287,9 +298,23 @@ float4 Shadow(VSOUT IN) : COLOR0
 	if (!TESR_ShadowFade.y) { Shadow.r *= cloud; return Shadow; } // disable shadow maps if ShadowFade.y == 0 (setting for shadow map disabled)
 
 	// Sample shadows from shadowmaps
-    float3 normal = GetWorldNormal(uv);
+	// forward sun shadows ("sun share"): where the visible surface's mark matches the depth here, its shader said how much
+	// of its light is sunlight (mark.g), and only that share is shadowed. A tree, skin, grass or anything drawn in front
+	// later does not match and is shadowed whole, as before.
+	float sunShare = 1.0f;
+	[branch] if (TESR_ShadowForwardData.y > 0.5f) {
+		float2 mark = tex2Dlod(TESR_ForwardMarkBuffer, float4(uv, 0.0f, 0.0f)).rg;
+		float distance = length(worldPos.xyz);
+		bool matched = mark.r > 0.0f && abs(mark.r - distance) < distance * 0.002f + 2.0f;
+		if (matched) sunShare = saturate(mark.g);
+		[branch] if (TESR_CloudsShadow.w > 5.5) return float4(matched ? sunShare : 0.0f, 0.0f, 0.0f, 1.0f);	// ReflectionDebug 6: the sun share on matched pixels, 0 elsewhere
+	}
 	if (isViewModel(uv)) worldPos.xyz += TESR_SmoothedSunDir.xyz * ViewModelSunOffset; // step out of the player's own body
-	float sunShadows = GetLightAmount(worldPos, normal);
+	float3 normal = GetWorldNormal(uv);
+	float4 samplePos = ShadowSamplePosition(worldPos, normal);
+	float3 gx = ddx(samplePos.xyz);
+	float3 gy = ddy(samplePos.xyz);
+	float sunShadows = 1.0f - sunShare * (1.0f - GetLightAmount(worldPos, samplePos, gx, gy));
 
 	Shadow.r = min(Shadow.r, sunShadows) * cloud; // get the darkest between Screenspace & Sun shadows
 

@@ -133,7 +133,8 @@ float4 Estimate(VSOUT IN) : COLOR0 {
 	float3 normal = OctDecode(Unpack2(center.y));
 	float3 viewVec = normalize(-origin);
 	float3 noise = tex2Dlod(TESR_BlueNoiseSampler, float4(uv / (256.0f * NVR_ALLayout.zw), 0.0f, 0.0f)).xyz;
-	noise.xy = frac(noise.xy + (NVR_ALTemporal.x > 0.0f ? NVR_ALTemporal.z : 0.0f) * float2(0.618034f, 0.754878f));
+	// The noise stays put between frames. Rotating it for the temporal keep made the occlusion boil on a still camera: the
+	// history is clamped to the blurred current frame, so it could not average the rotation out.
 	float2 screenRadius = Radius * float2(TESR_ProjectionTransform[0][0], TESR_ProjectionTransform[1][1]) / (2.0f * origin.z);
 	screenRadius *= min(1.0f, MaxScreenRadius / screenRadius.x);
 	float falloffStart = 0.4f * Radius;

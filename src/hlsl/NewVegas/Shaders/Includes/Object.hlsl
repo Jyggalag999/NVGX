@@ -16,6 +16,7 @@ float4 TESR_ToneMapping : register(c29); // .w = Linearization (gamma exponent o
 
 // Metal and per-texture material rules (ported from NVR Unofficial Optimized p84, GPL). PBR_METAL is defined when
 // [Shaders.PBR.Metal] MetalOn or [Shaders.PBR.MaterialRules] Enabled is on; MATERIAL_RULES with the rules.
+float4 NVR_SkinSurface : register(c196); // x least roughness of this draw when it is character skin, else 0
 #ifdef PBR_METAL
 float4 TESR_PBRMetal     : register(c200); // x strength for textures no rule covers, y grey metal, z colour start, w colour end
 float4 TESR_PBRMetalLook : register(c201); // x bare-metal roughness, y polished roughness, z reflections
@@ -259,9 +260,6 @@ float3 getAmbientLightingPBR(float3 ambient, float3 albedo, float3 normal, float
     const float hemi = saturate(TESR_PBRAmbientData.x);
     const float ext = TESR_PBRAmbientData.w;
     const float ground = 1.0 - hemi;
-    #if PBR_MODE != 1
-    const float lum = luma(ambient);
-    #endif
     
     const float roughness = material.x;
     const float NdotV = max(dot(normal, viewDir), 1e-4);
@@ -278,8 +276,9 @@ float3 getAmbientLightingPBR(float3 ambient, float3 albedo, float3 normal, float
     // Darken-only: sky-facing keeps the vanilla ambient, ground-facing gets (1 - s). Never brighter than vanilla.
     const float3 upColor = ambient;
     #else
-    const float3 skyTint = TESR_SkyColor.rgb / max(luma(TESR_SkyColor.rgb), 1e-3) * lum;
-    const float3 upColor = lerp(ambient, skyTint, 0.5 * ext) * (1.0 + hemi);
+    // No sky-colour tint here either: the old tint (sky colour divided by its luma) blew a dark blue night sky up into
+    // strong blue/purple, so every sky-facing surface turned purple at night (and pale blue by day). Sky-facing gets (1 + s).
+    const float3 upColor = ambient * (1.0 + hemi);
     #endif
     const float3 downColor = ambient * ground;
     float3 result = lerp(downColor, upColor, nUp * 0.5 + 0.5) * (1.0 - fresnel) * albedo * (1.0 - PBRMetalness);

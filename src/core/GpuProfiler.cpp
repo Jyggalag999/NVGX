@@ -1,5 +1,6 @@
 #include "GpuProfiler.h"
 #include <algorithm>
+#include <intrin.h>
 #include "Occlusion/Occlusion.h"
 #include <string>
 #include <unordered_map>
@@ -89,6 +90,20 @@ namespace {
 	LONGLONG	gBenchSettleUntil = 0;
 	std::string	gHw;					// "gpu","resolution","renderer" CSV fields, filled once
 	std::string	gBenchSpot;				// cell/worldspace when the window started
+
+	// Profile CSV (Main.Main.Profiler Csv): one row per number of each report in NVGX.profile.csv, system info once per session.
+	struct CsvLine { std::string section, name, note; double gpu, cpu, value; };	// -1 = empty field
+	std::vector<CsvLine>	gCsvRows;			// rows of the report being built
+	std::vector<std::pair<std::string, std::string>>	gSys;	// system info, filled once
+	bool		gCsvSysDone = false;		// system block written this session
+	UInt32		gReport = 0;				// reports written this session
+	IDirect3DDevice9*	gDev = nullptr;		// for the free-VRAM row
+	UInt32		gHitch[4] = {};				// frames over 33 / 50 / 100 / 250 ms in this window (all frames, loads included)
+	double		gWorstAllMs = 0.0;			// worst frame interval in this window, loads included
+
+	void CsvAdd(const char* Section, const char* Name, double Gpu, double Cpu, double Value = -1.0, const char* Note = "") {
+		gCsvRows.push_back({ Section, Name, Note ? Note : "", Gpu, Cpu, Value });
+	}
 	const char*	gTag = "";
 	constexpr double kSettleSeconds = 3.0;
 	LONGLONG	gRenderStart = 0;
@@ -150,6 +165,8 @@ namespace {
 		gGpuFrameMs = gGpuBusyMs = gNvrMs = gNvrCpuMs = gRenderCpuMs = 0.0;
 		gGpuFrames = gRenderFrames = gResolvedFrames = gDroppedFrames = gCpuFrames = 0;
 		gFrameDt.clear();
+		for (int i = 0; i < 4; i++) gHitch[i] = 0;
+		gWorstAllMs = 0.0;
 		gIntervalStart = Now();
 		for (int i = 0; i < 9; i++) { gWcMs[i] = 0.0; gWcBinds[i] = 0.0; }
 		gWcStamps = gWcSwitches = 0.0;
@@ -303,6 +320,97 @@ namespace {
 		return s;
 	}
 
+	std::string CsvQ(const std::string& s) {	// quoted CSV field
+		std::string o = "\"";
+		for (char c : s) { if (c == '"') o += '"'; if (c != '\r' && c != '\n') o += c; }
+		return o + "\"";
+	}
+
+	void FillSys(IDirect3DDevice9* Device) {
+		char b[256];
+		IDirect3D9* d3d = nullptr;
+		if (SUCCEEDED(Device->GetDirect3D(&d3d)) && d3d) {
+			D3DADAPTER_IDENTIFIER9 id;
+			if (SUCCEEDED(d3d->GetAdapterIdentifier(0, 0, &id))) {
+				gSys.push_back({ "gpu", id.Description });
+				snprintf(b, sizeof(b), "%u.%u.%u.%u (vendor %04X device %04X)", HIWORD(id.DriverVersion.HighPart), LOWORD(id.DriverVersion.HighPart),
+					HIWORD(id.DriverVersion.LowPart), LOWORD(id.DriverVersion.LowPart), id.VendorId, id.DeviceId);
+				gSys.push_back({ "gpu_driver", b });
+			}
+			d3d->Release();
+		}
+		IDirect3DSwapChain9* sc = nullptr;
+		if (SUCCEEDED(Device->GetSwapChain(0, &sc)) && sc) {
+			D3DPRESENT_PARAMETERS pp = {};
+			if (SUCCEEDED(sc->GetPresentParameters(&pp))) {
+				snprintf(b, sizeof(b), "%ux%u, %s, refresh %u Hz, vsync %s, MSAA %u", pp.BackBufferWidth, pp.BackBufferHeight, pp.Windowed ? "windowed" : "fullscreen",
+					pp.FullScreen_RefreshRateInHz, pp.PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE ? "off" : "on", (UInt32)pp.MultiSampleType);
+				gSys.push_back({ "display", b });
+			}
+			sc->Release();
+		}
+		char path[MAX_PATH] = {};
+		if (HMODULE m = GetModuleHandleA("d3d9.dll")) GetModuleFileNameA(m, path, MAX_PATH);
+		gSys.push_back({ "d3d9_dll", path });
+		{ std::string p = path; for (char& ch : p) ch = (char)tolower((unsigned char)ch);
+		  if (!p.empty() && p.find("\\windows\\") == std::string::npos) gSys.push_back({ "note", "d3d9.dll is a wrapper (DXVK or similar): gpu_driver is the wrapper's fake version, not the real driver" }); }
+		snprintf(b, sizeof(b), "%u", Device->GetAvailableTextureMem() / (1024 * 1024));
+		gSys.push_back({ "vram_free_at_start_mb", b });
+		int r[4] = {}; char brand[49] = {};
+		__cpuid(r, 0x80000000);
+		if ((unsigned)r[0] >= 0x80000004) { for (int i = 0; i < 3; i++) { __cpuid(r, 0x80000002 + i); memcpy(brand + i * 16, r, 16); } }
+		std::string cpu = brand; while (!cpu.empty() && cpu.front() == ' ') cpu.erase(cpu.begin()); while (!cpu.empty() && cpu.back() == ' ') cpu.pop_back();
+		gSys.push_back({ "cpu", cpu.empty() ? "?" : cpu });
+		SYSTEM_INFO si; GetNativeSystemInfo(&si);
+		snprintf(b, sizeof(b), "%u", si.dwNumberOfProcessors);
+		gSys.push_back({ "cpu_threads", b });
+		MEMORYSTATUSEX ms = { sizeof(ms) };
+		if (GlobalMemoryStatusEx(&ms)) {
+			snprintf(b, sizeof(b), "%.1f GB total, %.1f GB free", ms.ullTotalPhys / 1073741824.0, ms.ullAvailPhys / 1073741824.0);
+			gSys.push_back({ "ram", b });
+			snprintf(b, sizeof(b), "%.0f MB (about 4096 = 4GB patch active, about 2048 = not)", ms.ullTotalVirtual / 1048576.0);
+			gSys.push_back({ "game_address_space", b });
+		}
+		typedef LONG(WINAPI* RtlGetVersionFn)(OSVERSIONINFOW*);
+		if (HMODULE nt = GetModuleHandleA("ntdll.dll")) {
+			if (auto fn = (RtlGetVersionFn)GetProcAddress(nt, "RtlGetVersion")) {
+				OSVERSIONINFOW v = { sizeof(v) };
+				if (fn(&v) == 0) { snprintf(b, sizeof(b), "Windows %u.%u build %u", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber); gSys.push_back({ "os", b }); }
+			}
+		}
+		gSys.push_back({ "nvgx_build", "NVGX " __DATE__ " " __TIME__
+#ifdef NVGX_PROFILE_BUILD
+			" (profiling build)"
+#endif
+		});
+		gSys.push_back({ "performance_preset", TheSettingManager && TheSettingManager->GetSettingI("Main.Main.Performance", "PerformancePreset") ? "on" : "off" });
+	}
+
+	// Appends the rows collected by the report (plus the system block on the first report of the session) to NVGX.profile.csv.
+	void CsvWrite() {
+		FILE* f = fopen("NVGX.profile.csv", "ab");
+		if (!f) { gCsvRows.clear(); return; }
+		fseek(f, 0, SEEK_END);
+		if (ftell(f) == 0) fputs("time,report,spot,section,name,gpu_ms,cpu_ms,value,note\r\n", f);
+		SYSTEMTIME t; GetLocalTime(&t);
+		char ts[32]; snprintf(ts, sizeof(ts), "%04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+		const std::string spot = CsvQ(Spot());
+		if (!gCsvSysDone) {
+			gCsvSysDone = true;
+			for (const auto& s : gSys) fprintf(f, "%s,0,%s,system,%s,,,,%s\r\n", ts, spot.c_str(), s.first.c_str(), CsvQ(s.second).c_str());
+		}
+		gReport++;
+		for (const auto& r : gCsvRows) {
+			char g[32] = "", c[32] = "", v[32] = "";
+			if (r.gpu >= 0.0) snprintf(g, sizeof(g), "%.3f", r.gpu);
+			if (r.cpu >= 0.0) snprintf(c, sizeof(c), "%.3f", r.cpu);
+			if (r.value >= 0.0) snprintf(v, sizeof(v), "%.3f", r.value);
+			fprintf(f, "%s,%u,%s,%s,%s,%s,%s,%s,%s\r\n", ts, gReport, spot.c_str(), r.section.c_str(), CsvQ(r.name).c_str(), g, c, v, CsvQ(r.note).c_str());
+		}
+		fclose(f);
+		gCsvRows.clear();
+	}
+
 	void LogStats(double aSeconds, bool aCsv = false) {
 		if (!gResolvedFrames) return;
 		const double frames = double(gResolvedFrames);
@@ -318,6 +426,15 @@ namespace {
 
 		Logger::Log("[GPU]%s %.1f s, %.1f FPS (%.2f ms per frame). %u frames measured, %u skipped.",
 			gTag, aSeconds, fps, fps > 0.0 ? 1000.0 / fps : 0.0, gResolvedFrames, gDroppedFrames);
+		gCsvRows.clear();
+		CsvAdd("summary", "fps", -1, -1, fps);
+		CsvAdd("summary", "frame_ms_avg", -1, fps > 0.0 ? 1000.0 / fps : 0.0);
+		CsvAdd("summary", "seconds", -1, -1, aSeconds);
+		CsvAdd("hitch", "frames_over_33ms", -1, -1, gHitch[0], "under 30 FPS for that frame; loading screens included");
+		CsvAdd("hitch", "frames_over_50ms", -1, -1, gHitch[1]);
+		CsvAdd("hitch", "frames_over_100ms", -1, -1, gHitch[2], "visible stutter");
+		CsvAdd("hitch", "frames_over_250ms", -1, -1, gHitch[3], "freezes or loading; left out of the averages");
+		CsvAdd("hitch", "worst_frame_ms_incl_loads", -1, gWorstAllMs);
 		if (gFrameDt.size() >= 20) {
 			std::vector<float> d = gFrameDt;
 			std::sort(d.begin(), d.end());
@@ -326,6 +443,10 @@ namespace {
 			for (size_t i = n - k; i < n; i++) tail += d[i];
 			Logger::Log("[GPU]   Frame times: p50 %.2f ms, p99 %.2f ms, worst %.2f ms; 1%% low %.1f FPS (mean of the slowest %u frames of %u).",
 				d[n / 2], d[(size_t)(n * 0.99) < n ? (size_t)(n * 0.99) : n - 1], d[n - 1], tail > 0.0 ? 1000.0 * k / tail : 0.0, (unsigned)k, (unsigned)n);
+			CsvAdd("summary", "frame_ms_p50", -1, d[n / 2]);
+			CsvAdd("summary", "frame_ms_p99", -1, d[(size_t)(n * 0.99) < n ? (size_t)(n * 0.99) : n - 1]);
+			CsvAdd("summary", "frame_ms_worst", -1, d[n - 1], -1, "frames under 250 ms only");
+			CsvAdd("summary", "fps_1pct_low", -1, -1, tail > 0.0 ? 1000.0 * k / tail : 0.0);
 		}
 		// The world render (everything but NVR's passes) is CPU-bound when the GPU finishes it no later than the CPU
 		// finishes sending it: the GPU is drawing as fast as the draw calls arrive. NVR's passes run after it, on the
@@ -347,6 +468,19 @@ namespace {
 		else
 			verdict = "Mixed. The world render waits on the GPU, but the GPU still idles at the end of the frame";
 		Logger::Log("[GPU]   Verdict: %s. GPU headroom %.2f ms per frame.", verdict, gpuIdle);
+		CsvAdd("summary", "verdict", -1, -1, gpuIdle, idleShare < 0.05 ? "GPU-bound" : worldCpuBound ? "CPU-bound" : "Mixed");
+		CsvAdd("summary", "world_render", worldGpu, worldCpu, -1, worldCpuBound ? "CPU-bound (draw calls)" : "GPU-bound");
+		CsvAdd("summary", "nvgx_passes", nvr, nvrCpu);
+		CsvAdd("summary", "game_logic_hud_present", -1, fps > 0.0 && 1000.0 / fps > renderCpu ? 1000.0 / fps - renderCpu : 0.0);
+		CsvAdd("summary", "gpu_frame", gpuBusy, -1, gpuIdle, "gpu_ms = busy, value = idle ms");
+		{
+			MEMORYSTATUSEX ms = { sizeof(ms) };
+			if (GlobalMemoryStatusEx(&ms)) {
+				CsvAdd("memory", "game_address_space_used_mb", -1, -1, (ms.ullTotalVirtual - ms.ullAvailVirtual) / 1048576.0, "near the total = out-of-memory risk");
+				CsvAdd("memory", "system_ram_free_mb", -1, -1, ms.ullAvailPhys / 1048576.0);
+			}
+			if (gDev) CsvAdd("memory", "vram_free_mb", -1, -1, gDev->GetAvailableTextureMem() / 1048576.0, "driver estimate; capped near 4 GB or less for this 32-bit game, so only falls matter");
+		}
 
 		if (WcSetting() && !gWcFrames) Logger::Log("[GPU] World breakdown debug: begin %u, bind %u, end %u, resolved %u, read failed %u, last stamps %u", gDbg[0], gDbg[1], gDbg[2], gDbg[3], gDbg[4], gDbg[5]);
 		if (gWcFrames) {
@@ -361,6 +495,7 @@ namespace {
 				const double v = gWcMs[i] / wf;
 				tagged += v;
 				Logger::Log("[GPU]     %-30s %7.2f %5.0f%%  %7.0f", kNames[i], v, v * pct, gWcBinds[i] / wf);
+				CsvAdd("world", kNames[i], v, -1, gWcBinds[i] / wf, "value = binds per frame");
 			}
 			double untagged = gWcMs[GpuProfiler::WC_Other] / wf - gWcNvrIn / wf;
 			if (untagged < 0.0) untagged = 0.0;
@@ -414,6 +549,9 @@ namespace {
 			Logger::Log("[GPU]     %-30s %7.2f %5.0f%%  (end of the first world scene -> last NVR pass; raw %.2f ms minus NVR passes %.2f ms; holds the rest of the game's render, first-person, depth resolves)",
 				"After world scene", after, after * pct, gWcAfterMs / wf, gWcNvrAfter / wf);
 			Logger::Log("[GPU]     NVR passes inside the scene window: %.2f ms (taken out of the untagged line).", gWcNvrIn / wf);
+			CsvAdd("world", kNames[GpuProfiler::WC_Other], untagged, -1, gWcBinds[GpuProfiler::WC_Other] / wf, "value = binds per frame");
+			CsvAdd("world", "Before world scene", before, -1, -1, "shadow maps not included (see pass rows)");
+			CsvAdd("world", "After world scene", after, -1, -1, "first person, depth resolves, rest of the game render");
 			const double sum = tagged + untagged + before + after;
 			Logger::Log("[GPU]     Sum %.2f ms of World render %.2f ms (%.0f%%). Category switches per frame: %.0f (timestamps issued: %.0f)%s",
 				sum, worldGpu, sum * pct, gWcSwitches / wf, gWcStamps / wf, gWcCapHit ? " [stamp cap hit]" : "");
@@ -426,16 +564,18 @@ namespace {
 			const double avg = r.second.totalMs / frames;	// per measured frame, so passes that run rarely rank lower
 			Logger::Log("[GPU]   %-28s %9.3f %9.3f %6.1f%% %9.3f %7.0f%%", r.first.c_str(), avg, r.second.maxMs,
 				gpuBusy > 0.0 ? avg * 100.0 / gpuBusy : 0.0, r.second.cpuMs / cpuFrames, r.second.frames * 100.0 / frames);
+			char note[48]; snprintf(note, sizeof(note), "value = %% of frames; GPU max %.3f ms", r.second.maxMs);
+			CsvAdd("pass", r.first.c_str(), avg, r.second.cpuMs / cpuFrames, r.second.frames * 100.0 / frames, note);
 		}
 		if (!gCpuOnly.empty() || !gCounts.empty()) {
 			std::vector<std::pair<std::string, double>> cpu(gCpuOnly.begin(), gCpuOnly.end());
 			std::sort(cpu.begin(), cpu.end());
 			Logger::Log("[GPU]   CPU-only timings (avg per frame, all frames):");
-			for (const auto& r : cpu) Logger::Log("[GPU]   %-28s %9.3f ms", r.first.c_str(), r.second / cpuFrames);
+			for (const auto& r : cpu) { Logger::Log("[GPU]   %-28s %9.3f ms", r.first.c_str(), r.second / cpuFrames); CsvAdd("cpu", r.first.c_str(), -1, r.second / cpuFrames); }
 			std::vector<std::pair<std::string, double>> cnt(gCounts.begin(), gCounts.end());
 			std::sort(cnt.begin(), cnt.end());
 			Logger::Log("[GPU]   Counts (avg per frame, all frames):");
-			for (const auto& r : cnt) Logger::Log("[GPU]   %-28s %9.1f", r.first.c_str(), r.second / cpuFrames);
+			for (const auto& r : cnt) { Logger::Log("[GPU]   %-28s %9.1f", r.first.c_str(), r.second / cpuFrames); CsvAdd("count", r.first.c_str(), -1, -1, r.second / cpuFrames, "per frame"); }
 		}
 
 		if (aCsv) {
@@ -463,6 +603,8 @@ namespace {
 				fclose(f);
 			}
 		}
+		if (TheSettingManager && TheSettingManager->SettingsMain.Profiler.Csv) CsvWrite();
+		else gCsvRows.clear();
 	}
 }
 
@@ -599,6 +741,7 @@ namespace GpuProfiler {
 	}
 
 	void Release() {
+		gDev = nullptr;
 		for (Frame& f : gFrames) {
 			SafeRelease(f.disjoint); SafeRelease(f.freq); SafeRelease(f.start); SafeRelease(f.work); SafeRelease(f.stop);
 			for (IDirect3DQuery9*& q : f.wc) SafeRelease(q);
@@ -699,7 +842,13 @@ namespace GpuProfiler {
 			gRenderStart = 0;
 		}
 		gCpuFrames++;
-		{ const LONGLONG t = Now(); if (gLastFrameEnd) { const double dt = QpcMs(t - gLastFrameEnd); if (dt < kMaxFrameMs && gFrameDt.size() < 20000) gFrameDt.push_back((float)dt); } gLastFrameEnd = t; }
+		{ const LONGLONG t = Now(); if (gLastFrameEnd) { const double dt = QpcMs(t - gLastFrameEnd);
+			if (dt > 33.4) gHitch[0]++;
+			if (dt > 50.0) gHitch[1]++;
+			if (dt > 100.0) gHitch[2]++;
+			if (dt > 250.0) gHitch[3]++;
+			if (dt > gWorstAllMs) gWorstAllMs = dt;
+			if (dt < kMaxFrameMs && gFrameDt.size() < 20000) gFrameDt.push_back((float)dt); } gLastFrameEnd = t; }
 
 		gCurrent = (gCurrent + 1) % kFrames;
 		Frame& f = gFrames[gCurrent];
@@ -723,6 +872,8 @@ namespace GpuProfiler {
 		f.open = true;
 
 		if (gHw.empty()) FillHw(Device);
+		gDev = Device;
+		if (gSys.empty() && TheSettingManager->SettingsMain.Profiler.Csv) FillSys(Device);
 		const auto& prof = TheSettingManager->SettingsMain.Profiler;
 		const bool bench = prof.AutoBenchmark;
 		if (bench && !gBenchActive) {

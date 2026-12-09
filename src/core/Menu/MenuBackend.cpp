@@ -174,6 +174,10 @@ bool MenuBackend::BeginFrame(bool menuOpen) {
 
 	ImGui_ImplDX9_NewFrame();
 	ImGui_ImplWin32_NewFrame();
+	// Size the screen from the back buffer the menu draws into, not the window. Under Wine/Proton the window's client
+	// rect can come back 0 pixels tall mid-session, and ImGui then draws nothing while the menu stays open.
+	if (TheRenderManager && TheRenderManager->width > 0 && TheRenderManager->height > 0)
+		io.DisplaySize = ImVec2((float)TheRenderManager->width, (float)TheRenderManager->height);
 	if (menuOpen) MenuInput::FeedInput(); // after the backend's GetCursorPos fallback, so the menu's cursor wins
 	ImGui::NewFrame();
 	return true;

@@ -40,6 +40,8 @@ DROPS = [
     ("_Shaders.Sandstorm.Main.TreeWind", "p84's storm wind on trees is not in NVGX"),
     ("_Shaders.Sandstorm.Main.ThroughBlended", "p84's see-through blended depth is not in NVGX"),
     ("_Shaders.Sandstorm.Main.CharactersKeepDepth", "p84's see-through blended depth is not in NVGX"),
+    ("_Shaders.BloodLens.Main.Time", "replaced by Duration in NVGX 3.5, in seconds (NVR counted frames); the old number is not copied"),
+    ("_Main.Main.Performance.BatchBoneUploads", "removed in NVGX 3.4: it broke first-person arm animations and gained nothing"),
     ("_Main.Menu.Keys.*", "key of NVR's old text menu; NVGX has a new menu"),
     ("_Main.Menu.Style.*", "style of NVR's old text menu; NVGX has a new menu"),
     ("_Main.Main.Locations.Enabled", "Locations is always on (it steps aside only for Cartographer.esp)"),

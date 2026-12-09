@@ -6,6 +6,70 @@
 /*
 * The Config Class holds, accesses and maintains the current instance of config document and its keys.
 */
+namespace {
+	struct PresetSummary { unsigned used = 0, unused = 0, wrongType = 0, wholeNumbers = 0; };
+
+	// Compares the user's file with the defaults, key by key, for the one-line report in the log.
+	template <class Value> void CompareTables(const Value& user, const Value* defaults, const std::string& path, PresetSummary& out) {
+		for (const auto& [key, value] : user.as_table()) {
+			const std::string name = path.empty() ? key : path + "." + key;
+			const Value* known = NULL;
+			if (defaults && defaults->is_table()) {
+				auto it = defaults->as_table().find(key);
+				if (it != defaults->as_table().end()) known = &it->second;
+			}
+			if (value.is_table()) { CompareTables(value, known, name, out); continue; }
+			if (!known) {
+				if (++out.unused <= 20) Logger::Log("preset: %s is not a setting of this version, ignored", name.c_str());
+			}
+			else if (known->type() == value.type()) out.used++;
+			else if (known->is_floating() && value.is_integer()) { out.used++; out.wholeNumbers++; }
+			else if (known->is_integer() && value.is_boolean()) out.used++;
+			else if (known->is_integer() && value.is_floating() && value.as_floating() == (double)(toml::integer)value.as_floating()) { out.used++; out.wholeNumbers++; }
+			else {
+				out.wrongType++;
+				Logger::Log("preset: %s has the wrong type, the default is used", name.c_str());
+			}
+		}
+	}
+
+	template <class Value> void LogPresetSummary(const Value& user, const Value& defaults) {
+		if (!user.is_table()) return;
+		PresetSummary s;
+		CompareTables(user, &defaults, "", s);
+		Logger::Log("preset: %u settings read, %u not used by this version, %u wrong type, %u numbers converted (1 <-> 1.0)",
+			s.used, s.unused, s.wrongType, s.wholeNumbers);
+	}
+}
+
+// Drops the keys a read copied from the defaults and nobody changed since. A key the menu touched stays: that is a choice.
+void SettingManager::Configuration::StripDefaults(tomlValue& Out) {
+	for (const auto& [id, filled] : DefaultFilled) {
+		const std::string& path = id.first;
+		if (MenuWritten.count(path.substr(1) + "|" + id.second)) continue;
+		tomlValue* table = Locations::TomlTable(Out, path);
+		if (!table || !table->is_table() || !table->contains(id.second)) continue;
+		if (table->at(id.second) == filled) table->as_table().erase(id.second);
+	}
+	// tables that are empty now and were not in the user's file
+	std::function<void(tomlValue&, const tomlValue*)> prune = [&](tomlValue& table, const tomlValue* mine) {
+		auto& entries = table.as_table();
+		for (auto it = entries.begin(); it != entries.end();) {
+			const tomlValue* child = NULL;
+			if (mine && mine->is_table()) {
+				auto found = mine->as_table().find(it->first);
+				if (found != mine->as_table().end()) child = &found->second;
+			}
+			if (it->second.is_table()) {
+				prune(it->second, child);
+				if (it->second.as_table().empty() && !child) { it = entries.erase(it); continue; }
+			}
+			++it;
+		}
+	};
+	if (Out.is_table()) prune(Out, &UserSnapshot);
+}
+
 void SettingManager::Configuration::Init() {
 
 	ValueCache.clear();
@@ -60,6 +124,8 @@ void SettingManager::Configuration::Init() {
 
 	UserSnapshot = TomlConfig;
 	MenuWritten.clear();
+	DefaultFilled.clear();
+	LogPresetSummary(UserSnapshot, DefaultConfig);
 	configLoaded = true;
 	Logger::Log("Loading configs finished");
 }
@@ -118,6 +184,7 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 	strcat(path, Section);
 	
 	bool fromDefault = false;
+	bool missing = false;	// the user's file has no such key (as opposed to one of the wrong type)
 
 	StringList keys;
 	SplitString(path, ".", &keys);
@@ -142,10 +209,12 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 			else {
 				Logger::Log("Setting %s.%s not found in user config, getting from defaults", Section, Key);
 				fromDefault = true;
+				missing = true;
 			}
 		}
 		else {
 			fromDefault = true;
+			missing = true;
 		}
 
 		// first comment of the value, if any
@@ -154,6 +223,7 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 		// base type on defaults
 		if (defaultSetting.is_integer()) {
 			if (setting.is_boolean()) setting = (toml::integer)(setting.as_boolean() ? 1 : 0); // old configs wrote true/false for settings that became integers
+			if (setting.is_floating() && setting.as_floating() == (double)(toml::integer)setting.as_floating()) setting = (toml::integer)setting.as_floating();
 			if (!setting.is_integer()) {
 				Logger::Log("Setting %s.%s has wrong type in user config: Should be an int.", Section, Key);
 				setting = defaultSetting;
@@ -164,6 +234,7 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 			value = toml::format(setting);
 		}
 		else if (defaultSetting.is_floating()) {
+			if (setting.is_integer()) setting = (double)setting.as_integer(); // "1" written for "1.0": the author's value counts
 			if (!setting.is_floating()) {
 				Logger::Log("Setting %s.%s has wrong type in user config: Should be a float.", Section, Key);
 				setting = defaultSetting;
@@ -224,7 +295,13 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 	//Logger::Log("FillNode %s.%s value: %s (from defaults? %i)", path, Key, value.c_str(), fromDefault);
 
 	// write the value in case it was obtained from defaults
-	if (fromDefault) SetValue(Node);
+	if (fromDefault) {
+		SetValue(Node);
+		if (missing) {
+			const tomlValue* stored = FindKeyIn(this, &TomlConfig, path, Key);
+			if (stored) DefaultFilled[{ path, Key }] = *stored;
+		}
+	}
 
 	// Performance preset overlay (read only, after the write above so the preset's default never reaches TomlConfig)
 	tomlValue presetValue;
@@ -788,6 +865,19 @@ void SettingManager::LoadSettings() {
 	SettingsMain.Profiler.CellChangeTiming = GetSettingI("Main.Main.Profiler", "CellChangeTiming");
 	SettingsMain.Profiler.WorldBreakdown = GetSettingI("Main.Main.Profiler", "WorldBreakdown");
 	SettingsMain.Profiler.StartupLog = GetSettingI("Main.Main.Profiler", "StartupLog");
+	SettingsMain.Profiler.MemoryLog = GetSettingI("Main.Main.Profiler", "MemoryLog");
+	SettingsMain.Profiler.MemoryLogSeconds = GetSettingF("Main.Main.Profiler", "MemoryLogSeconds");
+	SettingsMain.Profiler.Csv = GetSettingI("Main.Main.Profiler", "Csv");
+#ifdef NVGX_PROFILE_BUILD
+	// Profiling build for one player's machine: measure everything with no toml edits (old tomls may hold Enabled = false).
+	SettingsMain.Profiler.Enabled = true;
+	SettingsMain.Profiler.Csv = true;
+	SettingsMain.Profiler.WorldBreakdown = true;
+	SettingsMain.Profiler.CellChangeTiming = true;
+	SettingsMain.Profiler.StartupLog = true;
+	SettingsMain.Profiler.AutoBenchmark = false;
+	if (SettingsMain.Profiler.IntervalSeconds < 5.0f) SettingsMain.Profiler.IntervalSeconds = 10.0f;
+#endif
 
 	SettingsMain.Develop.DebugMode = GetSettingI("Main.Develop.Main", "DebugMode");
 	SettingsMain.Develop.TraceShaders = GetSettingI("Main.Develop.Main", "TraceShaders");
@@ -924,6 +1014,7 @@ bool SettingManager::SaveSettings() {
 		catch (const std::exception& e) { Logger::Log("save: could not re-read the toml (%s), using it as it was loaded", e.what()); }
 		TheLocationManager->PrepareToml(out, disk);
 	}
+	Config.StripDefaults(out);
 
 	std::ofstream ConfigurationFile(Filename, std::ios::trunc | std::ios::binary);
 

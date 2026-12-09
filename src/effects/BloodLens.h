@@ -10,12 +10,17 @@ public:
 	struct BloodLensStruct {
 		D3DXVECTOR4		Params;
 		D3DXVECTOR4		BloodColor;
-		D3DXVECTOR4		Time;
 		float			Percent;
 	};
 	BloodLensStruct	Constants;
 
-	float effectTime;
+	float	duration = 8.0f;	// seconds
+	int		minDamage = 2;		// health lost in one frame that counts as a hit
+	float	intensity = 0.0f;
+	float	elapsed = 0.0f;
+	float	lastHours = 0.0f;
+	double	lastTime = -1.0;
+	int		lastHealth = 0;
 
 	void	UpdateConstants();
 	void	RegisterConstants();

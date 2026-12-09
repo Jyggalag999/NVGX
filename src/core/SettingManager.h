@@ -232,6 +232,9 @@ struct SettingsMainStruct {
 		bool	CellChangeTiming;	// log a [CellChange] line with frame times and settings work for 300 frames after each location change
 		bool	WorldBreakdown;		// per-category GPU time of the world render in the [GPU] report (needs Enabled)
 		bool	StartupLog;			// [Startup] stage lines + loaded DLL list in NVGX.log
+		bool	MemoryLog;			// [Mem] address space / NVGX heap lines in NVGX.log
+		float	MemoryLogSeconds;	// seconds between two timed [Mem] lines (0 = only marks and cell changes)
+		bool	Csv;				// append each report to NVGX.profile.csv (one row per number) plus a system-info block per session
 	};
 
 	struct DevelopStruct {
@@ -382,6 +385,10 @@ public:
 		tomlValue		DefaultConfig;
 		std::set<std::string> MenuWritten;	// "Section|Key" the menu switched at runtime: counts as a user key until the file is read again (HasUserKey)
 		tomlValue		UserSnapshot;	// the user's toml as loaded (reading a default writes it into TomlConfig, so TomlConfig can't say what the user set)
+		// Keys the user's file did not have, with the default that was copied into TomlConfig. A save leaves out the ones
+		// nobody changed, so a later retune of a default still reaches the user. {"_Section.Path", "Key"} -> value.
+		std::map<std::pair<std::string, std::string>, tomlValue> DefaultFilled;
+		void			StripDefaults(tomlValue& Out);	// removes those keys (and the tables left empty) from a copy about to be saved
 		// Read cache for GetValue. Cleared whenever TomlConfig/DefaultConfig change (Init, SetValue).
 		// All callers are on the game/render main thread, so no locking.
 		std::unordered_map<std::string, std::pair<bool, std::string>> ValueCache; // "Section\x1fKey" -> (found, Node.Value)

@@ -3,6 +3,32 @@
 
 NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.
 
+<a id="350-2026-12-08"></a>
+## 3.5.0 (2026-12-09)
+
+The new effects are off by default. Mesh edge blending and terrain blending work, but both are still fairly buggy, so use them with care.
+
+- New: mesh edge blending (Shaders > MeshBlend, off by default). It softens the hard line where two meshes cut into each other, like a rock sunk into the ground. `Strength` goes up to 4, and above 1 the blended band also gets wider. Leaves, grass and water are left alone.
+- New: forward shadows (Shaders > ShadowsExteriors, `ForwardShadows`, off by default). NVGX's own object, land and parallax shaders tell the shadow pass how much of each pixel's light comes from the sun, so sun shadows only dim the sunlight and lamps, fires and glowing things stay lit inside them. Trees, grass, skin and the weapon are shadowed as before.
+- New: memory log (`MemoryLog`, on by default). NVGX.log gets `[Mem]` lines with how much of the 4 GB a 32-bit game can use is taken, the largest free block left and how much NVGX itself holds. They're written at startup, on every cell change, every `MemoryLogSeconds` (60) and when memory runs low. If the game runs out of memory, send NVGX.log with the crash report.
+- New: the profiler can also write `NVGX.profile.csv` (`Csv`, off by default) with one row per number and your GPU, CPU, RAM and resolution at the top of each session. It opens in Excel. The profiler has to be on.
+- Fixed: the blood splash on the screen (BloodLens, off by default) never appeared in New Vegas. It now shows when a hit takes at least `MinDamage` health (2), with a `Chance` of 60%. A hard fall counts too. How long it lasts is now `Duration`, in seconds, and replaces `Time`. The splash has a new look: every hit is different, with pooled and thin blood, spray and runs.
+- Checked in game: blood on your weapon and hands now shows from real hits, and blood in snow and puddles (hits on bodies too) works with its smoother look. Both were marked unconfirmed since 3.1. They stay off by default.
+- Checked in game: the skin shader, deep snow trails (still subtle), forward shadows at lamp-lit walls, the menu under Proton/Wine, the preset saving changes, and starting without LOD Flicker Fix. The sandstorm look is no longer marked as being reworked.
+- Checked in game: mesh edge blending, the new rain puddles (they look much better), the Ambient Light flicker fix, the memory log and the purple surfaces at night in PBR mode 0.
+- Known issue: terrain blending and mesh edge blending are fairly buggy. Both are off by default. Turn them on with care, and turn them off again if something looks wrong.
+- Known issue: with sand piling up on, how much sand coats walls and windows can change as you turn the camera.
+- LOD Flicker Fix is no longer required: NVGX no longer closes the game when it is missing. It is still recommended. The requirements page now lists Vanilla Plus Terrain, which NVGX has always needed.
+- Fixed: with Ambient Light's `Temporal` on, the occlusion flickered around lamps.
+- Changed: Ambient Light's `Temporal` is now off by default, because it could make the shading shimmer.
+- Fixed: skin could look wet or plastic with PBR on. Actor skin now stays matte. `[Shaders.PBR.Main] SkinRoughness` sets how matte (default 0.8, 0 turns it off).
+- Fixed: surfaces turned purple at night in PBR mode 0. The ambient light no longer picks up the sky colour.
+- Fixed: on Linux (Proton/Wine), the menu could stop showing after a few opens while the camera stayed locked. Wine sometimes reports the game window as 0 pixels tall, and the menu took its size from the window. It now uses the game's render size.
+- Rain puddles on flat ground now fill from the level of the ground around them, stay off slopes, and no longer leave a line of water along roof edges.
+- Saving settings no longer copies untouched defaults into your settings file, so when a later NVGX version retunes a default, you get the new value. A `1` where a decimal number is expected (`1.0`) now works; before, NVGX ignored that line. The log also gets a short summary of the preset it loaded.
+- Docs: a guide for the preset converter ([docs/PRESET_CONVERTER.md](docs/PRESET_CONVERTER.md)) and a user guide section listing every shadow and ambient occlusion effect.
+- Preset converter: knows the 3.5.0 settings. A preset's old blood splash `Time` is turned into a comment with the reason, because NVR counted it in frames and the new `Duration` is in seconds. "New in NVGX" now lists mesh edge blending and forward shadows, and no longer marks the skin shader, blood on weapons and hands, blood in snow and puddles, or deep snow trails as still being tested.
+
 <a id="342-2026-12-07"></a>
 ## 3.4.2 (2026-12-07)
 

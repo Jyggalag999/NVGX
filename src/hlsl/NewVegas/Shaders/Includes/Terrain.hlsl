@@ -135,6 +135,11 @@ float3 getPointLightLighting(float3 lightDir, float att, float3 lightColor, floa
     }
 }
 
+// the ambient part of getSunLighting's result (forward sun share: the rest is the sun)
+float3 getTerrainAmbient(float3 AmbientColor, float3 albedo) {
+    return AmbientColor * TESR_TerrainData.w * lerp(luma(albedo), albedo, TESR_TerrainExtraData.y);
+}
+
 float3 getSunLighting(float3 lightDir, float3 sunColor, float3 eyeDir, float3 normal, float3 AmbientColor, float3 albedo, float gloss = 0.0, float glossPower = 0.0, float metallicness = 1.0, float parallaxMultiplier = 1.0) {
     float3 lightColor = sunColor * TESR_TerrainData.z * parallaxMultiplier;
     float3 ambientColor = AmbientColor * TESR_TerrainData.w;

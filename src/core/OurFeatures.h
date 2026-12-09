@@ -17,7 +17,7 @@ namespace OurFeatures {
 		// Look
 		SkyTint, SkyPhysical, SkyDither, LutSlots, BloomLook, HueSafeClip, FogModern, FogAliases, PresetSkyColors,
 		// Effects
-		AmbientLight, VolumetricLight, HeatHaze, Clouds, Sandstorm, Lightning, StormSounds, SnowSteps, BloodStains, HandBlood, ActorWetness, Skin, GrassLighting, SandPile, SnowDetection, SnowLens, SnowDepth, TAA, TerrainVariation, TerrainBlending, Aurora, FantasySky, SunGlare,
+		AmbientLight, VolumetricLight, HeatHaze, Clouds, Sandstorm, Lightning, StormSounds, SnowSteps, BloodStains, HandBlood, ActorWetness, Skin, GrassLighting, SandPile, SnowDetection, SnowLens, SnowDepth, TAA, TerrainVariation, TerrainBlending, Aurora, FantasySky, SunGlare, MeshBlend,
 		// Performance
 		ParallaxNight, FrameChain, ChainUsesGameTexture, SlimDepthBuffer, DedicatedAO, CompositeFog, MergedPointShadows,
 		CubeMapFaceCulling, SkipUnusedCubeMap, CubeMapCameraCulling, LampShadowSplit, PartialShadowAtlasUpdate, SharedShadowWalk, BatchScriptSettings,

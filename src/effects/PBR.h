@@ -152,6 +152,7 @@ public:
 		bool MetalOn = false;
 	};
 	MaterialRulesSettingsStruct	MaterialRulesSettings;
+	float	SkinRoughness = 0.0f;	// least roughness of character skin drawn by the object shaders, 0 = off
 	D3DXVECTOR4	MaterialRule = D3DXVECTOR4(0.0f, 0.0f, 0.0f, 1.0f);	// x rule found, y metal strength, z 2 = full metal, w reflections
 	D3DXVECTOR4	MaterialRough = D3DXVECTOR4(-1.0f, -1.0f, 0.0f, 0.0f);	// x,y roughness range (x < 0: none), z debug view
 	D3DXVECTOR4	MaterialTint = D3DXVECTOR4(0.5f, 0.5f, 0.5f, 0.0f);

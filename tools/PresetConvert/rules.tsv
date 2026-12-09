@@ -66,6 +66,8 @@ drop	_Shaders.Sandstorm.Main.GrassWind		p84's storm wind on grass is not in NVGX
 drop	_Shaders.Sandstorm.Main.TreeWind		p84's storm wind on trees is not in NVGX
 drop	_Shaders.Sandstorm.Main.ThroughBlended		p84's see-through blended depth is not in NVGX
 drop	_Shaders.Sandstorm.Main.CharactersKeepDepth		p84's see-through blended depth is not in NVGX
+drop	_Shaders.BloodLens.Main.Time		replaced by Duration in NVGX 3.5, in seconds (NVR counted frames); the old number is not copied
+drop	_Main.Main.Performance.BatchBoneUploads		removed in NVGX 3.4: it broke first-person arm animations and gained nothing
 drop	_Main.Menu.Keys.*		key of NVR's old text menu; NVGX has a new menu
 drop	_Main.Menu.Style.*		style of NVR's old text menu; NVGX has a new menu
 drop	_Main.Main.Locations.Enabled		Locations is always on (it steps aside only for Cartographer.esp)
@@ -88,6 +90,7 @@ clamp	_Main.Main.Scope.Shaders	0	2
 clamp	_Main.Main.Scope.Water	0	1
 clamp	_Main.Menu.Style.EditOpacity	0.0	1.0
 clamp	_Shaders.GodRays.Main.CloudMask	0.0	1.0
+clamp	_Shaders.PBR.Main.SkinRoughness	0.0	1.0
 clamp	_Shaders.PBR.Metal.ColourEnd	0.0	1.0
 clamp	_Shaders.PBR.Metal.ColourStart	0.0	1.0
 clamp	_Shaders.PBR.Metal.GreyMetal	0.0	1.0
@@ -1558,7 +1561,6 @@ p84key	_Shaders.ShadowsExteriors.Main.CharacterShadowSoftness
 p84key	_Shaders.ShadowsExteriors.Main.FitToDepth		
 p84key	_Shaders.ShadowsExteriors.Main.FitToDepthDebug		
 p84key	_Shaders.ShadowsExteriors.Main.FitToDepthLog		
-p84key	_Shaders.ShadowsExteriors.Main.ForwardShadows		
 p84key	_Shaders.ShadowsExteriors.Main.OverheadSunFix		
 p84key	_Shaders.ShadowsExteriors.Main.SkipWhenFaded		
 p84key	_Shaders.ShadowsExteriors.Main.SkipWhenFadedCheck		
@@ -1879,6 +1881,7 @@ p84key	_Shaders.WetWorld.Main.PersistentPuddleFill
 p84key	_Shaders.WetWorld.Main.PersistentShade		
 p84key	_Shaders.WetWorld.Main.PersistentWetTime		
 stockdefault	_Main.Menu.Keys.KeyEnable	24	207
+stockdefault	_Shaders.BloodLens.Main.Chance	10.0	60.0
 stockdefault	_Shaders.Snow.Status.Enabled	false	true
 stockdefault	_Shaders.SnowAccumulation.Status.Enabled	false	true
 stockdefault	_Shaders.WetWorld.Main.Amount	0.0	0.4

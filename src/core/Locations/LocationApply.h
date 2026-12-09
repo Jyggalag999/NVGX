@@ -77,6 +77,7 @@ public:
 	void		NoteMenuEdit(const char* asSection, const char* asKey);
 	bool		SaveMenuEdits(std::string& arMessage);
 	void		ForgetMenuEdits() { PendingEdits.clear(); }		// Revert
+	bool		HasMenuEdits() const { return !PendingEdits.empty(); }	// menu changes not saved yet
 	std::string	SaveDestination() const;						// "Default.ini + settings file"; "" when no INI is to be written
 	// toml about to be written (a copy of the live config): preset-supplied keys go back to the file's values.
 	template <class Value> void PrepareToml(Value& arOut, Value& arDisk) const;

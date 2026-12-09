@@ -624,7 +624,7 @@ namespace PresetConvert
 					(fitted != l.Value ? "; value was " + l.Value : "") + (Ini ? "; NVGX ignored the old name in presets" : ""));
 				if (target.Key.EndsWith("File", StringComparison.Ordinal)) R.Add(What.Warning, Shown(target.Full), "check that the LUT file " + fitted + " is installed");
 				if (target.Key != "File" && target.Key.EndsWith("File", StringComparison.Ordinal))
-					R.Add(What.Warning, Shown(target.Full), "NVGX only uses this one when 'LUT night/interior slots' is on (NVGX menu: New features, Look tab)");
+					R.Add(What.Warning, Shown(target.Full), "NVGX only uses this one when 'LUT night/interior slots' is on (NVGX menu: Shaders > Lut)");
 				Checks(target, fitted);
 				return result;
 			}

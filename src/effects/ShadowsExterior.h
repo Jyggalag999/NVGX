@@ -43,6 +43,8 @@ public:
 		D3DXVECTOR4		ScreenSpaceData;
 		D3DXVECTOR4		OrthoData;
 		D3DXVECTOR4		ShadowFade;
+		D3DXVECTOR4		ForwardData;	// x: lit shaders read the maps (main view only), y: the forward mark is valid this frame
+		D3DXVECTOR4		ForwardMark;	// x: 1 (scales the mark the forward shaders write)
 		D3DXMATRIXA16	ShadowWorld;
 		D3DXMATRIX		ShadowViewProj;
 		D3DXMATRIX		ShadowSpotlightCameraToLight[SpotLightsMax];
@@ -168,6 +170,8 @@ public:
 		IDirect3DTexture9* ShadowSpotlightTexture[SpotLightsMax];
 		IDirect3DSurface9* ShadowSpotlightSurface[SpotLightsMax];
 		IDirect3DSurface9* ShadowCubeMapDepthSurface;
+		IDirect3DTexture9* ForwardMarkTexture;	// G16R16F camera distance and sun share written by the forward shaders (Includes/ForwardShadow.hlsl)
+		IDirect3DSurface9* ForwardMarkSurface;
 	};
 	ShadowTextures	Textures;
 
@@ -189,6 +193,26 @@ public:
 	void		UpdateSettings();
 	void		RegisterConstants();
 	void		RegisterTextures();
+
+	// Forward sun shadows ([_Shaders.ShadowsExteriors.Main] ForwardShadows): the lit shaders mark their pixels with distance and sun share (Includes/ForwardShadow.hlsl)
+	bool		ForwardEnabled = false;		// setting and shadow maps on, exterior (UpdateConstants)
+	bool		ForwardInWorld = false;		// inside the main view's world pass
+	bool		ForwardMarkBound = false;	// RT1 is our mark
+	IDirect3DSurface9* ForwardWorldTarget = nullptr;	// RT0 of the main world pass (not referenced)
+	D3DXMATRIX ForwardProj, ForwardInvView;	// the main camera at world begin (only draws with it mark)
+	D3DXVECTOR4 ForwardCamera;	// its projection [0][0], [1][1] (TESR_ForwardCamera, PS c165)
+	IDirect3DSurface9* ForwardMarkTarget = nullptr;	// surface bound as RT1 this pass: the mark texture, or ForwardMarkMSAA
+	IDirect3DSurface9* ForwardMarkMSAA = nullptr;	// multisampled G16R16F twin for an MSAA world target, resolved into the mark at world end
+	D3DMULTISAMPLE_TYPE ForwardMsType = D3DMULTISAMPLE_NONE;
+	DWORD		ForwardMsQuality = 0;
+	void		ForwardReleaseMSAA();
+	bool		ForwardBeginWorld(IDirect3DDevice9* Device, bool FirstPerson);	// true: constants changed
+	void		ForwardOnBind(IDirect3DDevice9* Device, NiD3DPixelShader* Pixel, NiD3DVertexShader* Vertex);
+#ifdef NVR_DEV
+	void		ForwardProbe(IDirect3DDevice9* Device);
+	void		ForwardReadback(IDirect3DDevice9* Device);	// after SunShadows: mark vs depth distance on a 16x16 grid, logged every 300 frames
+#endif
+	bool		ForwardEndWorld(IDirect3DDevice9* Device);	// true: constants changed
 	void		RecreateTextures(bool cascades, bool ortho, bool cubemaps);
 
 	D3DXVECTOR3	CalculateSmoothedSunDir();

@@ -51,7 +51,7 @@ void VolumetricCloudsEffect::UpdateSettings() {
 	Settings.RainOverhead = std::clamp(TheSettingManager->GetSettingF(section, "RainOverhead"), 0.0f, 1.0f);
 	Settings.WaterReflections = std::clamp(TheSettingManager->GetSettingF(section, "WaterReflections"), 0.0f, 1.0f);
 	Settings.WaterReflectionCopy = TheSettingManager->GetSettingI(section, "WaterReflectionCopy") != 0;
-	Settings.ReflectionDebug = std::clamp(TheSettingManager->GetSettingI(section, "ReflectionDebug"), 0, 5);
+	Settings.ReflectionDebug = std::clamp(TheSettingManager->GetSettingI(section, "ReflectionDebug"), 0, 6);
 	Settings.Shadows = std::clamp(TheSettingManager->GetSettingF(section, "Shadows"), 0.0f, 1.0f);
 	Settings.ShadowRange = std::clamp(TheSettingManager->GetSettingF(section, "ShadowRange"), 4000.0f, 100000.0f);
 	Settings.TransitionSeconds = std::clamp(TheSettingManager->GetSettingF(section, "TransitionSeconds"), 0.0f, 600.0f);

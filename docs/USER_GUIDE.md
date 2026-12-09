@@ -15,6 +15,7 @@ looks are off until you switch them on.
 1. [The basics](#1-the-basics)
    - [First launch](#first-launch)
    - [Updating](#updating)
+   - [Old presets and the converter](#old-presets-and-the-converter)
    - [Opening the menu and saving](#opening-the-menu-and-saving)
    - [How the menu is laid out](#how-the-menu-is-laid-out)
    - [Your settings file](#your-settings-file)
@@ -30,6 +31,8 @@ looks are off until you switch them on.
    - [Speed-ups that change the picture a little](#speed-ups-that-change-the-picture-a-little)
    - [Occlusion culling](#occlusion-culling)
    - [Profiler and logs](#profiler-and-logs)
+   - [Memory log](#memory-log)
+   - [Profile CSV](#profile-csv)
 4. [Locations (built-in Cartographer)](#4-locations-built-in-cartographer)
    - [When it runs](#when-it-runs)
    - [How a preset gets picked](#how-a-preset-gets-picked)
@@ -70,6 +73,8 @@ looks are off until you switch them on.
    - [Blood in snow and puddles](#blood-in-snow-and-puddles)
    - [Rain wetness on people](#rain-wetness-on-people)
 9. [Light, fog and atmosphere](#9-light-fog-and-atmosphere)
+   - [Shadows and ambient occlusion](#shadows-and-ambient-occlusion)
+   - [Forward sun shadows](#forward-sun-shadows)
    - [Volumetric fog and the modern fog model](#volumetric-fog-and-the-modern-fog-model)
    - [Volumetric light](#volumetric-light)
    - [Cloud shafts and god rays](#cloud-shafts-and-god-rays)
@@ -85,10 +90,12 @@ looks are off until you switch them on.
    - [Anisotropic filtering](#anisotropic-filtering)
 11. [Ground, characters and materials](#11-ground-characters-and-materials)
     - [Terrain variation and blending](#terrain-variation-and-blending)
+    - [Mesh edge blending](#mesh-edge-blending)
     - [PBR modes](#pbr-modes)
     - [Sunlight through grass](#sunlight-through-grass)
     - [Skin shader](#skin-shader)
     - [Blood on your weapon and hands](#blood-on-your-weapon-and-hands)
+    - [Blood on the screen](#blood-on-the-screen)
 12. [Weapon scopes](#12-weapon-scopes)
     - [B42 Optics scopes](#b42-optics-scopes)
 13. [Making presets: a walkthrough](#13-making-presets-a-walkthrough)
@@ -107,6 +114,9 @@ shaders and start at normal speed. Changing a setting that alters shader
 code (PBR mode, Terrain blending or variation, Physical sky, Skin shader, Sunlight through grass, Rain wetness on
 people, Blood on your weapon and hands) compiles the affected shaders again on the next start.
 
+**NVAC doesn't work with NVGX.** If New Vegas Anti-Crash (`Data\NVSE\Plugins\nvac.dll`) is installed, NVGX shows a
+message and closes the game. Disable or remove NVAC before you start.
+
 ### Updating
 
 You don't need to clear the shader cache yourself anymore. The first time you start the game with a new version, the
@@ -115,6 +125,14 @@ clearing is not yet confirmed in game). If
 something still looks off after an update, deleting the two `Cache` folders by hand still works:
 `Data\Shaders\NewVegasReloaded\Shaders\Cache` and `Data\Shaders\NewVegasReloaded\Effects\Cache`. On MO2 they
 usually sit in Overwrite or inside the NVGX mod folder, so check both. Keep your own `NewVegasReloaded.dll.toml` when you update (see Your settings file).
+
+### Old presets and the converter
+
+Presets made for New Vegas Reloaded or an older NVGX work as they are. NVGX reads the old LUT and fog setting names
+too. To bring a preset's files up to date anyway, use the preset converter (`NVGXPresetConverter.exe`, source in
+`tools\PresetConvert`). Drag the preset's folder, archive or file onto it. It renames old settings, turns the ones
+NVGX doesn't use into comments, and keeps each original file beside the new one with `.original` added. The
+[preset converter guide](PRESET_CONVERTER.md) covers the details and how to undo a conversion.
 
 ### Opening the menu and saving
 
@@ -178,11 +196,14 @@ the ground with drifts and footprints, and snow on the lens (see [section 8](#8-
 **On by default, changes the picture slightly**: the Performance preset (shorter, softer sun and lamp shadows),
 IsoHeightTaps, ParallaxLite, HiddenObjectCulling. Switch them off on the Performance page if you want full quality. Smooth sun shadows are on too.
 
-**On by default**: Locations (built-in Cartographer), which only changes anything where preset files apply.
+**On by default**: sun shadows, contact shadows, indoor lamp shadows and ambient occlusion (see
+[Shadows and ambient occlusion](#shadows-and-ambient-occlusion)), and Locations (built-in Cartographer), which only
+changes anything where preset files apply.
 
 **Off by default**: the new looks in this guide, including weather presets, time slots, sky colours, sky tint,
 physical sky, volumetric clouds and everything built on them, lightning, the modern fog model, mist, volumetric light,
-ambient light, heat haze, bloom look, sandstorm, sand piling, storm sounds, blood stains, blood on your weapon, rain
+ambient light, forward sun shadows, mesh edge blending, heat haze, bloom look, sandstorm, sand piling, storm sounds,
+blood stains, blood on your weapon, blood on the screen, rain
 wetness on people, the skin shader, sunlight through grass, deep snow trails, icy water, TAA, LUT, terrain
 variation/blending and the PBR modes.
 
@@ -296,12 +317,33 @@ far-away hidden NPCs every other frame.
 
 ### Profiler and logs
 
-**Where:** sidebar, Main > Main > Profiler. **Default: all off.**
+**Where:** sidebar, Main > Main > Profiler. **Default: off**, except `StartupLog` and `MemoryLog`.
 
 - `Enabled`: writes the GPU cost of every effect and shadow pass to `NVGX.log` every few seconds.
 - `WorldBreakdown`: adds a per-category split (terrain, objects, grass, water and so on).
 - `CellChangeTiming`: logs how the 300 frames after each cell change went.
 - `StartupLog` (on by default): logs every startup step, your Windows, game and DXVK versions and the loaded plugin DLLs.
+
+### Memory log
+
+**Where:** Main > Main > Profiler, `MemoryLog`. **Default: on.**
+
+New Vegas is a 32-bit game, so it can only use 4 GB of memory, and running out is a common cause of crashes. With this
+on, `NVGX.log` gets `[Mem]` lines that show how much of those 4 GB is used, how much is free, the largest free block
+left and how much NVGX itself holds. A line is written at startup, on every cell change, every `MemoryLogSeconds`
+(60 by default; 0 writes only at startup, cell changes and low memory) and whenever memory runs low.
+
+You don't need to do anything with it while playing. If the game crashes, send `NVGX.log` along with your crash log:
+the last `[Mem]` lines show whether memory ran out. The profiler doesn't have to be on for this.
+
+### Profile CSV
+
+**Where:** Main > Main > Profiler, `Csv`. **Default: off.** The profiler (`Enabled`) has to be on.
+
+Every profiler report is also added to `NVGX.profile.csv` next to `NVGX.log`, one row per number: frame times,
+hitches, whether the frame was waiting on the CPU or the GPU, memory, and the cost of each effect. Each session starts
+with your GPU, CPU, RAM and resolution. Open it in Excel and filter by section to compare settings or builds, or attach
+it to a performance report.
 
 <a id="4-locations-built-in-cartographer"></a>
 ![4. Locations (built-in Cartographer)](images/headers/guide-4-locations-built-in-cartographer.png)
@@ -648,7 +690,7 @@ Use it for green strikes in a radiation storm, or different colours per weather 
 
 **Where:** Shaders > Sandstorm. **Default: off.** Only draws during a storm.
 
-**Being reworked.** A full-screen sandstorm effect in sandstorm weathers: drifting plumes of dust, a dimmed sun, gusts, and a wall of dust that rolls in when the storm starts. Its look and settings are still changing.
+A full-screen sandstorm effect in sandstorm weathers: drifting plumes of dust, a dimmed sun, gusts, and a wall of dust that rolls in when the storm starts.
 
 - `Visibility`: how far you can see in the full storm.
 - `Plumes`, `PlumeScale`: how strongly the dust gathers into clumps, and how wide they are.
@@ -674,7 +716,8 @@ so Shaders > SnowAccumulation has to be on (it is by default). Footprints and dr
 - `ColorR/G/B`: a tint over the sand's own colour. 1 leaves it as photographed.
 - `ForceAmount`: for testing, holds that much sand in any weather. -1 is normal.
 
-So far the sand tends to lie as an even blanket, with little visible drifting.
+So far the sand tends to lie as an even blanket, with little visible drifting. Known issue: how much sand coats walls
+and windows can change as you turn the camera.
 
 ### Storm sounds
 
@@ -701,7 +744,8 @@ clouds and things on screen, and rings spread where you or nearby characters ste
 
 - `Quality`: 1 reflects the sky only, 2 adds reflections of the scene up to 100 m, 3 (default) up to 200 m.
 - `WetLook`, `WetDarkening`, `WetSheen`: how strong the wet look is. `WetLook = 0` wets flat ground only.
-- `PuddleDepth`: shallow puddles on flat ground in long rain. 0 keeps water in hollows only.
+- `PuddleDepth`: shallow puddles on flat ground in long rain. They fill from the level of the ground around them,
+  lowest spots first, stay off slopes and don't leave a line of water along roof edges. 0 keeps water in hollows only.
 - `PuddleMaxRise`: how high a hollow can fill, so sidewalks stay dry.
 - `FootstepRipples`: the rings from footsteps.
 
@@ -730,11 +774,9 @@ Snow builds up over `Increase` game hours and disappears over `Decrease` hours.
 
 **Where:** Shaders > SnowAccumulation > Depth. **Default: off** (`TrailDepth` 0). Needs footprints on.
 
-*Not yet confirmed in game.*
-
 Turns the footprints near you into dips with walls, a shaded floor and a rim of pushed-up snow. They fill in while it
 snows. The ground itself doesn't move: feet stay on top, and a print seen edge-on has no real cut. It doesn't work on
-sand.
+sand. The effect is subtle, and easiest to see from behind.
 
 - `TrailDepth`: how deep a print looks. 12 is about shin-deep powder.
 - `TrailDistance`: how close to the camera the deep prints are drawn (1100 is about 15 m).
@@ -761,8 +803,7 @@ replaces the water, and `Dusting` adds loose snow on top.
 **Where:** Shaders > BloodStains. **Default: off.**
 
 Wounds and deaths stain snow cover and rain puddles red. Dry ground keeps the game's own blood. Snow stains need snow
-accumulation on, and puddle stains need wet surfaces. Whether hits on corpses leave blood, and the latest smoother
-look, are not yet confirmed in game.
+accumulation on, and puddle stains need wet surfaces.
 
 - `Strength`: how strongly the blood shows.
 - `LifetimeHours`: game hours until a stain has faded. `RainWash` and `SnowBury` clear it sooner.
@@ -786,6 +827,41 @@ roof check for characters yet, so someone under a porch still gets wet.
 
 <a id="9-light-fog-and-atmosphere"></a>
 ![9. Light, fog and atmosphere](images/headers/guide-9-light-fog-and-atmosphere.png)
+
+### Shadows and ambient occlusion
+
+NVGX keeps all the shadows and ambient occlusion of the extender it's built on, and many of the
+[Speed-ups](#speed-ups) exist to make them cheaper.
+
+- **Sun shadows** (Shaders > ShadowsExteriors). **Default: on.** Rendered shadow maps for the sun and moon outdoors,
+  near to far. `Darkness` sets how dark they are, and the Forms pages pick which kinds of objects cast them. They glide
+  as the sun moves (see [Sun page and smooth sun shadows](#sun-page-and-smooth-sun-shadows)).
+- **Contact shadows** (Shaders > ShadowsExteriors > ScreenSpace). **Default: on.** Small screen-space shadows that fill
+  in fine detail the shadow maps miss.
+- **Lamp shadows indoors** (Shaders > ShadowsInteriors). **Default: on.** Up to 12 lamps cast shadows (`LightPoints`),
+  out to `DrawDistance`. `PlayerShadowThirdPerson` adds your own character's shadow.
+- **Lamp shadows outdoors** (Shaders > ShadowsExteriors, `UsePointShadowsDay` and `UsePointShadowsNight`).
+  **Default: off.** They need a slight darkening of the whole screen, so they're left off.
+- **Ambient occlusion** (Shaders > AmbientOcclusion). **Default: on.** Darkens creases, corners and the spots where
+  objects sit close together. Exteriors and interiors have their own settings.
+- **Ambient light** (Shaders > AmbientLight). **Default: off.** A newer half-resolution ambient occlusion that replaces
+  the one above when it's on (see [Ambient light](#ambient-light)).
+
+The [Performance preset](#performance-preset), on by default, makes the sun and lamp shadows a bit shorter and
+softer, and stops the tiniest objects casting them. Turn it off on the Performance page for full shadow quality.
+
+### Forward sun shadows
+
+**Where:** Shaders > ShadowsExteriors, `ForwardShadows`. **Default: off.**
+
+Normally a sun shadow darkens everything under it, including the light from lamps, fires and glowing signs, so a
+lamp-lit wall in the shade of a building turns dark too. With forward shadows on, NVGX's object, land and parallax
+shaders tell the shadow pass how much of each pixel's light comes from the sun. The shadow then dims only the sunlight,
+and lamps, fires and glow stay lit inside it. Trees, grass, skin and your weapon are shadowed as before.
+
+Sun shadows (Shaders > ShadowsExteriors) have to be on. It costs about 0.1 ms per frame (measured under DXVK). You'll
+see it most in towns in the late afternoon, where street lamps and neon sit in building shadows, like the Strip and
+Freeside.
 
 ### Volumetric fog and the modern fog model
 
@@ -847,6 +923,8 @@ corners and the ground under things.
 - `OcclusionStrength` and `DarkestOcclusion`: how dark it gets.
 - `Radius`: how far it reaches (100 by default). Larger values give a wider dark halo around people.
 - `DrawDistance`: where it has faded out.
+- `Temporal` (off by default): blends the occlusion with the last few frames. It no longer flickers around lamps, but
+  it can make the shading shimmer, so it stays off.
 
 ### Heat haze
 
@@ -904,8 +982,6 @@ A colour lookup table (LUT) applied after the other colouring. Pick a file from 
 - **Bake** saves the LUT plus your grade as a new LUT file. **Save LUT to current weather preset** puts it in the
   current weather's preset.
 
-A drag-and-drop converter for LUT files is in the `tools` folder.
-
 ### Tonemapping additions
 
 **Where:** Shaders > Tonemapping.
@@ -947,7 +1023,24 @@ itself has to be on (it is off by default).
 
 - **Terrain variation**: breaks up the repeating pattern of ground textures. About 0.03 ms.
 - **Terrain blending**: rocks and objects blend into the ground instead of showing a hard edge. About 0.2-0.3 ms
-  and some extra video memory.
+  and some extra video memory. It's still fairly buggy, so use it with care and turn it off if something looks wrong.
+
+### Mesh edge blending
+
+**Where:** Shaders > MeshBlend. **Default: off.**
+
+Softens the hard line where two meshes cut into each other, like a rock sunk into the ground or two wall pieces meeting
+at an angle. Colour from both sides is mixed in a thin band along the seam. Leaves, grass and water are left alone.
+
+- `Strength` (1): how strong the mix is. 1 is half and half on the seam itself. Up to 4, and above 1 the band also
+  gets wider.
+- `Radius` (10, about 15 cm): how far from the seam colour is mixed.
+- `NormalThreshold` (30 degrees): how sharp a corner has to be to count as a seam. Lower also softens gentle creases.
+- `MaxDistance` (3000): no blending further away than this; it fades out toward it.
+- `DebugView`: 1 shows the seams it finds in white.
+
+Use it for rocky ground and ruins, where boulders and debris poke through the land with a sharp outline. It works,
+but it's still fairly buggy, so use it with care and turn it off if something looks wrong.
 
 ### PBR modes
 
@@ -958,6 +1051,11 @@ of this to show.
 - **0**: original PBR (default).
 - **1**: this build's PBR: ambient light from sky and ground, shine from the specular mask, roughness from gloss.
 - **2**: original shaders with a metal look and per-texture material rules.
+
+Mode 0 keeps the sky colour out of the ambient light, so surfaces don't turn purple at night.
+
+`SkinRoughness` (0.8 by default): character skin drawn by the PBR shaders, such as hands and bodies, is kept at least
+this rough, so it doesn't look wet or plastic. Higher is more matte, 0 turns it off. Restart after changing it.
 
 Also on that page: **PBR metal look** and **PBR material rules** (both off). The metal look judged metal by colour
 and could turn dull tan surfaces like sandbags gold, which is why it stays off by default. Material rules
@@ -982,8 +1080,6 @@ Use it for low morning and evening sun.
 
 **Where:** Shaders > Skin. **Default: off.** Restart needed.
 
-*Not yet confirmed in game.*
-
 Gives faces and bodies a soft, coloured shadow edge, light coming through ears when you look toward the sun, and proper
 highlights, while keeping the game's face colours.
 
@@ -1007,6 +1103,20 @@ Skin shader on; with it off they stay clean.
 - `DryTime`, `FadeTime`: how fast it dries and wears off. `FadeTime` 0 keeps it.
 - `Run`, `RunTime`: how far and how fast drops run.
 - `DebugView`: 1 shows it fully bloodied, so you can check it without a fight.
+
+### Blood on the screen
+
+**Where:** Shaders > BloodLens. **Default: off.**
+
+When you get hurt, blood splashes on the screen and fades. A splash needs a hit that takes at least `MinDamage` health
+(2), and then has a `Chance` (60%) of showing. A hard fall counts too. Every splash looks different, with pooled and
+thin blood, spray and runs.
+
+- `Chance`: percent chance a qualifying hit splashes. Lower it if the screen gets covered too often in big fights.
+- `MinDamage`: raise it so scratches don't splash.
+- `Duration` (8): seconds a splash takes to fade. It replaces the old `Time` setting.
+- `Intensity` (0.8): how opaque the blood is.
+- `ColorR`, `ColorG`, `ColorB`: the blood colour.
 
 <a id="12-weapon-scopes"></a>
 ![12. Weapon scopes](images/headers/guide-12-weapon-scopes.png)

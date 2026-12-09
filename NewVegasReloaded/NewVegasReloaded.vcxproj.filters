@@ -558,6 +558,9 @@
     <ClCompile Include="..\src\core\Locations\LocationTests.cpp">
       <Filter>Core</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\core\Locations\HotReload.cpp">
+      <Filter>Core</Filter>
+    </ClCompile>
     <ClCompile Include="..\lib\imgui\imgui.cpp">
       <Filter>lib\imgui</Filter>
     </ClCompile>

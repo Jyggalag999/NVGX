@@ -217,7 +217,7 @@ namespace {
 
 	// The features we added are forced off by Compat.OriginalBehaviour: their switches show that instead of looking on.
 	bool IsStockForced(const std::string& name) {
-		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither", "Aurora", "FantasySky", "SunGlare" };
+		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither", "Aurora", "FantasySky", "SunGlare", "MeshBlend" };
 		if (!gStockNow) return false;
 		for (const char* n : names) if (name == n) return true;
 		return false;

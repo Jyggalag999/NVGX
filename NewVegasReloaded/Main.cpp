@@ -4,6 +4,7 @@
 #include "../src/core/Occlusion/Occlusion.h"
 #include "../src/core/Menu/MenuInput.h"
 #include "../src/core/StormAudio.h"
+#include "../src/core/MemoryLog.h"
 #include "../src/base/NVGXVersion.h"
 
 // NVGX's compatibility stub carries the old plugin file name.
@@ -151,12 +152,6 @@ extern "C" {
 		case NVSEMessagingInterface::kMessage_PostLoad:
 			StartupTrace::Stage("PostLoad (all NVSE plugins loaded)");
 			StartupTrace::DumpModules("PostLoad");
-			if (!GetModuleHandle(L"LODFlickerFix.dll")) {
-				Logger::Log("[Startup] ERROR: LODFlickerFix.dll not loaded, exiting");
-				MessageBox(NULL, L"LOD Flicker Fix not found.\nNVGX cannot be used without it, please install it.", L"NVGX", MB_OK | MB_ICONERROR);
-				ExitProcess(0);
-			}
-
 			if (!GetModuleHandle(L"VanillaPlusTerrain.dll")) {
 				Logger::Log("[Startup] ERROR: VanillaPlusTerrain.dll not loaded, exiting");
 				MessageBox(NULL, L"Vanilla Plus Terrain not found.\nNVGX cannot be used without it, please install it.", L"NVGX", MB_OK | MB_ICONERROR);
@@ -172,6 +167,7 @@ extern "C" {
 			StartupTrace::Stage("PostLoadGame (save loaded)");
 			TheSettingManager->GameLoading = false;
 			TheShaderManager->InitializeConstants();
+			MemoryLog::OnSaveLoaded();
 			break;
 		case NVSEMessagingInterface::kMessage_ExitToMainMenu:
 			StormAudio::Reset("exit to main menu");
@@ -181,6 +177,7 @@ extern "C" {
 			break;
 		case NVSEMessagingInterface::kMessage_DeferredInit:
 			StartupTrace::Stage("DeferredInit (game data loaded, main menu next)");
+			MemoryLog::Mark("game data loaded (main menu next)");
 			CombineDepthEffect* depthEffect = TheShaderManager->Effects.CombineDepth;
 
 			if (!depthEffect->johnnyguitar) {

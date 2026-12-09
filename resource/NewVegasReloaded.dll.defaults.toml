@@ -166,7 +166,10 @@ IntervalSeconds = 10.0  # Seconds between two profiler reports.
 AutoBenchmark = false   # Tooling: flips the Performance preset off/on every AutoBenchmarkSeconds, tags each report [preset ON/OFF] and appends a row per window to NVGX.benchmark.csv. Your toml is not changed; turning this off restores your own PerformancePreset value. Needs Enabled = true.
 AutoBenchmarkSeconds = 20.0  # Length of each measured window (a 3 s settling period after every flip is discarded).
 WorldBreakdown = false   # Tooling: add a per-category GPU breakdown of the world render (Terrain, Objects, Parallax, Skin, Grass, Water, Sky, Lamp passes, Other) to each report. Costs a few GPU timestamps per frame; off = no queries. Needs Enabled = true.
+Csv = false             # Tooling: also append every report to NVGX.profile.csv (one row per number: frame times, hitches, CPU/GPU-bound verdict, memory, cost per effect), with your PC's GPU, CPU, RAM and resolution at the top of each session. Open it in Excel and filter by section. Needs Enabled = true.
 CellChangeTiming = false # After every change of cell or worldspace, measure the next 300 frames (frame times, script setting calls, settings reloads, shader switches, Locations apply) and log one [CellChange] line.
+MemoryLog = true        # Debug: write [Mem] lines to NVGX.log with the game's memory (used, free, largest free block of the 4 GB a 32-bit game can use) and how much NVGX itself holds, at startup, on every cell change, every MemoryLogSeconds and when memory runs low. Send NVGX.log with out-of-memory crash reports.
+MemoryLogSeconds = 60.0 # Seconds between two timed [Mem] lines. 0 = only at startup, cell changes and low memory.
 StartupLog = true       # Debug: log each startup step ([Startup] lines, with timestamps) plus Windows/game/d3d9 (DXVK) versions and every loaded plugin DLL. On by default; if the game will not reach the main menu, send NVGX.log.
 
 [_Main.Main.Scope]
@@ -251,12 +254,13 @@ Enabled = true                          # Shadows based on object proximity/crea
 Enabled = false                         # Switch for Oblivion's blood shader; it changes nothing in New Vegas.
 
 [_Shaders.BloodLens.Main]
-Chance = 10.0                        # [0-100] Percent chance that a hit on the player splashes blood on the screen.
+Chance = 60.0                        # [0-100] Percent chance that a hit on the player splashes blood on the screen.
 ColorB = 0.16                        # [0-1] Blue of the blood colour.
 ColorG = 0.16                        # [0-1] Green of the blood colour.
 ColorR = 0.92                        # [0-1] Red of the blood colour.
+Duration = 8.0                       # [0.1-60] Seconds a splash takes to fade.
 Intensity = 0.8                      # [0-1] How opaque the blood splash is.
-Time = 900.0                         # How long a splash takes to fade, in frames.
+MinDamage = 2.0                      # [1-100] Health a single hit must take to splash blood. Raise it to ignore scratches.
 
 [_Shaders.BloodLens.Status]
 Enabled = false                      # Blood splashes on the screen when the player is hit.
@@ -460,7 +464,7 @@ NormalSmoothing = 36                # [0-64] Smooths the surface directions the 
 NormalSmoothingWorld = 0.0          # [0-64] Optional: smoothing reach in world units.
 HorizonBias = 0.0                   # [0-45] Degrees a neighbouring surface must rise before it occludes.
 NoEdgeOutline = true                # No thin light outline round things.
-Temporal = true                     # Keeps the occlusion from frame to frame (follows the camera) to hide grain.
+Temporal = false                     # Blends the occlusion with the last frames (follows the camera). No difference while the camera is still.
 DebugView = 0                       # 0 off, 1 the occlusion alone, 3 normals, 4 depth, 11 edge mask.
 CompactPrep = false                 # Half-size work buffer for the occlusion (two channels instead of four, same values). Needs a restart.
 
@@ -867,7 +871,7 @@ GaussianWeight = 6.0                 # Weighting of the blur samples (higher: so
 Enabled = false                      # Blur in direction of the camera when turning. 
 
 [_Shaders.PBR.Main]
-Mode = 0                             # PBR look, restart to apply. 0 = original NVR, 1 = ours (no sky tint on ambient, darken-only hemisphere, specular-masked sky reflection, specular AA), 2 = metal look: original NVR shaders with [Shaders.PBR.Metal] MetalOn and [Shaders.PBR.MaterialRules] Enabled forced on (preset key names in those two sections and the weather PBR sections read as they are; preset keys we do not have are ignored: Metal FirstPerson FadeDistance SharpSky CubeReflections DebugView, EnvMaps, Linear, Rmaos, Skylighting*, LampFalloff). Compat OriginalBehaviour forces 0. Mode 1 reads the HemisphereStrength keys as darken-only.
+Mode = 0                             # PBR look, restart to apply. 0 = original NVR, 1 = ours (darken-only hemisphere, specular-masked sky reflection, specular AA), 2 = metal look: original NVR shaders with [Shaders.PBR.Metal] MetalOn and [Shaders.PBR.MaterialRules] Enabled forced on (preset key names in those two sections and the weather PBR sections read as they are; preset keys we do not have are ignored: Metal FirstPerson FadeDistance SharpSky CubeReflections DebugView, EnvMaps, Linear, Rmaos, Skylighting*, LampFalloff). Compat OriginalBehaviour forces 0. Mode 1 reads the HemisphereStrength keys as darken-only.
 Roughness = 1.0                     # Roughness scale.
 Metallicness = 0.0                   # Metalicness scale - unused, no metalic maps yet.
 AmbientScale = 1.0                   # Ambient lighting scale.
@@ -878,6 +882,7 @@ AmbientSpecular = 1.0                 # Scale of the sky/ambient reflection on s
 DebugView = 0                        # Debug output, 0 = off, 1 = roughness, 2 = specular level (F0), 3 = metallic, 4 = normal, 5 = ambient only, 6 = direct light only.
 LinearLighting = 0                   # 1 = do the PBR math in linear colour (gamma = Tonemapping Linearization), output converted back. Approximate with several light passes. Look changes a lot.
 SpecularLevel = 2.0                  # Dielectric specular level: F0 = 0.04 * specular mask (normal map alpha) * this, at least 0.02.
+SkinRoughness = 0.8                 # [0-1] Character skin drawn by these shaders (hands, bodies) is at least this rough, so it does not look wet. 0 = off. Restart after turning it on.
 GlossInfluence = 1.0                # 0 = roughness from the normal map alpha only (old rule), 1 = from the mesh gloss exponent.
 
 [_Shaders.PBR.Rain]
@@ -956,6 +961,7 @@ Enabled = true                       # Rain effect that is blocked by objects ab
 Quality = 4                          # Quality preset - 0: Low, 1: Medium, 2: High, 3: Full, 4: Custom
 Enabled = true                       # Enable sun shadows using rendered shadow maps.
 Darkness = 0.75                      # Darkness of shadows.
+ForwardShadows = false               # NVGX's own object, land and parallax shaders tell the shadow pass how much of each pixel's light is sunlight, so shadows dim only the sun and leave lamps, fires and glow alone. Trees, grass, skin and the weapon are shadowed as before.
 NightMinDarkness = 0.35              # Darkness of shadows during dark moon phase. Set to 0 to disable shadows completely when there is no moon.
 OrthoMapResolution = 256             # Resolution of the texture used to store the ortho map.
 OrthoRadius = 8000                   # Max distance for rendering of ortho map.
@@ -1481,6 +1487,16 @@ WeatherGlare = true                 # Weaker where the weather's own sun glare i
 [_Shaders.SunGlare.Status]
 Enabled = false                     # Sun glare: glow, spikes and lens ghosts when the sun is in view. Off by default; off with Compat.OriginalBehaviour.
 
+[_Shaders.MeshBlend.Main]
+Radius = 10.0                       # [1.0-60.0] Mesh edge blending: how far from the seam colour is mixed, in game units (10 is about 15 cm).
+Strength = 1.0                      # [0.0-4.0] How strong the blending is. 1 is half and half on the line itself. Above 1 the blended band also gets wider (2.5 times at 4).
+NormalThreshold = 30.0              # [5.0-85.0] How sharp a corner has to be, in degrees. Lower also softens gentle creases.
+MaxDistance = 3000.0                # [200.0-20000.0] No blending further than this (it fades out towards it).
+DebugView = 0                       # [0-1] 1 shows where seams are found (white).
+
+[_Shaders.MeshBlend.Status]
+Enabled = false                     # Mesh edge blending: softens the hard line where two meshes cut into each other. Off by default; off with Compat.OriginalBehaviour.
+
 [_Shaders.Snow.Main]
 Flakes = 0.5                         # Not used by NVGX (Oblivion Reloaded leftover); changing it does nothing.
 Speed = 1.4                         # Speed multiplier for snow falling
@@ -1691,7 +1707,7 @@ ShadowResolution = 256                 # [256/512/1024/2048] Size of the cloud s
 RainOverhead = 1.0                     # [0-1] While it rains or snows, clouds always cover the sky above you (full within 2.5 km, fading out by 6 km), so the rain falls from cloud, never from a clear patch. 0 = the weather map alone (gaps can sit right above you in rain).
 WaterReflections = 1.0                 # [0-1] The clouds in the water's reflection, waved and tinted like the rest of the reflection. 0 = the game's flat clouds in the water (as without these clouds). While on, the flat clouds are hidden in the reflection.
 WaterReflectionCopy = 1                # With MSAA (ForceMSAA) the game keeps its own copy of the water reflection, made before the clouds are drawn into it. 1 = copy the reflection with the clouds over that copy when the water is drawn. 0 = off.
-ReflectionDebug = 0                    # [0-5] Test aid: 1 = the reflection's sky shows red and the ground blue (if you see this in the water, the clouds reach it). 2 = also without the depth test. 3 = the ground's sun shadow shows only the raw cloud shadow. 4 = a 4 m black/white world checker on the ground (it must stay put as you move). 5 = the point light term of the shadow buffer (dark where it is high).
+ReflectionDebug = 0                    # [0-6] Test aid: 1 = the reflection's sky shows red and the ground blue (if you see this in the water, the clouds reach it). 2 = also without the depth test. 3 = the ground's sun shadow shows only the raw cloud shadow. 4 = a 4 m black/white world checker on the ground (it must stay put as you move). 5 = the point light term of the shadow buffer (dark where it is high). 6 = forward sun shadows: how much of each pixel's light is sunlight, where a forward shader marked the pixel and the depth matched (white = all sun), dark elsewhere.
 
 [_Shaders.VolumetricClouds.Status]
 Enabled = false                        # EXPERIMENTAL: real 3D clouds high above the ground, lit by the sun and the sky, moving with the wind and following the weather, in place of the game's flat cloud layers. Exteriors only. Off by default.
@@ -1869,9 +1885,9 @@ Reflection = 1.0                    # [0-2] Sky reflection in puddles (Fresnel: 
 PuddleRoughness = 0.05              # [0.02-1] GGX alpha of deep puddles: lower = smaller, sharper sun/lamp glints. Values below 0.02 read as 0.02. The sun glint fades out in rain, under overcast (low weather sun glare) and in sun/cloud shadow.
 Quality = 3                         # [1-3] Sets the expensive options together. 1 Low: sky-only reflections. 2 Medium: screen-space reflections to 100 m with 12 steps. 3 High: 200 m, 24 steps. Any of ReflectionMode, ReflectionSteps, ReflectionDistance set to its own value overrides this.
 ReflectionDistance = 0.0            # 0 = follow Quality. [10-300] Length of the screen-space reflection rays in metres.
-ReflectionMode = -1                 # -1 = follow Quality. 0 = puddles and wet ground reflect the sky colour (plus clouds that are on screen). 1 = screen-space reflections: buildings, poles and props that are on screen show in the puddles too. 2-5 = debug views.
+ReflectionMode = -1                 # -1 = follow Quality. 0 = puddles and wet ground reflect the sky colour (plus clouds that are on screen). 1 = screen-space reflections: buildings, poles and props that are on screen show in the puddles too. 2-6 = debug views.
 ReflectionSteps = 0                 # 0 = follow Quality. [4-32] Samples along each reflection ray (screen-space reflections). More = fewer missed thin objects, slower.
-PuddleDepth = 2.0                   # [0-20] In long rain, shallow puddles of about this depth (game units) form on flat low ground and join up. 0 = water only in hollows.
+PuddleDepth = 2.0                   # [0-20] In long rain, shallow puddles of about this depth (game units) form on level ground (not on slopes), lowest spots first, and join up. 0 = water only in hollows.
 PuddleMaxRise = 18.0                # [1-60] Hollows and potholes fill to their rim, but never higher than this above the lowest ground nearby (a 10% slope is allowed for, so hollows up a sloped street fill too), so sidewalks and planters stay dry. Higher = deeper holes fill fully.
 PuddleWater = 1.0                   # [0-1] 1 = a puddle is a flat pool of water (the whole pool goes flat, the game's water ripples on it). 0 = the old look: only the deepest part goes flat.
 PuddleTint = 0.6                    # [0-1] How strongly deep puddle water takes the tint colour below (clear at the rim, darker in the middle). 0 = off.

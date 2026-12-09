@@ -27,6 +27,7 @@ namespace {
 		IniDocument		doc;		// the edited copy
 		IniDocument		orig;		// as on disk
 		bool			missing = false;
+		bool			diskChanged = false;	// the file changed on disk under unsaved edits (dev hot reload)
 		bool			Dirty() const { return doc.Text() != orig.Text(); }
 	};
 
@@ -94,6 +95,11 @@ namespace {
 	}
 
 	void SaveFile(OpenFile& f) {
+		if (f.diskChanged) {	// first Save after an outside edit only warns; the next one overwrites
+			f.diskChanged = false;
+			SetStatus(FileName(f.path) + " was changed on disk after you opened it. Save again to overwrite it, or Revert to load the new file.", true);
+			return;
+		}
 		std::string err;
 		if (!f.doc.Save(f.path, &err)) { SetStatus("Save failed: " + err, true); return; }
 		f.orig = f.doc;
@@ -110,6 +116,7 @@ namespace {
 	void RevertFile(OpenFile& f) {
 		f.missing = !f.orig.Load(f.path);
 		f.doc = f.orig;
+		f.diskChanged = false;
 		SetStatus("Reverted " + FileName(f.path) + ".", false);
 	}
 
@@ -881,6 +888,24 @@ void PushPreviews() {
 void DiscardEdits() {
 	gOpen.clear();
 	gStatus.clear();
+}
+
+int RefreshFromDisk() {
+	int changed = 0, held = 0;
+	for (auto& kv : gOpen) {
+		auto& f = kv.second;	// OpenFile also names a function in this namespace
+		IniDocument disk;
+		const bool missing = !disk.Load(f.path);
+		if (missing == f.missing && (missing || disk.Text() == f.orig.Text())) continue;
+		changed++;
+		if (f.Dirty()) { f.diskChanged = true; held++; continue; }	// keep the user's edits; Save warns first
+		f.orig = disk;
+		f.doc = disk;
+		f.missing = missing;
+	}
+	if (held) SetStatus(std::to_string(held) + " open file(s) changed on disk under unsaved edits. Revert loads the new text; Save asks first.", true);
+	else if (changed) SetStatus("Loaded " + std::to_string(changed) + " file(s) changed on disk.", false);
+	return changed;
 }
 
 int UnsavedCount() {

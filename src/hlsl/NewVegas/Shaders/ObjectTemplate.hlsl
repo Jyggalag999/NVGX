@@ -155,6 +155,14 @@
 
 #include "includes/Helpers.hlsl"
 #include "includes/Object.hlsl"
+// Forward sun shadows (Includes/ForwardShadow.hlsl). The passes that start a pixel (they carry the ambient: ADTS and AD,
+// not the diffuse/specular light passes added on top) and light it with the sun also write the pixel's distance as the
+// mark for the screen pass. LIGHTS >= 4 with OPT has no sun.
+#define FORWARD_SHADOW
+#include "includes/ForwardShadow.hlsl"
+#if defined(HAS_AMBIENT) && !(defined(LIGHTS) && LIGHTS >= 4 && defined(OPT))
+    #define FORWARD_MARK
+#endif
 
 #ifdef SKIN
     #include "includes/SkinHelpers.hlsl"
@@ -218,6 +226,9 @@ struct VS_OUTPUT {
 #endif
 #ifdef HAND_BLOOD
     float4 hbPos : TEXCOORD5;   // model space (after skinning), w = 1
+#endif
+#ifdef FORWARD_SHADOW
+    float4 forwardPos : TEXCOORD8;
 #endif
 };
 
@@ -326,6 +337,9 @@ VS_OUTPUT main(VS_INPUT IN) {
         OUT.shadowUVs.zw = ((shadowUV.xy - ShadowProjData.xy) / ShadowProjData.w) * float2(1, -1) + float2(0, 1);
     #endif
 
+#ifdef FORWARD_SHADOW
+    OUT.forwardPos = ForwardShadowPosition(OUT.sPosition);
+#endif
     return OUT;
 };
 
@@ -343,8 +357,8 @@ struct VS_OUTPUT {
     float4 vertexColor : COLOR0;
     float4 fogColor : COLOR1;
     float4 sPosition : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 lPosition : TEXCOORD1;
+    float4 uv : TEXCOORD0;          // .zw = forward shadow position .xy (every input register is taken)
+    float4 lPosition : TEXCOORD1;   // .w = forward shadow position .z
     float4 lightDir : TEXCOORD2;  // .w = .x of viewDir
     float4 light2 : TEXCOORD3;   // .w = .y of viewDir
     float4 light3 : TEXCOORD4;  // .w = .z of viewDir
@@ -380,7 +394,7 @@ float4 EyePosition : register(c16);
 VS_OUTPUT main(VS_INPUT IN) {
     VS_OUTPUT OUT;
     
-    OUT.uv = IN.uv.xy;
+    OUT.uv = IN.uv.xyxy;
     
     float4 position = IN.position.xyzw;
     
@@ -469,6 +483,9 @@ VS_OUTPUT main(VS_INPUT IN) {
     OUT.fogColor.a = exp2(fogStrength * FogParam.z);
     OUT.fogColor.rgb = FogColor.rgb;
 
+    float4 forwardPos = ForwardShadowPosition(OUT.sPosition);
+    OUT.uv.zw = forwardPos.xy;
+    OUT.lPosition.w = forwardPos.z;
     return OUT;
 };
 #endif // Vertex shaders.
@@ -500,10 +517,16 @@ struct PS_INPUT {
 #ifdef HAND_BLOOD
     float4 hbPos : TEXCOORD5;
 #endif
+#ifdef FORWARD_SHADOW
+    float4 forwardPos : TEXCOORD8;
+#endif
 };
 
 struct PS_OUTPUT {
     float4 color : COLOR0;
+#ifdef FORWARD_MARK
+    float4 mark : COLOR1;
+#endif
 };
 
 #if defined(DIFFUSE) || defined(ONLY_SPECULAR)
@@ -593,6 +616,10 @@ PS_OUTPUT main(PS_INPUT IN) {
     #ifdef ACTOR_WET
         roughness = ActorWetRoughness(roughness, wetDrop.z);
     #endif
+    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine
+        roughness = max(roughness, NVR_SkinSurface.x);
+        f0 = min(f0, 0.028);
+    }
     float2 material = float2(roughness, f0);
     
 
@@ -634,8 +661,11 @@ PS_OUTPUT main(PS_INPUT IN) {
     #endif
     
     #if !defined(DIFFUSE) && !defined(POINT)
-        float3 lighting = getSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb * shadowMultiplier), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        // the sun before the vanilla multiplier (for the forward sun share), then with it (the light colour scales linearly)
+        float3 sunLit = getSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        float3 lighting = sunLit * PBRToLinear(shadowMultiplier);
     #else
+        const float3 sunLit = 0;
         // Pointlights only.
         float3 lighting = getPointLightLighting(IN.lightDir.xyz, IN.lightDir.w, PBRToLinear(PSLightColor[0].rgb * shadowMultiplier), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
@@ -671,6 +701,10 @@ PS_OUTPUT main(PS_INPUT IN) {
     #else
         const bool firstPass = false;
     #endif
+    #ifdef FORWARD_MARK
+        // total as if the vanilla multiplier were not on the sun (the screen pass shadows that share of the pixel)
+        const float sunShare = ForwardSunShare(sunLit, lighting - sunLit * PBRToLinear(shadowMultiplier) + sunLit);
+    #endif
     lighting = PBRToGamma(lighting);
     ambientLit = PBRToGamma(ambientLit);
     
@@ -702,6 +736,10 @@ PS_OUTPUT main(PS_INPUT IN) {
     #else
         OUT.color.a = baseColor.a * AmbientColor.a;
     #endif
+    #ifdef FORWARD_MARK
+        OUT.color = ForwardDebugColor(IN.forwardPos, sunShare, OUT.color);
+        OUT.mark = ForwardMark(IN.forwardPos, sunShare);
+    #endif
 
     return OUT;
 }
@@ -720,8 +758,8 @@ struct PS_INPUT {
     float4 vertexColor : COLOR0;
     float4 fogColor : COLOR1;
     float4 sPosition : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 lPosition : TEXCOORD1;
+    float4 uv : TEXCOORD0;          // .zw = forward shadow position .xy
+    float4 lPosition : TEXCOORD1;   // .w = forward shadow position .z
     float4 lightDir : TEXCOORD2_centroid;  // .w = .x of viewDir
     float4 light2 : TEXCOORD3_centroid; // .w = .y of viewDir
     float4 light3 : TEXCOORD4_centroid; // .w = .z of viewDir
@@ -738,6 +776,9 @@ struct PS_INPUT {
 
 struct PS_OUTPUT {
     float4 color : COLOR0;
+#ifdef FORWARD_MARK
+    float4 mark : COLOR1;
+#endif
 };
 
 sampler2D BaseMap : register(s0);
@@ -813,6 +854,10 @@ PS_OUTPUT main(PS_INPUT IN) {
     #ifdef ACTOR_WET
         roughness = ActorWetRoughness(roughness, wetDrop.z);
     #endif
+    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine
+        roughness = max(roughness, NVR_SkinSurface.x);
+        f0 = min(f0, 0.028);
+    }
     float2 material = float2(roughness, f0);
     
     // Lighting.
@@ -821,7 +866,9 @@ PS_OUTPUT main(PS_INPUT IN) {
     float att;
     
     #ifndef OPT
-        float3 lighting = getSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        const float4 forwardPos = float4(IN.uv.zw, IN.lPosition.w, 1.0f);
+        const float3 sunLit = getSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        float3 lighting = sunLit;
     #else
         att = vanillaAtt(PSLightPosition[0].xyz - IN.lPosition.xyz, PSLightPosition[0].w);
         float3 lighting = getPointLightLightingAtt(IN.lightDir.xyz, att, PBRToLinear(PSLightColor[0].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
@@ -854,6 +901,9 @@ PS_OUTPUT main(PS_INPUT IN) {
     float3 ambientLit = getAmbientLightingPBR(PBRToLinear(AmbientColor.rgb), baseColor.rgb, normal.xyz, viewDir.xyz, worldUp, material, ao);
     lighting += ambientLit;
     
+    #ifdef FORWARD_MARK
+        const float sunShare = ForwardSunShare(sunLit, lighting);
+    #endif
     lighting = PBRToGamma(lighting);
     ambientLit = PBRToGamma(ambientLit);
     
@@ -874,6 +924,10 @@ PS_OUTPUT main(PS_INPUT IN) {
     finalColor.rgb = min(max(finalColor.rgb, 0.0), 60000.0); // no NaN/negative/Inf pixels (they showed as black blocks)
     OUT.color.rgb = finalColor.rgb;
     OUT.color.a = baseColor.a * AmbientColor.a;
+    #ifdef FORWARD_MARK
+        OUT.color = ForwardDebugColor(forwardPos, sunShare, OUT.color);
+        OUT.mark = ForwardMark(forwardPos, sunShare);
+    #endif
 
     return OUT;
 }

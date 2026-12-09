@@ -392,8 +392,39 @@ namespace MaterialRulesDraw {
 		return rule;
 	}
 
+	// Character skin: hands and bodies are drawn by the object shaders, which read their highlight mask as a glossy
+	// surface (they looked wet). Told apart by the diffuse texture's folder; hair, eyes and teeth are not skin.
+	static bool IsSkin(NiGeometry* geometry) {
+		BSShaderProperty* property = (BSShaderProperty*)geometry->GetProperty(NiProperty::PropertyType::kType_Shade);
+		if (!property) return false;
+		const UInt32 vtable = *(UInt32*)property;
+		if (vtable != 0x10AE0D0 && vtable != 0x10B9910) return false;
+		BSShaderPPLightingProperty* lighting = (BSShaderPPLightingProperty*)property;
+		const NiSourceTexture* diffuse = lighting->ppTextures[0] ? lighting->ppTextures[0][0] : nullptr;
+		if (!diffuse || !diffuse->ddsPath1) return false;
+		char path[MAX_PATH];
+		size_t n = 0;
+		for (const char* c = diffuse->ddsPath1; *c && n < MAX_PATH - 1; ++c) path[n++] = *c == '/' ? '\\' : (char)tolower((unsigned char)*c);
+		path[n] = 0;
+		const char* folder = strstr(path, "characters\\");
+		if (!folder) return false;
+		for (const char* other : { "hair", "eye", "beard", "brow", "lash", "teeth", "mouth" })
+			if (strstr(folder, other)) return false;
+		return true;
+	}
+
+	static float Skin = 0.0f;	// what c196 holds
+	static void SkinForObject(PBRShaders* pbr, NiGeometry* geometry) {
+		const float value = (pbr && pbr->Enabled && pbr->SkinRoughness > 0.0f && geometry && IsSkin(geometry)) ? pbr->SkinRoughness : 0.0f;
+		if (value == Skin) return;
+		Skin = value;
+		const float constant[4] = { value, 0.0f, 0.0f, 0.0f };
+		TheRenderManager->device->SetPixelShaderConstantF(196, constant, 1);
+	}
+
 	static void ForObject(NiGeometry* geometry) {
 		PBRShaders* pbr = TheShaderManager->Shaders.PBR;
+		SkinForObject(pbr, geometry);
 		if (!pbr || !pbr->Enabled || !pbr->MaterialRulesSettings.Enabled) {
 			if (Active && pbr) {
 				TheRenderManager->device->SetPixelShaderConstantF(197, (const float*)&pbr->MaterialRule, 1);
@@ -437,6 +468,9 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 	NiD3DPixelShaderEx* PixelShader = (NiD3DPixelShaderEx*)Pass->PixelShader;
 	IDirect3DVertexShader9* VertexShader2 = TheRenderManager->renderState->GetVertexShader();
 	IDirect3DPixelShader9* PixelShader2 = TheRenderManager->renderState->GetPixelShader();
+#ifdef NVR_DEV
+	if (ShadowsExteriorEffect* fs = TheShaderManager->Effects.ShadowsExteriors) fs->ForwardProbe(TheRenderManager->device);
+#endif
 
 	// Volumetric clouds: the game's cloud layers (SKYTEX.pso TESR_CloudsHide) are hidden in the main view while the clouds
 	// draw; set before the shader's constants are uploaded below. Reflections and other plugins' cubemaps keep them.
@@ -474,6 +508,9 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 	else {
 		Logger::Log("Error getting pixel shader for pass %s", Pointers::Functions::GetPassDescription(PassIndex));
 	}
+	// Forward sun shadows: RT1 (the mark) is bound only while a mark-writing NVGX shader draws in the main world pass
+	if (ShadowsExteriorEffect* shadows = TheShaderManager->Effects.ShadowsExteriors)
+		if (shadows->ForwardInWorld || shadows->ForwardMarkBound) shadows->ForwardOnBind(TheRenderManager->device, PixelShader, VertexShader);
 
 #ifdef NVR_DEV
 	// skin shader inventory: which of the game's skin shaders draw what (each pair logged once)
@@ -517,6 +554,7 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 			VertexShader ? VertexShader->Name : nullptr, Geometry ? Geometry->m_pcName : nullptr);
 	if (GpuProfiler::PreOn) GpuProfiler::PreStack(PixelShader ? PixelShader->Name : (VertexShader ? VertexShader->Name : NULL));
 	if (GpuProfiler::PreOn) GpuProfiler::PreBind(TheRenderManager->device, PreShaderId(PixelShader, VertexShader));
+	MaterialRulesDraw::Skin = -1.0f;
 	MaterialRulesDraw::Current[0] = -1.0f;	// new pass: NVR's SetupShader or another plugin may have written c197-c199, upload again
 	MaterialRulesDraw::ForObject(Geometry);
 	if (TheShaderManager->Shaders.ActorWetness)	// this draw's wetness (zero for anything that is not a wet actor)
@@ -554,7 +592,12 @@ void __fastcall RenderWorldSceneGraphHook(Main* This, UInt32 edx, Sun* SkySun, U
 	TerrainShaders::DevFirstPerson = IsFirstPerson != 0;
 #endif
 	TerrainShaders::BeginWorldScene();
+	// forward sun shadows. IsFirstPerson is really abRenderHands (true for the normal world render); the hands are drawn
+	// outside this call (player 1st-person node is culled here), so every call is the main view. The RT0 check filters the rest.
+	ShadowsExteriorEffect* shadows = TheShaderManager->Effects.ShadowsExteriors;
+	if (shadows && shadows->ForwardBeginWorld(TheRenderManager->device, false)) ForceVertexConstants = ForcePixelConstants = true;
 	(*RenderWorldSceneGraph)(This, SkySun, IsFirstPerson, WireFrame, Arg4);
+	if (shadows && shadows->ForwardEndWorld(TheRenderManager->device)) ForceVertexConstants = ForcePixelConstants = true;
 	TerrainShaders::EndWorldScene();
 	GpuProfiler::WorldEnd(TheRenderManager->device);
 #ifdef NVR_DEV
@@ -638,7 +681,8 @@ void InstallRenderPassDetours() {
 		|| TheSettingManager->GetSettingI("Shaders.PBR.MaterialRules", "Enabled") != 0 || TheSettingManager->GetSettingI("Shaders.PBR.Metal", "MetalOn") != 0);
 	if (!culling) Logger::Log("[HiddenObjectCulling] off (switch it on in the Performance page or the toml and restart)");
 	const bool wetness = TheShaderManager->Shaders.ActorWetness && ActorWetnessShaders::CompiledIn();
-	if (!culling && !materials && !wetness) {
+	const bool skin = !TheSettingManager->Original() && TheSettingManager->GetSettingF("Shaders.PBR.Main", "SkinRoughness") > 0.0f;
+	if (!culling && !materials && !wetness && !skin) {
 		Logger::Log("[HiddenObjectCulling] no RenderPassImmediately detours installed (culling, material rules/metal and actor wetness off at start)");
 		return;
 	}
@@ -653,7 +697,7 @@ void InstallRenderPassDetours() {
 	DetourAttach(&(PVOID&)RenderPassSkinned, &RenderPassSkinnedHook);
 	const LONG result = DetourTransactionCommit();
 	HiddenObjectCulling::Installed = culling && result == NO_ERROR;
-	MaterialRulesDraw::PerObject = materials && result == NO_ERROR;
+	MaterialRulesDraw::PerObject = (materials || skin) && result == NO_ERROR;
 	ActorWetPerObject = wetness && result == NO_ERROR;
 	Logger::Log("[HiddenObjectCulling] RenderPassImmediately_Standard 0xB98E80 and _Skinned 0xB99110 detoured: %s (error %ld)", result == NO_ERROR ? "installed" : "FAILED, nothing changed", result);
 	if (MaterialRulesDraw::PerObject) Logger::Log("[PBR] material rules: per-object upload via RenderPassImmediately_Standard/_Skinned");

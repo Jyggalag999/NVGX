@@ -88,6 +88,12 @@
       <PreprocessorDefinitions>NVR_DEV;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
+  <!-- Profiling build for a player's machine: /p:NvgxProfile=1 adds NVGX_PROFILE_BUILD (profiler, CSV, world breakdown and cell-change timing forced on, whatever the toml says). -->
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32' And '$(NvgxProfile)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>NVGX_PROFILE_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <ClCompile>
       <PrecompiledHeader>
@@ -125,6 +131,7 @@
     <ClCompile Include="..\src\base\SafeWrite.cpp" />
     <ClCompile Include="..\src\core\BinkManager.cpp" />
     <ClCompile Include="..\src\core\CellProfiler.cpp" />
+    <ClCompile Include="..\src\core\MemoryLog.cpp" />
     <ClCompile Include="..\src\core\CameraManager.cpp" />
     <ClCompile Include="..\src\core\CommandManager.cpp" />
     <ClCompile Include="..\src\core\EffectRecord.cpp" />
@@ -134,6 +141,7 @@
     <ClCompile Include="..\src\core\TestRunner.cpp" />
     <ClCompile Include="..\src\core\ShaderCoverage.cpp" />
     <ClCompile Include="..\src\core\Locations\LocationTests.cpp" />
+    <ClCompile Include="..\src\core\Locations\HotReload.cpp" />
     <ClCompile Include="..\lib\imgui\imgui.cpp">
       <ForcedIncludeFiles></ForcedIncludeFiles>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
@@ -239,6 +247,7 @@
     <ClCompile Include="..\src\effects\Aurora.cpp" />
     <ClCompile Include="..\src\effects\FantasySky.cpp" />
     <ClCompile Include="..\src\effects\SunGlare.cpp" />
+    <ClCompile Include="..\src\effects\MeshBlend.cpp" />
     <ClCompile Include="..\src\effects\HeatHaze.cpp" />
     <ClCompile Include="..\src\effects\TAA.cpp" />
     <ClCompile Include="..\src\effects\VolumetricClouds.cpp" />
@@ -284,6 +293,7 @@
     <ClInclude Include="..\src\core\OurFeatures.h" />
     <ClInclude Include="..\src\core\GameEventManager.h" />
     <ClInclude Include="..\src\core\CellProfiler.h" />
+    <ClInclude Include="..\src\core\MemoryLog.h" />
     <ClInclude Include="..\src\core\SkyColors.h" />
     <ClInclude Include="..\src\core\StormAudio.h" />
     <ClInclude Include="..\src\core\WeatherClass.h" />
@@ -307,6 +317,7 @@
     <ClInclude Include="..\src\core\Occlusion\OcclusionMath.h" />
     <ClInclude Include="..\src\core\Occlusion\Scheduler.h" />
     <ClInclude Include="..\src\core\Locations\LocationApply.h" />
+    <ClInclude Include="..\src\core\Locations\HotReload.h" />
     <ClInclude Include="..\src\core\Locations\LocationStatus.h" />
     <ClInclude Include="..\src\core\Locations\LocationConfig.h" />
     <ClInclude Include="..\src\core\Locations\IniDocument.h" />
@@ -369,6 +380,7 @@
     <ClInclude Include="..\src\effects\Aurora.h" />
     <ClInclude Include="..\src\effects\FantasySky.h" />
     <ClInclude Include="..\src\effects\SunGlare.h" />
+    <ClInclude Include="..\src\effects\MeshBlend.h" />
     <ClInclude Include="..\src\effects\HeatHaze.h" />
     <ClInclude Include="..\src\effects\TAA.h" />
     <ClInclude Include="..\src\effects\VolumetricClouds.h" />
