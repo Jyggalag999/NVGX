@@ -15,6 +15,10 @@ per-frame overhead. It also has a settings menu you can actually use with a mous
 <p><strong>The defaults trade a little visual quality for performance.</strong> <code>PerformancePreset</code> is on and trims the sun and lamp
 shadows (shorter range, a bit softer, fewer tiny objects casting them) for roughly 2 ms back per frame. Since 1.2 two small
 terrain shortcuts (<code>IsoHeightTaps</code>, <code>ParallaxLite</code>) are on too and change the picture slightly. If you'd rather have full quality, switch them off on the menu's Performance page. Your own settings are never touched.</p>
+<p><strong>Shadows and ambient occlusion are all still here</strong>, on by default: sun shadows, contact shadows, lamp shadows
+indoors and ambient occlusion, with lamp shadows outdoors as an option. Most of the speed-ups go into making them
+cheaper. There's also a newer, optional ambient occlusion (Shaders &gt; AmbientLight). The
+<a href="guide.html#shadows-and-ambient-occlusion">user guide</a> has the details.</p>
 
 <h2><img src="assets/docs-images-headers-readme-31-against-441-and-boutique.png" alt="3.1 against 4.4.1 and Boutique" /></h2><div class="bench"><div class="row"><span>NVR 4.4.1</span><div class="bar" style="width:69.9%"></div><b>43.0 FPS</b></div><div class="row"><span>Boutique</span><div class="bar" style="width:76.7%"></div><b>47.2 FPS</b></div><div class="row us"><span>NVGX 3.1</span><div class="bar" style="width:100.0%"></div><b>61.5 FPS</b></div><p class="fine">Average FPS over 12 tests on one PC. 3.1 ran with its performance preset and extra effects on. Details and limits are below.</p></div>
 <details><summary><a>Full benchmark table and its limits</a></summary><p><a id="31-against-441-and-boutique"></a></p>
@@ -205,7 +209,7 @@ was missing.</p>
 preset you already have should work in NVGX without breaking. Every addition was built to stay compatible and configurable, with a full
 set of options for preset makers and for anyone who just wants to change how their game looks.</p>
 <p>To bring an old preset up to date there is a drag-and-drop converter in <code>tools\PresetConvert</code>. It keeps your values,
-renames what NVGX renamed, lists what NVGX does not use, and keeps your original files, marked <code>.original</code> when it converts a folder in place.</p>
+renames what NVGX renamed, lists what NVGX does not use, and keeps your original files, marked <code>.original</code> when it converts a folder in place. <a href="https://github.com/Jyggalag999/NVGX/blob/main/docs/PRESET_CONVERTER.md">How to use it</a>.</p>
 <p><a id="whats-changed"></a></p>
 <h2><img src="assets/docs-images-headers-whats-changed.png" alt="What's changed" /></h2>
 <p>Each version's changes are in <a href="changelog.html">CHANGELOG.md</a>, newest first. In short, 2.0 is faster, adds a pile of new
@@ -228,6 +232,9 @@ now sit on the pages of the effects they belong to.</p>
 <p>3.4 adds an aurora, a fantasy night sky and sun glare (all off by default), fixes flickering sun shadows, and removes a
 speed-up that could break first-person arm animations after using a door.</p>
 <p>3.4.1 fixes a crash when the menu's Weathers page was drawn.</p>
+<p>3.4.2 fixes the dithered grass, leaves and hair under DXVK, along with a few smaller problems.</p>
+<p>3.5.0 adds mesh edge blending and forward shadows (both off by default) and a memory log for crash reports. It also
+fixes the blood splash, occlusion flickering around lamps, and purple surfaces at night in PBR mode 0.</p>
 <p><a id="how-to-use-it"></a></p>
 <h2><img src="assets/docs-images-headers-how-to-use-it.png" alt="How to use it" /></h2>
 <p>The <a href="guide.html">user guide</a> covers every feature in plain language: what it does, where it is in the

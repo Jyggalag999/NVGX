@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>User guide - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html">Install</a><a href="showcase.html">Showcase</a><a href="guide.html" class="on">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#1-the-basics">1. The basics</a><a class="l3" href="#first-launch">First launch</a><a class="l3" href="#updating">Updating</a><a class="l3" href="#opening-the-menu-and-saving">Opening the menu and saving</a><a class="l3" href="#how-the-menu-is-laid-out">How the menu is laid out</a><a class="l3" href="#your-settings-file">Your settings file</a><a class="l3" href="#the-stock-nvr-switch">The Stock NVR switch</a><a class="l3" href="#whats-on-and-off-by-default">What&#x27;s on and off by default</a><a class="l2" href="#2-menu-tools">2. Menu tools</a><a class="l3" href="#see-through-edit-mode">See-through edit mode</a><a class="l3" href="#keybinds-page">Keybinds page</a><a class="l3" href="#style-page">Style page</a><a class="l2" href="#3-performance">3. Performance</a><a class="l3" href="#performance-preset">Performance preset</a><a class="l3" href="#speed-ups">Speed-ups</a><a class="l3" href="#speed-ups-that-change-the-picture-a-little">Speed-ups that change the picture a little</a><a class="l3" href="#occlusion-culling">Occlusion culling</a><a class="l3" href="#profiler-and-logs">Profiler and logs</a><a class="l2" href="#4-locations-built-in-cartographer">4. Locations (built-in Cartographer)</a><a class="l3" href="#when-it-runs">When it runs</a><a class="l3" href="#how-a-preset-gets-picked">How a preset gets picked</a><a class="l3" href="#the-locations-window">The Locations window</a><a class="l3" href="#preset-editor">Preset editor</a><a class="l2" href="#5-weather-presets-and-time-of-day">5. Weather presets and time of day</a><a class="l3" href="#weather-page">Weather page</a><a class="l3" href="#weather-presets">Weather presets</a><a class="l3" href="#time-slots-dawn-day-dusk-night">Time slots (Dawn, Day, Dusk, Night)</a><a class="l3" href="#forcing-weather">Forcing weather</a><a class="l2" href="#6-sky-and-sun">6. Sky and sun</a><a class="l3" href="#sky-colours">Sky colours</a><a class="l3" href="#sky-tint">Sky tint</a><a class="l3" href="#physical-sky">Physical sky</a><a class="l3" href="#sky-dither">Sky dither</a><a class="l3" href="#sun-page-and-smooth-sun-shadows">Sun page and smooth sun shadows</a><a class="l3" href="#sun-glare">Sun glare</a><a class="l3" href="#aurora">Aurora</a><a class="l3" href="#fantasy-night-sky">Fantasy night sky</a><a class="l2" href="#7-clouds-and-storms">7. Clouds and storms</a><a class="l3" href="#volumetric-clouds">Volumetric clouds</a><a class="l3" href="#cloud-looks">Cloud looks</a><a class="l3" href="#a-second-higher-cloud-layer">A second, higher cloud layer</a><a class="l3" href="#cloud-shadows-and-reflections">Cloud shadows and reflections</a><a class="l3" href="#lightning">Lightning</a><a class="l3" href="#lightning-colours">Lightning colours</a><a class="l3" href="#sandstorm">Sandstorm</a><a class="l3" href="#sand-piling-up">Sand piling up</a><a class="l3" href="#storm-sounds">Storm sounds</a><a class="l2" href="#8-rain-snow-and-ice">8. Rain, snow and ice</a><a class="l3" href="#wet-surfaces-and-puddles">Wet surfaces and puddles</a><a class="l3" href="#snow-detection">Snow detection</a><a class="l3" href="#snow-on-the-ground">Snow on the ground</a><a class="l3" href="#deep-snow-trails">Deep snow trails</a><a class="l3" href="#snow-on-the-lens">Snow on the lens</a><a class="l3" href="#icy-water">Icy water</a><a class="l3" href="#blood-in-snow-and-puddles">Blood in snow and puddles</a><a class="l3" href="#rain-wetness-on-people">Rain wetness on people</a><a class="l2" href="#9-light-fog-and-atmosphere">9. Light, fog and atmosphere</a><a class="l3" href="#volumetric-fog-and-the-modern-fog-model">Volumetric fog and the modern fog model</a><a class="l3" href="#volumetric-light">Volumetric light</a><a class="l3" href="#cloud-shafts-and-god-rays">Cloud shafts and god rays</a><a class="l3" href="#mist-pockets">Mist pockets</a><a class="l3" href="#ambient-light">Ambient light</a><a class="l3" href="#heat-haze">Heat haze</a><a class="l3" href="#bloom-look">Bloom look</a><a class="l3" href="#desert-haze-preset">Desert haze preset</a><a class="l2" href="#10-colour-and-tone">10. Colour and tone</a><a class="l3" href="#lut-colour-grading">LUT colour grading</a><a class="l3" href="#tonemapping-additions">Tonemapping additions</a><a class="l3" href="#temporal-anti-aliasing-taa">Temporal anti-aliasing (TAA)</a><a class="l3" href="#anisotropic-filtering">Anisotropic filtering</a><a class="l2" href="#11-ground-characters-and-materials">11. Ground, characters and materials</a><a class="l3" href="#terrain-variation-and-blending">Terrain variation and blending</a><a class="l3" href="#pbr-modes">PBR modes</a><a class="l3" href="#sunlight-through-grass">Sunlight through grass</a><a class="l3" href="#skin-shader">Skin shader</a><a class="l3" href="#blood-on-your-weapon-and-hands">Blood on your weapon and hands</a><a class="l2" href="#12-weapon-scopes">12. Weapon scopes</a><a class="l3" href="#b42-optics-scopes">B42 Optics scopes</a><a class="l2" href="#13-making-presets-a-walkthrough">13. Making presets: a walkthrough</a><a class="l2" href="#14-troubleshooting">14. Troubleshooting</a><a class="l2" href="#15-bug-reports-ideas-and-help">15. Bug reports, ideas and help</a></details></aside><article><p><a id="user-guide"></a></p>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>User guide - NVGX</title><meta property="og:type" content="website"><meta property="og:title" content="NVGX: New Vegas Graphics Extender"><meta property="og:description" content="A graphics extender for Fallout: New Vegas. It puts performance first and adds new looks and tools."><meta property="og:image" content="https://jyggalag999.github.io/NVGX/assets/thumbnail.png"><meta property="og:image:width" content="1280"><meta property="og:image:height" content="640"><meta property="og:url" content="https://jyggalag999.github.io/NVGX/"><meta name="twitter:card" content="summary_large_image"><link rel="stylesheet" href="assets/style.css"></head><body><header><div class="in"><a class="brand" href="index.html">NVGX</a><nav><a href="index.html">Home</a><a href="install.html">Install</a><a href="showcase.html">Showcase</a><a href="guide.html" class="on">User guide</a><a href="performance.html">Performance</a><a href="requirements.html">Requirements</a><a href="changelog.html">Changelog</a><a href="https://github.com/Jyggalag999/NVGX">GitHub</a></nav></div></header><main class="wrap doc"><aside class="toc"><details open><summary>On this page</summary><a class="l2" href="#1-the-basics">1. The basics</a><a class="l3" href="#first-launch">First launch</a><a class="l3" href="#updating">Updating</a><a class="l3" href="#old-presets-and-the-converter">Old presets and the converter</a><a class="l3" href="#opening-the-menu-and-saving">Opening the menu and saving</a><a class="l3" href="#how-the-menu-is-laid-out">How the menu is laid out</a><a class="l3" href="#your-settings-file">Your settings file</a><a class="l3" href="#the-stock-nvr-switch">The Stock NVR switch</a><a class="l3" href="#whats-on-and-off-by-default">What&#x27;s on and off by default</a><a class="l2" href="#2-menu-tools">2. Menu tools</a><a class="l3" href="#see-through-edit-mode">See-through edit mode</a><a class="l3" href="#keybinds-page">Keybinds page</a><a class="l3" href="#style-page">Style page</a><a class="l2" href="#3-performance">3. Performance</a><a class="l3" href="#performance-preset">Performance preset</a><a class="l3" href="#speed-ups">Speed-ups</a><a class="l3" href="#speed-ups-that-change-the-picture-a-little">Speed-ups that change the picture a little</a><a class="l3" href="#occlusion-culling">Occlusion culling</a><a class="l3" href="#profiler-and-logs">Profiler and logs</a><a class="l3" href="#memory-log">Memory log</a><a class="l3" href="#profile-csv">Profile CSV</a><a class="l2" href="#4-locations-built-in-cartographer">4. Locations (built-in Cartographer)</a><a class="l3" href="#when-it-runs">When it runs</a><a class="l3" href="#how-a-preset-gets-picked">How a preset gets picked</a><a class="l3" href="#the-locations-window">The Locations window</a><a class="l3" href="#preset-editor">Preset editor</a><a class="l2" href="#5-weather-presets-and-time-of-day">5. Weather presets and time of day</a><a class="l3" href="#weather-page">Weather page</a><a class="l3" href="#weather-presets">Weather presets</a><a class="l3" href="#time-slots-dawn-day-dusk-night">Time slots (Dawn, Day, Dusk, Night)</a><a class="l3" href="#forcing-weather">Forcing weather</a><a class="l2" href="#6-sky-and-sun">6. Sky and sun</a><a class="l3" href="#sky-colours">Sky colours</a><a class="l3" href="#sky-tint">Sky tint</a><a class="l3" href="#physical-sky">Physical sky</a><a class="l3" href="#sky-dither">Sky dither</a><a class="l3" href="#sun-page-and-smooth-sun-shadows">Sun page and smooth sun shadows</a><a class="l3" href="#sun-glare">Sun glare</a><a class="l3" href="#aurora">Aurora</a><a class="l3" href="#fantasy-night-sky">Fantasy night sky</a><a class="l2" href="#7-clouds-and-storms">7. Clouds and storms</a><a class="l3" href="#volumetric-clouds">Volumetric clouds</a><a class="l3" href="#cloud-looks">Cloud looks</a><a class="l3" href="#a-second-higher-cloud-layer">A second, higher cloud layer</a><a class="l3" href="#cloud-shadows-and-reflections">Cloud shadows and reflections</a><a class="l3" href="#lightning">Lightning</a><a class="l3" href="#lightning-colours">Lightning colours</a><a class="l3" href="#sandstorm">Sandstorm</a><a class="l3" href="#sand-piling-up">Sand piling up</a><a class="l3" href="#storm-sounds">Storm sounds</a><a class="l2" href="#8-rain-snow-and-ice">8. Rain, snow and ice</a><a class="l3" href="#wet-surfaces-and-puddles">Wet surfaces and puddles</a><a class="l3" href="#snow-detection">Snow detection</a><a class="l3" href="#snow-on-the-ground">Snow on the ground</a><a class="l3" href="#deep-snow-trails">Deep snow trails</a><a class="l3" href="#snow-on-the-lens">Snow on the lens</a><a class="l3" href="#icy-water">Icy water</a><a class="l3" href="#blood-in-snow-and-puddles">Blood in snow and puddles</a><a class="l3" href="#rain-wetness-on-people">Rain wetness on people</a><a class="l2" href="#9-light-fog-and-atmosphere">9. Light, fog and atmosphere</a><a class="l3" href="#shadows-and-ambient-occlusion">Shadows and ambient occlusion</a><a class="l3" href="#forward-sun-shadows">Forward sun shadows</a><a class="l3" href="#volumetric-fog-and-the-modern-fog-model">Volumetric fog and the modern fog model</a><a class="l3" href="#volumetric-light">Volumetric light</a><a class="l3" href="#cloud-shafts-and-god-rays">Cloud shafts and god rays</a><a class="l3" href="#mist-pockets">Mist pockets</a><a class="l3" href="#ambient-light">Ambient light</a><a class="l3" href="#heat-haze">Heat haze</a><a class="l3" href="#bloom-look">Bloom look</a><a class="l3" href="#desert-haze-preset">Desert haze preset</a><a class="l2" href="#10-colour-and-tone">10. Colour and tone</a><a class="l3" href="#lut-colour-grading">LUT colour grading</a><a class="l3" href="#tonemapping-additions">Tonemapping additions</a><a class="l3" href="#temporal-anti-aliasing-taa">Temporal anti-aliasing (TAA)</a><a class="l3" href="#anisotropic-filtering">Anisotropic filtering</a><a class="l2" href="#11-ground-characters-and-materials">11. Ground, characters and materials</a><a class="l3" href="#terrain-variation-and-blending">Terrain variation and blending</a><a class="l3" href="#mesh-edge-blending">Mesh edge blending</a><a class="l3" href="#pbr-modes">PBR modes</a><a class="l3" href="#sunlight-through-grass">Sunlight through grass</a><a class="l3" href="#skin-shader">Skin shader</a><a class="l3" href="#blood-on-your-weapon-and-hands">Blood on your weapon and hands</a><a class="l3" href="#blood-on-the-screen">Blood on the screen</a><a class="l2" href="#12-weapon-scopes">12. Weapon scopes</a><a class="l3" href="#b42-optics-scopes">B42 Optics scopes</a><a class="l2" href="#13-making-presets-a-walkthrough">13. Making presets: a walkthrough</a><a class="l2" href="#14-troubleshooting">14. Troubleshooting</a><a class="l2" href="#15-bug-reports-ideas-and-help">15. Bug reports, ideas and help</a></details></aside><article><p><a id="user-guide"></a></p>
 <h1><img src="assets/docs-images-headers-guide-user-guide.png" alt="User guide" /></h1>
 <p>This is the plain-language guide to NVGX (New Vegas Graphics Extender): what each feature
 does, where it lives in the menu, whether it's on out of the box, and how to use it when you're making your own
@@ -16,6 +16,8 @@ finish. A black screen with a progress bar and a shader count shows how far it i
 shaders and start at normal speed. Changing a setting that alters shader
 code (PBR mode, Terrain blending or variation, Physical sky, Skin shader, Sunlight through grass, Rain wetness on
 people, Blood on your weapon and hands) compiles the affected shaders again on the next start.</p>
+<p><strong>NVAC doesn't work with NVGX.</strong> If New Vegas Anti-Crash (<code>Data\NVSE\Plugins\nvac.dll</code>) is installed, NVGX shows a
+message and closes the game. Disable or remove NVAC before you start.</p>
 <h3 id="updating">Updating</h3>
 <p>You don't need to clear the shader cache yourself anymore. The first time you start the game with a new version, the
 DLL deletes the old compiled shaders and compiles them again, so that launch is slow once (see First launch; automatic
@@ -23,12 +25,19 @@ clearing is not yet confirmed in game). If
 something still looks off after an update, deleting the two <code>Cache</code> folders by hand still works:
 <code>Data\Shaders\NewVegasReloaded\Shaders\Cache</code> and <code>Data\Shaders\NewVegasReloaded\Effects\Cache</code>. On MO2 they
 usually sit in Overwrite or inside the NVGX mod folder, so check both. Keep your own <code>NewVegasReloaded.dll.toml</code> when you update (see Your settings file).</p>
+<h3 id="old-presets-and-the-converter">Old presets and the converter</h3>
+<p>Presets made for New Vegas Reloaded or an older NVGX work as they are. NVGX reads the old LUT and fog setting names
+too. To bring a preset's files up to date anyway, use the preset converter (<code>NVGXPresetConverter.exe</code>, source in
+<code>tools\PresetConvert</code>). Drag the preset's folder, archive or file onto it. It renames old settings, turns the ones
+NVGX doesn't use into comments, and keeps each original file beside the new one with <code>.original</code> added. The
+<a href="https://github.com/Jyggalag999/NVGX/blob/main/docs/PRESET_CONVERTER.md">preset converter guide</a> covers the details and how to undo a conversion.</p>
 <h3 id="opening-the-menu-and-saving">Opening the menu and saving</h3>
 <ul>
 <li><strong>End</strong> opens and closes the settings menu.</li>
 <li><strong>Delete</strong> opens and closes the Locations window (preset manager).</li>
 <li>Changes show up right away, but they're only kept if you <strong>save</strong>: press <strong>Enter</strong> with the menu open, or click
-Save in the menu's top bar. Revert (top bar) throws away what you changed since the last save. Where Save writes
+Save in the menu's top bar. If the settings file can't be written, the menu says so and your changes stay unsaved.
+Revert (top bar) throws away what you changed since the last save. Where Save writes
 is described under <a href="#your-settings-file">Your settings file</a>.</li>
 <li>All keys can be changed on the <a href="#keybinds-page">Keybinds page</a>.</li>
 </ul>
@@ -73,10 +82,13 @@ settings.</p>
 the ground with drifts and footprints, and snow on the lens (see <a href="#8-rain-snow-and-ice">section 8</a>).</p>
 <p><strong>On by default, changes the picture slightly</strong>: the Performance preset (shorter, softer sun and lamp shadows),
 IsoHeightTaps, ParallaxLite, HiddenObjectCulling. Switch them off on the Performance page if you want full quality. Smooth sun shadows are on too.</p>
-<p><strong>On by default</strong>: Locations (built-in Cartographer), which only changes anything where preset files apply.</p>
+<p><strong>On by default</strong>: sun shadows, contact shadows, indoor lamp shadows and ambient occlusion (see
+<a href="#shadows-and-ambient-occlusion">Shadows and ambient occlusion</a>), and Locations (built-in Cartographer), which only
+changes anything where preset files apply.</p>
 <p><strong>Off by default</strong>: the new looks in this guide, including weather presets, time slots, sky colours, sky tint,
 physical sky, volumetric clouds and everything built on them, lightning, the modern fog model, mist, volumetric light,
-ambient light, heat haze, bloom look, sandstorm, sand piling, storm sounds, blood stains, blood on your weapon, rain
+ambient light, forward sun shadows, mesh edge blending, heat haze, bloom look, sandstorm, sand piling, storm sounds,
+blood stains, blood on your weapon, blood on the screen, rain
 wetness on people, the skin shader, sunlight through grass, deep snow trails, icy water, TAA, LUT, terrain
 variation/blending and the PBR modes.</p>
 <p>A line saying <em>Not yet confirmed in game</em> means that feature is in the build but nobody has signed off on how it
@@ -246,15 +258,30 @@ carry particle effects (dust, smoke) are never hidden, so they don't blink (this
 in game). About +12% FPS where it was measured.</p>
 <p><code>MaxQueriesPerFrame</code> and <code>MaxAnswerAge</code> tune how fast it reacts. <code>AnimThrottle</code> (off) updates the bones of
 far-away hidden NPCs every other frame.
-<code>Governor</code> (off) switches culling off in places where it clearly makes frames longer.</p>
+<code>Governor</code> (off) switches culling off in places where it clearly makes frames longer.
+<code>TerrainLOD</code> (off) also culls distant terrain. It is off because far terrain could flicker.</p>
 <h3 id="profiler-and-logs">Profiler and logs</h3>
-<p><strong>Where:</strong> sidebar, Main &gt; Main &gt; Profiler. <strong>Default: all off.</strong></p>
+<p><strong>Where:</strong> sidebar, Main &gt; Main &gt; Profiler. <strong>Default: off</strong>, except <code>StartupLog</code> and <code>MemoryLog</code>.</p>
 <ul>
 <li><code>Enabled</code>: writes the GPU cost of every effect and shadow pass to <code>NVGX.log</code> every few seconds.</li>
 <li><code>WorldBreakdown</code>: adds a per-category split (terrain, objects, grass, water and so on).</li>
 <li><code>CellChangeTiming</code>: logs how the 300 frames after each cell change went.</li>
-<li><code>StartupLog</code>: logs every startup step. Turn this on if the game won't reach the main menu.</li>
+<li><code>StartupLog</code> (on by default): logs every startup step, your Windows, game and DXVK versions and the loaded plugin DLLs.</li>
 </ul>
+<h3 id="memory-log">Memory log</h3>
+<p><strong>Where:</strong> Main &gt; Main &gt; Profiler, <code>MemoryLog</code>. <strong>Default: on.</strong></p>
+<p>New Vegas is a 32-bit game, so it can only use 4 GB of memory, and running out is a common cause of crashes. With this
+on, <code>NVGX.log</code> gets <code>[Mem]</code> lines that show how much of those 4 GB is used, how much is free, the largest free block
+left and how much NVGX itself holds. A line is written at startup, on every cell change, every <code>MemoryLogSeconds</code>
+(60 by default; 0 writes only at startup, cell changes and low memory) and whenever memory runs low.</p>
+<p>You don't need to do anything with it while playing. If the game crashes, send <code>NVGX.log</code> along with your crash log:
+the last <code>[Mem]</code> lines show whether memory ran out. The profiler doesn't have to be on for this.</p>
+<h3 id="profile-csv">Profile CSV</h3>
+<p><strong>Where:</strong> Main &gt; Main &gt; Profiler, <code>Csv</code>. <strong>Default: off.</strong> The profiler (<code>Enabled</code>) has to be on.</p>
+<p>Every profiler report is also added to <code>NVGX.profile.csv</code> next to <code>NVGX.log</code>, one row per number: frame times,
+hitches, whether the frame was waiting on the CPU or the GPU, memory, and the cost of each effect. Each session starts
+with your GPU, CPU, RAM and resolution. Open it in Excel and filter by section to compare settings or builds, or attach
+it to a performance report.</p>
 <p><a id="4-locations-built-in-cartographer"></a></p>
 <h2><img src="assets/docs-images-headers-guide-4-locations-built-in-cartographer.png" alt="4. Locations (built-in Cartographer)" /></h2>
 <p>This is Cartographer's job done inside the DLL: different graphics settings per cell, worldspace and weather, applied
@@ -533,7 +560,7 @@ leaves that colour out.</li>
 <p>Use it for green strikes in a radiation storm, or different colours per weather preset.</p>
 <h3 id="sandstorm">Sandstorm</h3>
 <p><strong>Where:</strong> Shaders &gt; Sandstorm. <strong>Default: off.</strong> Only draws during a storm.</p>
-<p><strong>Being reworked.</strong> A full-screen sandstorm effect in sandstorm weathers: drifting plumes of dust, a dimmed sun, gusts, and a wall of dust that rolls in when the storm starts. Its look and settings are still changing.</p>
+<p>A full-screen sandstorm effect in sandstorm weathers: drifting plumes of dust, a dimmed sun, gusts, and a wall of dust that rolls in when the storm starts.</p>
 <ul>
 <li><code>Visibility</code>: how far you can see in the full storm.</li>
 <li><code>Plumes</code>, <code>PlumeScale</code>: how strongly the dust gathers into clumps, and how wide they are.</li>
@@ -557,7 +584,8 @@ so Shaders &gt; SnowAccumulation has to be on (it is by default). Footprints and
 <li><code>ColorR/G/B</code>: a tint over the sand's own colour. 1 leaves it as photographed.</li>
 <li><code>ForceAmount</code>: for testing, holds that much sand in any weather. -1 is normal.</li>
 </ul>
-<p>So far the sand tends to lie as an even blanket, with little visible drifting.</p>
+<p>So far the sand tends to lie as an even blanket, with little visible drifting. Known issue: how much sand coats walls
+and windows can change as you turn the camera.</p>
 <h3 id="storm-sounds">Storm sounds</h3>
 <p><strong>Where:</strong> Shaders &gt; StormAudio (<code>Enabled</code> for storm wind, <code>SnowSteps</code> for footsteps).
 <strong>Default: both off.</strong></p>
@@ -578,7 +606,8 @@ clouds and things on screen, and rings spread where you or nearby characters ste
 <ul>
 <li><code>Quality</code>: 1 reflects the sky only, 2 adds reflections of the scene up to 100 m, 3 (default) up to 200 m.</li>
 <li><code>WetLook</code>, <code>WetDarkening</code>, <code>WetSheen</code>: how strong the wet look is. <code>WetLook = 0</code> wets flat ground only.</li>
-<li><code>PuddleDepth</code>: shallow puddles on flat ground in long rain. 0 keeps water in hollows only.</li>
+<li><code>PuddleDepth</code>: shallow puddles on flat ground in long rain. They fill from the level of the ground around them,
+lowest spots first, stay off slopes and don't leave a line of water along roof edges. 0 keeps water in hollows only.</li>
 <li><code>PuddleMaxRise</code>: how high a hollow can fill, so sidewalks stay dry.</li>
 <li><code>FootstepRipples</code>: the rings from footsteps.</li>
 </ul>
@@ -600,10 +629,9 @@ sun (the melting is not yet confirmed in game). The detail covers about 85 m aro
 </ul>
 <h3 id="deep-snow-trails">Deep snow trails</h3>
 <p><strong>Where:</strong> Shaders &gt; SnowAccumulation &gt; Depth. <strong>Default: off</strong> (<code>TrailDepth</code> 0). Needs footprints on.</p>
-<p><em>Not yet confirmed in game.</em></p>
 <p>Turns the footprints near you into dips with walls, a shaded floor and a rim of pushed-up snow. They fill in while it
 snows. The ground itself doesn't move: feet stay on top, and a print seen edge-on has no real cut. It doesn't work on
-sand.</p>
+sand. The effect is subtle, and easiest to see from behind.</p>
 <ul>
 <li><code>TrailDepth</code>: how deep a print looks. 12 is about shin-deep powder.</li>
 <li><code>TrailDistance</code>: how close to the camera the deep prints are drawn (1100 is about 15 m).</li>
@@ -622,8 +650,7 @@ replaces the water, and <code>Dusting</code> adds loose snow on top.</p>
 <h3 id="blood-in-snow-and-puddles">Blood in snow and puddles</h3>
 <p><strong>Where:</strong> Shaders &gt; BloodStains. <strong>Default: off.</strong></p>
 <p>Wounds and deaths stain snow cover and rain puddles red. Dry ground keeps the game's own blood. Snow stains need snow
-accumulation on, and puddle stains need wet surfaces. Whether hits on corpses leave blood, and the latest smoother
-look, are not yet confirmed in game.</p>
+accumulation on, and puddle stains need wet surfaces.</p>
 <ul>
 <li><code>Strength</code>: how strongly the blood shows.</li>
 <li><code>LifetimeHours</code>: game hours until a stain has faded. <code>RainWash</code> and <code>SnowBury</code> clear it sooner.</li>
@@ -644,6 +671,35 @@ roof check for characters yet, so someone under a porch still gets wet.</p>
 </ul>
 <p><a id="9-light-fog-and-atmosphere"></a></p>
 <h2><img src="assets/docs-images-headers-guide-9-light-fog-and-atmosphere.png" alt="9. Light, fog and atmosphere" /></h2>
+<h3 id="shadows-and-ambient-occlusion">Shadows and ambient occlusion</h3>
+<p>NVGX keeps all the shadows and ambient occlusion of the extender it's built on, and many of the
+<a href="#speed-ups">Speed-ups</a> exist to make them cheaper.</p>
+<ul>
+<li><strong>Sun shadows</strong> (Shaders &gt; ShadowsExteriors). <strong>Default: on.</strong> Rendered shadow maps for the sun and moon outdoors,
+near to far. <code>Darkness</code> sets how dark they are, and the Forms pages pick which kinds of objects cast them. They glide
+as the sun moves (see <a href="#sun-page-and-smooth-sun-shadows">Sun page and smooth sun shadows</a>).</li>
+<li><strong>Contact shadows</strong> (Shaders &gt; ShadowsExteriors &gt; ScreenSpace). <strong>Default: on.</strong> Small screen-space shadows that fill
+in fine detail the shadow maps miss.</li>
+<li><strong>Lamp shadows indoors</strong> (Shaders &gt; ShadowsInteriors). <strong>Default: on.</strong> Up to 12 lamps cast shadows (<code>LightPoints</code>),
+out to <code>DrawDistance</code>. <code>PlayerShadowThirdPerson</code> adds your own character's shadow.</li>
+<li><strong>Lamp shadows outdoors</strong> (Shaders &gt; ShadowsExteriors, <code>UsePointShadowsDay</code> and <code>UsePointShadowsNight</code>).
+<strong>Default: off.</strong> They need a slight darkening of the whole screen, so they're left off.</li>
+<li><strong>Ambient occlusion</strong> (Shaders &gt; AmbientOcclusion). <strong>Default: on.</strong> Darkens creases, corners and the spots where
+objects sit close together. Exteriors and interiors have their own settings.</li>
+<li><strong>Ambient light</strong> (Shaders &gt; AmbientLight). <strong>Default: off.</strong> A newer half-resolution ambient occlusion that replaces
+the one above when it's on (see <a href="#ambient-light">Ambient light</a>).</li>
+</ul>
+<p>The <a href="#performance-preset">Performance preset</a>, on by default, makes the sun and lamp shadows a bit shorter and
+softer, and stops the tiniest objects casting them. Turn it off on the Performance page for full shadow quality.</p>
+<h3 id="forward-sun-shadows">Forward sun shadows</h3>
+<p><strong>Where:</strong> Shaders &gt; ShadowsExteriors, <code>ForwardShadows</code>. <strong>Default: off.</strong></p>
+<p>Normally a sun shadow darkens everything under it, including the light from lamps, fires and glowing signs, so a
+lamp-lit wall in the shade of a building turns dark too. With forward shadows on, NVGX's object, land and parallax
+shaders tell the shadow pass how much of each pixel's light comes from the sun. The shadow then dims only the sunlight,
+and lamps, fires and glow stay lit inside it. Trees, grass, skin and your weapon are shadowed as before.</p>
+<p>Sun shadows (Shaders &gt; ShadowsExteriors) have to be on. It costs about 0.1 ms per frame (measured under DXVK). You'll
+see it most in towns in the late afternoon, where street lamps and neon sit in building shadows, like the Strip and
+Freeside.</p>
 <h3 id="volumetric-fog-and-the-modern-fog-model">Volumetric fog and the modern fog model</h3>
 <p><strong>Where:</strong> Shaders &gt; VolumetricFog (<code>Modern</code>). <strong>Default: off.</strong></p>
 <p>The modern model replaces the fog's look with a more physical one: sun glow in the fog, stronger colour at sunrise
@@ -654,9 +710,9 @@ and sunset, aerial perspective on distant hills. Separate settings for exteriors
 <p>Visible light shafts and glow in the air from the sun. Outdoors only, and sun shadows have to be on. It doesn't replace
 the god rays.</p>
 <ul>
-<li><code>Strength</code>: how much light the lit air adds.</li>
+<li><code>Strength</code>: how much light the lit air adds. Capped at 3.</li>
 <li><code>Darken</code>: how much shaded air dims what's behind it.</li>
-<li><code>Density</code>: thicker air gives stronger, hazier shafts over a shorter distance.</li>
+<li><code>Density</code>: thicker air gives stronger, hazier shafts over a shorter distance. Capped at 2.</li>
 <li><code>Anisotropy</code>: how much the glow gathers around the sun.</li>
 <li><code>RainStrength</code>: how much of the effect stays in rain.</li>
 <li>The Night section has its own values.</li>
@@ -689,8 +745,10 @@ system's top-down map ends (<code>Distance</code> on Shaders &gt; ShadowsExterio
 corners and the ground under things.</p>
 <ul>
 <li><code>OcclusionStrength</code> and <code>DarkestOcclusion</code>: how dark it gets.</li>
-<li><code>Radius</code>: how far it reaches.</li>
+<li><code>Radius</code>: how far it reaches (100 by default). Larger values give a wider dark halo around people.</li>
 <li><code>DrawDistance</code>: where it has faded out.</li>
+<li><code>Temporal</code> (off by default): blends the occlusion with the last few frames. It no longer flickers around lamps, but
+it can make the shading shimmer, so it stays off.</li>
 </ul>
 <h3 id="heat-haze">Heat haze</h3>
 <p><strong>Where:</strong> Shaders &gt; HeatHaze. <strong>Default: off.</strong> About 0.08 ms, outside in hot hours.</p>
@@ -737,7 +795,6 @@ vibrance, fade, shadow and highlight colour). These blend through presets too.</
 <li><strong>Bake</strong> saves the LUT plus your grade as a new LUT file. <strong>Save LUT to current weather preset</strong> puts it in the
 current weather's preset.</li>
 </ul>
-<p>A drag-and-drop converter for LUT files is in the <code>tools</code> folder.</p>
 <h3 id="tonemapping-additions">Tonemapping additions</h3>
 <p><strong>Where:</strong> Shaders &gt; Tonemapping.</p>
 <p>The tonemapper is picked by name at the top of the page, with one picker for exteriors and one for interiors.</p>
@@ -769,8 +826,22 @@ itself has to be on (it is off by default).</p>
 <ul>
 <li><strong>Terrain variation</strong>: breaks up the repeating pattern of ground textures. About 0.03 ms.</li>
 <li><strong>Terrain blending</strong>: rocks and objects blend into the ground instead of showing a hard edge. About 0.2-0.3 ms
-and some extra video memory.</li>
+and some extra video memory. It's still fairly buggy, so use it with care and turn it off if something looks wrong.</li>
 </ul>
+<h3 id="mesh-edge-blending">Mesh edge blending</h3>
+<p><strong>Where:</strong> Shaders &gt; MeshBlend. <strong>Default: off.</strong></p>
+<p>Softens the hard line where two meshes cut into each other, like a rock sunk into the ground or two wall pieces meeting
+at an angle. Colour from both sides is mixed in a thin band along the seam. Leaves, grass and water are left alone.</p>
+<ul>
+<li><code>Strength</code> (1): how strong the mix is. 1 is half and half on the seam itself. Up to 4, and above 1 the band also
+gets wider.</li>
+<li><code>Radius</code> (10, about 15 cm): how far from the seam colour is mixed.</li>
+<li><code>NormalThreshold</code> (30 degrees): how sharp a corner has to be to count as a seam. Lower also softens gentle creases.</li>
+<li><code>MaxDistance</code> (3000): no blending further away than this; it fades out toward it.</li>
+<li><code>DebugView</code>: 1 shows the seams it finds in white.</li>
+</ul>
+<p>Use it for rocky ground and ruins, where boulders and debris poke through the land with a sharp outline. It works,
+but it's still fairly buggy, so use it with care and turn it off if something looks wrong.</p>
 <h3 id="pbr-modes">PBR modes</h3>
 <p><strong>Where:</strong> Shaders &gt; PBR. Restart needed. PBR itself (Shaders &gt; PBR) is off by default and has to be on for any
 of this to show.</p>
@@ -780,6 +851,9 @@ of this to show.</p>
 <li><strong>1</strong>: this build's PBR: ambient light from sky and ground, shine from the specular mask, roughness from gloss.</li>
 <li><strong>2</strong>: original shaders with a metal look and per-texture material rules.</li>
 </ul>
+<p>Mode 0 keeps the sky colour out of the ambient light, so surfaces don't turn purple at night.</p>
+<p><code>SkinRoughness</code> (0.8 by default): character skin drawn by the PBR shaders, such as hands and bodies, is kept at least
+this rough, so it doesn't look wet or plastic. Higher is more matte, 0 turns it off. Restart after changing it.</p>
 <p>Also on that page: <strong>PBR metal look</strong> and <strong>PBR material rules</strong> (both off). The metal look judged metal by colour
 and could turn dull tan surfaces like sandbags gold, which is why it stays off by default. Material rules
 (<code>NewVegasReloaded.dll.materials.txt</code>) set the material per texture instead.</p>
@@ -796,7 +870,6 @@ Flicker Fix should keep working. Tree leaves aren't covered.</p>
 <p>Use it for low morning and evening sun.</p>
 <h3 id="skin-shader">Skin shader</h3>
 <p><strong>Where:</strong> Shaders &gt; Skin. <strong>Default: off.</strong> Restart needed.</p>
-<p><em>Not yet confirmed in game.</em></p>
 <p>Gives faces and bodies a soft, coloured shadow edge, light coming through ears when you look toward the sun, and proper
 highlights, while keeping the game's face colours.</p>
 <ul>
@@ -818,6 +891,18 @@ Skin shader on; with it off they stay clean.</p>
 <li><code>DryTime</code>, <code>FadeTime</code>: how fast it dries and wears off. <code>FadeTime</code> 0 keeps it.</li>
 <li><code>Run</code>, <code>RunTime</code>: how far and how fast drops run.</li>
 <li><code>DebugView</code>: 1 shows it fully bloodied, so you can check it without a fight.</li>
+</ul>
+<h3 id="blood-on-the-screen">Blood on the screen</h3>
+<p><strong>Where:</strong> Shaders &gt; BloodLens. <strong>Default: off.</strong></p>
+<p>When you get hurt, blood splashes on the screen and fades. A splash needs a hit that takes at least <code>MinDamage</code> health
+(2), and then has a <code>Chance</code> (60%) of showing. A hard fall counts too. Every splash looks different, with pooled and
+thin blood, spray and runs.</p>
+<ul>
+<li><code>Chance</code>: percent chance a qualifying hit splashes. Lower it if the screen gets covered too often in big fights.</li>
+<li><code>MinDamage</code>: raise it so scratches don't splash.</li>
+<li><code>Duration</code> (8): seconds a splash takes to fade. It replaces the old <code>Time</code> setting.</li>
+<li><code>Intensity</code> (0.8): how opaque the blood is.</li>
+<li><code>ColorR</code>, <code>ColorG</code>, <code>ColorB</code>: the blood colour.</li>
 </ul>
 <p><a id="12-weapon-scopes"></a></p>
 <h2><img src="assets/docs-images-headers-guide-12-weapon-scopes.png" alt="12. Weapon scopes" /></h2>
@@ -865,8 +950,12 @@ and add its settings (<strong>Add</strong> or <strong>Add all on this page</stro
 <li><strong>Stuck on a black screen at the first start</strong>: shaders are compiling, which can take 3 minutes or more the first
 time. Give it time before assuming it hung.</li>
 <li><strong>Game won't reach the main menu</strong>: a popup tells you if the defaults toml or shader folder is missing (only part
-of the zip got installed). Otherwise turn on <code>StartupLog</code> (Main &gt; Main &gt; Profiler) and check the last <code>[Startup]</code>
-line in <code>NVGX.log</code>.</li>
+of the zip got installed). Otherwise check the last <code>[Startup]</code> line in <code>NVGX.log</code>. If there is none,
+turn on <code>StartupLog</code> (Main &gt; Main &gt; Profiler) and start again.</li>
+<li><strong>A message about NVAC and the game closes</strong>: NVGX does not work with New Vegas Anti-Crash (<code>nvac.dll</code>). Disable it.</li>
+<li><strong>Grass, leaves, hair or fences look dotted under DXVK</strong>: <code>DisableTMSAAWithDXVK</code> (Main &gt; Main &gt; Misc, on by default)
+fixes this by turning transparency multisampling off, so those edges are not smoothed by MSAA. Needs a restart.
+Your game INI is not changed.</li>
 <li><strong>Locations does nothing</strong>: check that <code>Cartographer.esp</code> is disabled, then look at the Current location tab for
 the reason.</li>
 <li><strong>Performance preset not active</strong>: an older toml may say <code>PerformancePreset = false</code>. Switch it on and save.</li>

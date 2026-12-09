@@ -5,7 +5,7 @@
 replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
 closes the game until you disable one of them.</p>
 </blockquote>
-<p><strong>You need:</strong> Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), and xNVSE. The
+<p><strong>You need:</strong> Fallout: New Vegas 1.4.0.525 (the normal Steam or GOG version, 4GB patched), xNVSE and Vanilla Plus Terrain. The
 <a href="requirements.html">requirements page</a> lists the rest.</p>
 <h2 id="compatibility"><img src="assets/docs-images-headers-compatibility.png" alt="Compatibility" /></h2>
 <ul>
@@ -16,6 +16,8 @@ closes the game until you disable one of them.</p>
 is still installed, NVGX shows a message and closes the game.</li>
 <li><strong>Doesn't work with</strong> NV Forever. NVGX is a 32-bit DLL for the normal 32-bit game, and NV Forever is 64-bit, so it
 can't load there.</li>
+<li><strong>Doesn't work with</strong> NVAC (New Vegas Anti-Crash, <code>nvac.dll</code>). Disable it. If it is still installed, NVGX shows a
+message and closes the game.</li>
 </ul>
 <p><strong>Download:</strong> from the <a href="https://www.nexusmods.com/newvegas/mods/100877?tab=files">Files tab on Nexus</a>. The main file,
 <code>NVGX-New-Vegas-Graphics-Extender-vX.Y.Z.zip</code>, is the whole mod. The preset converter and DXVK zips are optional extras.</p>
@@ -80,9 +82,9 @@ remove it, delete those two files.</p>
 <li><strong>NVGX shows a message and closes the game:</strong> another graphics extender is still active, so disable that mod. Keep
 the small <code>NewVegasReloaded.dll</code> that comes with NVGX. Some mods look for that file name to find NVGX.</li>
 <li><strong>A popup says the defaults toml or shader folder is missing:</strong> only part of the zip got installed. Install it again.</li>
-<li><strong>The game won't reach the main menu:</strong> open <code>NewVegasReloaded.dll.toml</code>, set <code>StartupLog = true</code> under
-<code>[_Main.Main.Profiler]</code>, start again, and send me <code>NVGX.log</code> and your <code>CrashLogger.log</code>. The last <code>[Startup]</code> line shows
-where it stopped.</li>
+<li><strong>The game won't reach the main menu:</strong> send me <code>NVGX.log</code> and your <code>CrashLogger.log</code>. The startup log is on by default, and the
+last <code>[Startup]</code> line shows where it stopped. If there are no <code>[Startup]</code> lines, set <code>StartupLog = true</code> under
+<code>[_Main.Main.Profiler]</code> in <code>NewVegasReloaded.dll.toml</code> and start again.</li>
 <li><strong>The picture looks wrong after an update:</strong> delete <code>Data\Shaders\NewVegasReloaded\Shaders\Cache</code> and
 <code>Data\Shaders\NewVegasReloaded\Effects\Cache</code>. On MO2 look in both <strong>Overwrite</strong> and the <code>NVGX</code> mod folder.</li>
 <li><strong>The performance preset isn't kicking in:</strong> an earlier NVGX build may have saved <code>PerformancePreset = false</code> in your

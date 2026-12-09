@@ -26,8 +26,8 @@ closes the game until you disable one of them.</p>
 <td>NVGX is an xNVSE plugin. xNVSE also switches the game's keyboard/mouse to shared mode, which the menu relies on for normal mouse input</td>
 </tr>
 <tr>
-<td>LOD Flicker Fix</td>
-<td>The usual companion for a graphics extender</td>
+<td>Vanilla Plus Terrain</td>
+<td>NVGX's terrain shaders are made for its terrain passes. Without <code>VanillaPlusTerrain.dll</code> NVGX shows a message and closes the game</td>
 </tr>
 </tbody>
 </table></div>
@@ -56,7 +56,7 @@ closes the game until you disable one of them.</p>
 </tr>
 <tr>
 <td>LOD Flicker Fix</td>
-<td>Sunlight through grass replaces only the grass pixel shaders, so the fix should keep working (not yet confirmed in game)</td>
+<td>Recommended against distant flicker, no longer required. NVGX works with and without its depth change. Sunlight through grass replaces only the grass pixel shaders, so the fix keeps working</td>
 </tr>
 <tr>
 <td>DXVK</td>
@@ -153,6 +153,11 @@ folders and files on the first save.</li>
 <td>NV Forever</td>
 <td>NVGX is a 32-bit DLL made for the normal 32-bit <code>FalloutNV.exe</code>. NV Forever is 64-bit</td>
 <td>NVGX can't load into it at all. Use the normal game</td>
+</tr>
+<tr>
+<td>NVAC (New Vegas Anti-Crash, <code>nvac.dll</code>)</td>
+<td>NVGX does not work with it</td>
+<td>Disable or remove it. If <code>nvac.dll</code> is still installed, NVGX shows a message and closes the game</td>
 </tr>
 <tr>
 <td>Standalone OcclusionCulling.dll</td>
