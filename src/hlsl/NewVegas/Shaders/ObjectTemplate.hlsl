@@ -256,6 +256,12 @@ float4 EyePosition : register(c16);
 
 float4 TESR_DebugVar : register(c40);
 
+// World up in this mesh's own axes, set per draw by NVGX (Render.cpp UpForObject). Zero if never set: plain model up then.
+float4 NVR_ObjectUp : register(c150);
+float3 ObjectUp() {
+    return dot(NVR_ObjectUp.xyz, NVR_ObjectUp.xyz) > 0.25 ? NVR_ObjectUp.xyz : float3(0, 0, 1);
+}
+
 VS_OUTPUT main(VS_INPUT IN) {
     VS_OUTPUT OUT;
     
@@ -295,8 +301,12 @@ VS_OUTPUT main(VS_INPUT IN) {
     #endif
     
     #ifdef HAS_AMBIENT
-        // World up in tangent space (exact for yaw-only objects).
-        OUT.up = mul(tbn, float3(0, 0, 1));
+        // World up in tangent space. Skinned positions are already in world axes.
+        #ifdef SKIN
+            OUT.up = mul(tbn, float3(0, 0, 1));
+        #else
+            OUT.up = mul(tbn, ObjectUp());
+        #endif
     #endif
     
     #if LIGHTS > 1 || NUM_PT_LIGHTS > 1
@@ -391,6 +401,12 @@ float4 EyePosition : register(c16);
     #define lightOffset 1
 #endif
 
+// World up in this mesh's own axes, set per draw by NVGX (Render.cpp UpForObject). Zero if never set: plain model up then.
+float4 NVR_ObjectUp : register(c150);
+float3 ObjectUp() {
+    return dot(NVR_ObjectUp.xyz, NVR_ObjectUp.xyz) > 0.25 ? NVR_ObjectUp.xyz : float3(0, 0, 1);
+}
+
 VS_OUTPUT main(VS_INPUT IN) {
     VS_OUTPUT OUT;
     
@@ -462,8 +478,12 @@ VS_OUTPUT main(VS_INPUT IN) {
         OUT.light6.w = lightUsed * LightData[lightOffset + 5].w;
     #endif
     
-    // World up in tangent space (exact for yaw-only objects). With 9 lights every interpolator is taken, but the .w of light4-6 is unused by the pixel shader.
-    float3 worldUp = mul(tbn, float3(0, 0, 1));
+    // World up in tangent space (skinned positions are already in world axes). With 9 lights every interpolator is taken, but the .w of light4-6 is unused by the pixel shader.
+    #ifdef SKIN
+        float3 worldUp = mul(tbn, float3(0, 0, 1));
+    #else
+        float3 worldUp = mul(tbn, ObjectUp());
+    #endif
     #if MAX_LIGHTS > 4
         OUT.light4.w = worldUp.x;
         OUT.light5.w = worldUp.y;

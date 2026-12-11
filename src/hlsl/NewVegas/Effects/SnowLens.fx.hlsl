@@ -187,9 +187,10 @@ float4 LensPS(VSOUT IN) : COLOR0 {
 	float3 drop = 0.0f;
 	float2 shine = 0.0f;
 
-	[unroll]
+	// [loop] on both: one Flake pair in the code instead of 18 (compile 3.1 s -> 0.5 s; same maths)
+	[loop]
 	for (int y = -1; y <= 1; y++) {
-		[unroll]
+		[loop]
 		for (int x = -1; x <= 1; x++) {
 			float2 cell = base + float2(x, y);
 			if (cell.x < 0.0f || cell.y < 0.0f || cell.x >= TESR_SnowLensGrid.x || cell.y >= TESR_SnowLensGrid.y) continue;

@@ -1,5 +1,6 @@
 #include "CompileSplash.h"
 #include "Menu/RyeFont.h"
+#include "ShaderCompileQueue.h"
 #include <d3dx9core.h>
 #include <set>
 #include <algorithm>
@@ -21,62 +22,10 @@ namespace {
 		return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 	}
 
-	// Same rules as ShaderManager::LoadShader / ShaderRecord::LoadShader: a game shader name loads when it belongs to a
-	// collection and its template (if it has one) or its own <name>.hlsl exists, once each for the default, Exteriors
-	// and Interiors folders. Effects: one per <name>.fx.hlsl.
+	// The shaders counted are the ones the prewarm queue walks (ShaderCompileQueue::CountJobs: same rules as
+	// ShaderManager::LoadShader / ShaderRecord::LoadShader). Effects: one per <name>.fx.hlsl.
 	unsigned CountTotal() {
-		std::set<std::string> names;
-		const char* subs[3] = { "", "Exteriors\\", "Interiors\\" };
-		// Effects load before the shader collections are registered, so count with a temporary set of our own
-		// (constructing one only reads its menu switch) and the loader's own matching rule.
-		WaterShaders water; TonemappingShaders tonemapping; POMShaders pom; PBRShaders pbr; SkyShaders sky;
-		SkinShaders skin; GrassShaders grass; TerrainShaders terrain;
-		ShaderManager::ShadersStruct s{ &water, &tonemapping, &pom, &pbr, NULL, &sky, &skin, &grass, &terrain };
-		GrassLightingShaders grassLighting; s.GrassLighting = &grassLighting;
-		ShaderCollection* collections[] = { s.Water, s.Tonemapping, s.POM, s.PBR, s.Sky, s.Skin, s.Grass, s.Terrain, s.GrassLighting };
-
-		for (ShaderCollection* c : collections) {
-			for (auto& [name, temp] : c->Templates()) {
-				std::string n(name);
-				if (!temp.Name || ShaderManager::MatchShaderCollection(s, n.c_str()) != c) continue;
-				for (const char* sub : subs)
-					if (Exists(std::string(ShadersPath) + sub + temp.Name + ".hlsl")) names.insert(sub + n);
-			}
-		}
-		for (const char* sub : subs) {
-			WIN32_FIND_DATAA f;
-			HANDLE h = FindFirstFileA((std::string(ShadersPath) + sub + "*.hlsl").c_str(), &f);
-			if (h == INVALID_HANDLE_VALUE) continue;
-			do {
-				std::string n(f.cFileName);
-				n.resize(n.size() - 5);	// drop ".hlsl"
-				if (n.find(".vso") == std::string::npos && n.find(".pso") == std::string::npos) continue;	// templates
-				ShaderCollection* c = ShaderManager::MatchShaderCollection(s, n.c_str());
-				if (c && c->GetTemplate(n.c_str()).Name == NULL) names.insert(sub + n);
-			} while (FindNextFileA(h, &f));
-			FindClose(h);
-		}
-
-		// Shaders our own code loads by name from a subfolder (Shadows\, Bink\...): every .hlsl in a folder that is not
-		// Includes, Cache or the Exteriors/Interiors variants above.
-		{
-			WIN32_FIND_DATAA d;
-			HANDLE hd = FindFirstFileA((std::string(ShadersPath) + "*").c_str(), &d);
-			if (hd != INVALID_HANDLE_VALUE) {
-				do {
-					if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == '.') continue;
-					const std::string dir(d.cFileName);
-					if (!_stricmp(dir.c_str(), "Includes") || !_strnicmp(dir.c_str(), "Cache", 5) || !_stricmp(dir.c_str(), "Exteriors") || !_stricmp(dir.c_str(), "Interiors")) continue;	// Cache*: also renamed cache copies
-					WIN32_FIND_DATAA f;
-					HANDLE h = FindFirstFileA((std::string(ShadersPath) + dir + "\\*.hlsl").c_str(), &f);
-					if (h == INVALID_HANDLE_VALUE) continue;
-					do names.insert(dir + "\\" + f.cFileName); while (FindNextFileA(h, &f));
-					FindClose(h);
-				} while (FindNextFileA(hd, &d));
-				FindClose(hd);
-			}
-		}
-
+		const unsigned shaders = ShaderCompileQueue::CountJobs();
 		unsigned effects = 0;
 		WIN32_FIND_DATAA f;
 		HANDLE h = FindFirstFileA((std::string(EffectsPath) + "*.fx.hlsl").c_str(), &f);
@@ -84,8 +33,8 @@ namespace {
 			do effects++; while (FindNextFileA(h, &f));
 			FindClose(h);
 		}
-		Logger::Log("CompileSplash: %u shaders + %u effects to load", (unsigned)names.size(), effects);
-		return (unsigned)names.size() + effects;
+		Logger::Log("CompileSplash: %u shaders + %u effects to load", shaders, effects);
+		return shaders + effects;
 	}
 
 	// The menu's five colors (Main.Menu.Style) and the shades derived from them, as MenuTheme does.
@@ -198,7 +147,7 @@ namespace {
 		if (SUCCEEDED(device->BeginScene())) {
 			char status[160];
 			sprintf_s(status, "Compiling shaders...  %u / %u  (%d%%)", Processed, total, (int)(done * 100.0f));
-			const char* name = "NVGX: New Vegas Graphics Extender";
+			const char* name = PluginVersion::NameWithVersion();
 			const LONG o = max(1L, px(3));
 			for (LONG x = -1; x <= 1; x++)
 				for (LONG y = -1; y <= 1; y++)
@@ -235,7 +184,26 @@ void CompileSplash::Tick(bool Compiling) {
 	Draw(TheRenderManager->device);
 }
 
+// Called by the shader loader while it waits on a worker thread. Draws the screen at most every 100 ms; a warm start
+// (everything from the cache) waits only briefly, so nothing is drawn until it has waited about half a second.
+void CompileSplash::Pump() {
+	static unsigned stalls = 0;
+	if (Finished) return;
+	stalls++;
+	if (!Compiled && stalls < 5) return;
+	if (!TheRenderManager || !TheRenderManager->device || !TheShaderManager) return;
+	if (!Total) Total = CountTotal();
+	MSG msg;
+	PeekMessageA(&msg, NULL, 0, 0, PM_NOREMOVE);
+	const ULONGLONG now = GetTickCount64();
+	if (now - LastDraw < 100) return;
+	LastDraw = now;
+	if (TheRenderManager->device->TestCooperativeLevel() != D3D_OK) return;
+	Draw(TheRenderManager->device);
+}
+
 void CompileSplash::Done() {
+	ShaderCompileQueue::Finish();	// first game frame: the prewarm workers are done or no longer needed
 	if (Finished) return;
 	Finished = true;
 	if (Compiled) Logger::Log("CompileSplash: %u of %u counted shaders/effects loaded before the first frame, %u compiled", Processed, Total, Compiled);

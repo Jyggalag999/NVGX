@@ -1,4 +1,6 @@
 #include <regex>
+#include "ShaderCompiler.h"
+#include "ShaderCompileQueue.h"
 #ifdef NVR_DEV
 #include "ShaderCoverage.h"
 #endif
@@ -94,8 +96,42 @@ bool EffectRecord::LoadEffect() {
 	strcat(EffectCompiledPath, Name);
 	strcat(EffectCompiledPath, ".fx");
 
-	HRESULT prepass = D3DXPreprocessShaderFromFileA(EffectSourcePath, NULL, NULL, &EffectSource, &Errors);
-	if (prepass == D3D_OK) {
+	// d3dcompiler_47 (fx_2_0), off the main thread when the prewarm queue has it; D3DX below stays as the per-effect fallback
+	bool viaCompiler = false;
+	if (ShaderCompiler::Available()) {
+		ShaderJob job;
+		if (ShaderWork::MakeEffectJob(Name, job)) {
+			ShaderWorkResult r;
+			if (!ShaderCompileQueue::Take(job, r)) r = ShaderWork::Run(job, false, true);
+			if (r.PreprocessOk && !r.CompileFailed && !r.Code.empty()) {
+				if (!r.CompileErrors.empty()) Logger::Log("%s", r.CompileErrors.c_str());
+				HRESULT loaded = D3DXCreateEffect(TheRenderManager->device, r.Code.data(), (UINT)r.Code.size(), NULL, NULL, D3DXFX_LARGEADDRESSAWARE, NULL, &Effect, &Errors);
+				if (SUCCEEDED(loaded) && Effect) {
+					if (r.Source.empty()) ShaderWork::ReadAll(job.PreprocPath, r.Source);
+					if (!r.Source.empty() && SUCCEEDED(D3DXCreateBuffer((UINT)r.Source.size(), &EffectSource)))
+						memcpy(EffectSource->GetBufferPointer(), r.Source.data(), r.Source.size());
+					CompileSplash::Tick(r.CompileNeeded);	// progress screen: one effect handled
+					if (r.CompileNeeded) Logger::Log("Effect compiled: %s", EffectPreprocessedPath);
+					viaCompiler = true;
+					success = true;
+				}
+				else {
+					ReportError(loaded);
+					if (Errors) { Logger::Log((char*)Errors->GetBufferPointer()); Errors->Release(); Errors = NULL; }
+					if (Effect) { Effect->Release(); Effect = NULL; }
+				}
+			}
+			else {
+				if (!r.PreprocessErrors.empty()) Logger::Log("%s", r.PreprocessErrors.c_str());
+				if (!r.CompileErrors.empty()) Logger::Log("%s", r.CompileErrors.c_str());
+			}
+			if (!viaCompiler) Logger::Log("[ShaderCompile] effect fallback: %s", Name);
+		}
+	}
+
+	HRESULT prepass = viaCompiler ? D3D_OK : D3DXPreprocessShaderFromFileA(EffectSourcePath, NULL, NULL, &EffectSource, &Errors);
+	if (viaCompiler) {}
+	else if (prepass == D3D_OK) {
 		bool Compile = !CheckPreprocessResult(EffectPreprocessedPath, EffectSource);
 		bool CompiledExists = FileExists(EffectCompiledPath);
 

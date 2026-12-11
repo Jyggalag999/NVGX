@@ -34,3 +34,9 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER (AUTHOR) 'AS IT IS', WITHOUT W
 THIS SOFTWARE IS DISTRIBUTED FOR FREE AND ANY EXPRESS OR IMPLIED MONEY REQUEST IS DISCLAIMED BY THE AUTHOR. YOU CANNOT EARN MONEY (DIRECTLY OR INDIRECTLY) WITH ITS DISTRIBUTION.
 
 HAVE FUN!
+
+NVGX NAME AND BRANDING:
+Additional terms under GNU GPL version 3 section 7 cover the NVGX name, logo and branding. Short version: you may not use the name NVGX (or a name meant to look like it, or "NVGX but better" style names) for your own work, and you may not claim to be affiliated with or endorsed by NVGX. Full text: [NAME-AND-BRANDING-TERMS.md](NAME-AND-BRANDING-TERMS.md).
+
+NVGX ART AND DOCUMENTATION:
+The NVGX logo, images, website and the documentation written for NVGX are not program code and are licensed separately under CC BY-NC-ND 4.0. See [ASSETS-LICENSE.md](ASSETS-LICENSE.md).

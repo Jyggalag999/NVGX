@@ -3,6 +3,28 @@
 
 NVGX: New Vegas Graphics Extender, newest first. Dates are YYYY-MM-DD.
 
+<a id="361-2026-12-11"></a>
+## 3.6.1 (2026-12-11)
+
+License update, no code changes to the game side.
+
+- New: name and branding terms ([NAME-AND-BRANDING-TERMS.md](NAME-AND-BRANDING-TERMS.md)). Forks can use the code under the GPL but can't use the NVGX name or claim to be official.
+- New: the NVGX art and documentation are licensed separately under CC BY-NC-ND 4.0 ([ASSETS-LICENSE.md](ASSETS-LICENSE.md)).
+
+<a id="360-2026-12-10"></a>
+## 3.6.0 (2026-12-10)
+
+Startup shader compiling is much faster. With an empty shader cache, the wait went from about 5 minutes to about 12 seconds on a 16-thread CPU.
+
+- Faster: shaders and effects compile with Windows' newer shader compiler (d3dcompiler_47) on every CPU thread at once. Before, the old D3DX compiler did them one at a time. The new `ShaderCompileThreads` setting (Main > Performance) sets the thread count: 0 uses all of them (default), 1 compiles one at a time like before. If the game runs low on memory, compiling pauses until it frees up.
+- Faster: on later launches, shaders whose files haven't changed load straight from the cache without being read and checked again.
+- Faster: Volumetric Clouds and Snow Lens compile several times faster, and Volumetric Clouds runs a little faster on the GPU too.
+- The first launch after updating recompiles everything once, because the old compiler's cache gets replaced.
+- The name shown at startup, on the main menu and the compile screen, now includes the version.
+- Fixed: in PBR mode, rocks and other tilted meshes changed colour when they switched to LOD. The sky/ground ambient split now uses true world up.
+- New: NVGX refuses to start when NVHR (New Vegas Heap Replacer) is installed, because NVHR made it crash. A message says why.
+- The NVAC check also finds renamed copies of NVAC now.
+
 <a id="350-2026-12-08"></a>
 ## 3.5.0 (2026-12-09)
 

@@ -1,5 +1,7 @@
 #include "ShaderRecord.h"
 #include "OptCounters.h"
+#include "ShaderCompiler.h"
+#include "ShaderCompileQueue.h"
 #ifdef NVR_DEV
 #include "ShaderCoverage.h"
 #include <algorithm>
@@ -98,177 +100,68 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 
 	ShaderRecord* ShaderProg = NULL;
 	ID3DXBuffer* ShaderSource = NULL;
-	ID3DXBuffer* Shader = NULL;
-	ID3DXBuffer* Errors = NULL;
 	ID3DXConstantTable* ConstantTable = NULL;
-	void* Function = NULL;
-	char ShaderProfile[7];
-	
-	char BaseDirectory[MAX_PATH];
-	char CacheDirectory[MAX_PATH];
-	char ShaderSourcePath[MAX_PATH];
-	char ShaderPreprocessedPath[MAX_PATH];
-	char ShaderCompiledPath[MAX_PATH];
 #ifdef NVR_DEV
 	bool covCompiled = false;
 #endif
-	
-	// Build filenames.
-	strcpy(BaseDirectory, ShadersPath);
-	strcpy(CacheDirectory, BaseDirectory);
-	strcat(CacheDirectory, "Cache\\");
-	if (SubPath) strcat(BaseDirectory, SubPath);
-	if (SubPath) strcat(CacheDirectory, SubPath);
 
-	strcpy(ShaderSourcePath, BaseDirectory);
-	if (Template.Name != NULL) {
-		strcat(ShaderSourcePath, Template.Name);
-	}
-	else {
-		strcat(ShaderSourcePath, Name);
-	}
-	strcat(ShaderSourcePath, ".hlsl");
+	// Job (main thread) -> work (a worker thread if the prewarm queue has it, else here) -> finish (here).
+	ShaderJob job;
+	if (!ShaderWork::MakeJob(Name, SubPath, Template, job)) return ShaderProg;	// no .hlsl for it
 
-	if (!FileExists(ShaderSourcePath)) {
-		return ShaderProg;
-	}
+	const bool legacy = !ShaderCompiler::Available();	// no d3dcompiler_47: D3DX on the main thread, as before
+	ShaderWorkResult r;
+	if (legacy || !ShaderCompileQueue::Take(job, r)) r = ShaderWork::Run(job, legacy, true);
 
-	strcpy(ShaderPreprocessedPath, CacheDirectory);
-	strcat(ShaderPreprocessedPath, Name);
-	strcat(ShaderPreprocessedPath, ".hlsl");
-
-	strcpy(ShaderCompiledPath, CacheDirectory);
-	strcat(ShaderCompiledPath, Name);
-
-	D3DXMACRO* Macros = &(Template.Defines[0]);
-	auto appendDefine = [&](const char* name, const char* value) {
-		int i = 0;
-		bool nullFound = false;
-		while (!nullFound && i < 28) {
-			nullFound = Template.Defines[i].Name == NULL;
-			if (!nullFound) i++;
-		}
-		if (i >= 28) return;
-		Template.Defines[i] = { name, value };
-		Template.Defines[i + 1] = { NULL, NULL }; // Ensure null termination
-	};
-	if (TheRenderManager->IsReversedDepth()) appendDefine("REVERSED_DEPTH", "");
-	// Settings that change the object shaders' code (restart to apply): metal and per-texture material rules (p84 port).
-	// Compat.OriginalBehaviour = true: none of these (stock shader code)
-	if (!TheSettingManager->Original()) {
-		if (TheSettingManager->GetSettingI("Shaders.PBR.Main", "Mode") == 1) {	// PBR mode 1 = ours (0 = original NVR, 2 = p84 metal look); mode 0 adds no define = today's shader text
-			appendDefine("PBR_MODE", "1");
-			static bool pbrModeLogged = false;
-			if (!pbrModeLogged) { pbrModeLogged = true; Logger::Log("[PBR] Mode 1 (ours): define added to the object shaders"); }
-		}
-		const bool pbrMode2 = TheSettingManager->GetSettingI("Shaders.PBR.Main", "Mode") == 2;	// PBR mode 2 = p84's metal look: mode 0 shaders with MetalOn + MaterialRules forced on
-		if (pbrMode2) { static bool m2Logged = false; if (!m2Logged) { m2Logged = true; Logger::Log("[PBR] Mode 2 (metal look): original shaders, MetalOn + MaterialRules forced on"); } }
-		if (pbrMode2 || TheSettingManager->GetSettingI("Shaders.PBR.Metal", "MetalOn") || TheSettingManager->GetSettingI("Shaders.PBR.MaterialRules", "Enabled")) appendDefine("PBR_METAL", "1");
-		if (pbrMode2 || TheSettingManager->GetSettingI("Shaders.PBR.MaterialRules", "Enabled")) appendDefine("MATERIAL_RULES", "1");
-		if (HandBloodShaders::CompiledIn()) appendDefine("HAND_BLOOD", "1");	// blood on the first-person weapon and gloves (Vegas Shaders port)
-		if (ActorWetnessShaders::CompiledIn()) appendDefine("ACTOR_WET", "1");	// rain wetness on people and creatures
-		if (TheSettingManager->GetSettingI("Shaders.Sky.Physical", "Enabled")) appendDefine("PHYSICAL_SKY_ON", "1");
-		if (TheSettingManager->GetSettingI("Shaders.Terrain.Blending", "Enabled")) {	// land shaders: blend into objects
-			appendDefine("TERRAIN_BLEND", "1");
-			static bool blendLogged = false;
-			if (!blendLogged) { blendLogged = true; Logger::Log("[Terrain] Blending ON (define added to the land shaders)"); }
-		}
-		if (TheSettingManager->GetSettingI("Shaders.Terrain.Variation", "Enabled")) {	// land shaders: stochastic 2-tap variation
-			appendDefine("TERRAIN_VARIATION", "1");
-			static bool variationLogged = false;
-			if (!variationLogged) { variationLogged = true; Logger::Log("[Terrain] Variation ON (define added to the land shaders), layers %d", TheSettingManager->GetSettingI("Shaders.Terrain.Variation", "Layers")); }
-			static char layerDefine[2] = { '2', 0 };
-			layerDefine[0] = (char)('0' + std::clamp(TheSettingManager->GetSettingI("Shaders.Terrain.Variation", "Layers"), 1, 7));
-			appendDefine("TERRAIN_VARIATION_LAYERS", layerDefine);
-		}
-	}
-
-	HRESULT prepass = D3DXPreprocessShaderFromFileA(ShaderSourcePath, Macros, NULL, &ShaderSource, &Errors);
-	if (prepass == D3D_OK) {
-		bool Compile = !CheckPreprocessResult(ShaderPreprocessedPath, ShaderSource);
-
-		if (strstr(Name, ".vso"))
-			strcpy(ShaderProfile, "vs_3_0");
-		else if (strstr(Name, ".pso"))
-			strcpy(ShaderProfile, "ps_3_0");
-		// the game draws skin with vs_2_0 vertex shaders, which a ps_3_0 pixel shader cannot pair with
-		if (!memcmp(Name, "SKIN", 4) && strstr(Name, ".pso")) strcpy(ShaderProfile, "ps_2_a");
-		// the same for GRASS20xx (vs_2_0); GRASS23x are vs_3_0 and take ps_3_0
-		if (!strncmp(Name, "GRASS2", 6) && strncmp(Name, "GRASS23", 7) && strstr(Name, ".pso")) strcpy(ShaderProfile, "ps_2_a");
-
-		if (!Compile){
-			std::ifstream FileBinary(ShaderCompiledPath, std::ios::in | std::ios::binary | std::ios::ate);
-			if (FileBinary.is_open()) {
-				std::streamoff Size = FileBinary.tellg();
-				if (Size > 0 && SUCCEEDED(D3DXCreateBuffer(Size, &Shader))) {
-					FileBinary.seekg(0, std::ios::beg);
-					Function = Shader->GetBufferPointer();
-					FileBinary.read((char*)Function, Size);
-					FileBinary.close();
-				}
-				else {
-					FileBinary.close();
-					Logger::Log("ERROR: Failed to create buffer for shader binary %s", ShaderCompiledPath);
+	for (const std::string& line : r.Logs) Logger::Log("%s", line.c_str());
 #ifdef NVR_DEV
-					ShaderCov::Error("binary", Name, ShaderCompiledPath);
+	if (r.Logs.size()) ShaderCov::Error("binary", Name, job.BinPath.c_str());
 #endif
-				}
-			}
-			else {
-				Logger::Log("ERROR: Shader binary %s not found.", ShaderCompiledPath);
-#ifdef NVR_DEV
-				ShaderCov::Error("binary", Name, ShaderCompiledPath);
-#endif
-			}
-		}
 
-		CompileSplash::Tick(Compile || !Function);	// progress screen: one shader handled
+	if (r.PreprocessOk) {
+		CompileSplash::Tick(r.CompileNeeded);	// progress screen: one shader handled
 #ifdef NVR_DEV
-		covCompiled = Compile || !Function;
+		covCompiled = r.CompileNeeded;
 #endif
-		if (Compile || !Function) {
-			// compile if option was enabled or compiled version not found
-			D3DXCompileShader(
-				(const char*)ShaderSource->GetBufferPointer(),
-				ShaderSource->GetBufferSize(),
-				NULL,
-				NULL,
-				"main",
-				ShaderProfile,
-				NULL,
-				&Shader,
-				&Errors,
-				&ConstantTable
-			);
-			if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
-#ifdef NVR_DEV
-			if (!Shader) ShaderCov::Error("compile", Name, Errors ? (const char*)Errors->GetBufferPointer() : ShaderSourcePath);
-#endif
+		if (!r.CompileErrors.empty()) Logger::Log("%s", r.CompileErrors.c_str());
+
+		if (r.CompileFailed && !legacy) {
+			// d3dcompiler_47 rejected it: try the old compiler, and say which file so it can be fixed
+			Logger::Log("[ShaderCompile] fallback: %s (%s)", Name, job.SrcPath.c_str());
+			ID3DXBuffer* Shader = NULL; ID3DXBuffer* Errors = NULL;
+			if (r.Source.empty()) ShaderWork::ReadAll(job.PreprocPath, r.Source);
+			D3DXCompileShader(r.Source.data(), (UINT)r.Source.size(), NULL, NULL, "main", job.Profile, NULL, &Shader, &Errors, NULL);
+			if (Errors) { Logger::Log((char*)Errors->GetBufferPointer()); Errors->Release(); }
 			if (Shader) {
-				Function = Shader->GetBufferPointer();
-				std::ofstream FileBinary(ShaderCompiledPath, std::ios::out | std::ios::binary);
-				FileBinary.write((const char*)Function, Shader->GetBufferSize());
-				FileBinary.flush();
-				FileBinary.close();
-
-				std::ofstream FilePreprocess(ShaderPreprocessedPath, std::ios::out | std::ios::binary);
-				FilePreprocess.write((const char*)ShaderSource->GetBufferPointer(), ShaderSource->GetBufferSize());
-				FilePreprocess.flush();
-				FilePreprocess.close();
-
-				if (Template.Name == NULL)
-					Logger::Log("Shader compiled: %s", ShaderCompiledPath);
-				else
-					Logger::Log("Shader compiled: %s using template: %s", ShaderCompiledPath, ShaderSourcePath);
+				const char* p = (const char*)Shader->GetBufferPointer();
+				r.Code.assign(p, p + Shader->GetBufferSize());
+				Shader->Release();
+				ShaderWork::WriteCache(job, r.Source, r.Code);
+				r.CompileFailed = false;
 			}
 		}
+#ifdef NVR_DEV
+		if (r.Code.empty()) ShaderCov::Error("compile", Name, !r.CompileErrors.empty() ? r.CompileErrors.c_str() : job.SrcPath.c_str());
+#endif
+		if (r.CompileNeeded && !r.Code.empty()) {
+			if (Template.Name == NULL)
+				Logger::Log("Shader compiled: %s", job.BinPath.c_str());
+			else
+				Logger::Log("Shader compiled: %s using template: %s", job.BinPath.c_str(), job.SrcPath.c_str());
+		}
 
-		HRESULT get = D3DXGetShaderConstantTableEx((const DWORD*)Function, D3DXCONSTTABLE_LARGEADDRESSAWARE, &ConstantTable);
+		// the preprocessed text CreateCT reads: kept in the result, or in the cache file the worker wrote
+		if (r.Source.empty()) ShaderWork::ReadAll(job.PreprocPath, r.Source);
+		if (!r.Source.empty() && SUCCEEDED(D3DXCreateBuffer((UINT)r.Source.size(), &ShaderSource)))
+			memcpy(ShaderSource->GetBufferPointer(), r.Source.data(), r.Source.size());
+
+		const void* Function = r.Code.empty() ? NULL : r.Code.data();
+		HRESULT get = Function ? D3DXGetShaderConstantTableEx((const DWORD*)Function, D3DXCONSTTABLE_LARGEADDRESSAWARE, &ConstantTable) : E_FAIL;
 
 		if (FAILED(get)) {
 			Logger::Log("Encountered an issue getting constant table for %s", Name);
 #ifdef NVR_DEV
-			ShaderCov::Error("constanttable", Name, ShaderSourcePath);
+			ShaderCov::Error("constanttable", Name, job.SrcPath.c_str());
 #endif
 			ReportError(get);
 		}
@@ -280,9 +173,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 			if (FAILED(get)) {
 				Logger::Log("Issues getting constants descriptions for %s", Name);
 			}
-			else if (Shader) {
+			else {
 				HRESULT createResult = E_FAIL;
-				if (ShaderProfile[0] == 'v') {
+				if (job.Profile[0] == 'v') {
 					ShaderProg = new ShaderRecordVertex(Name);
 					createResult = TheRenderManager->device->CreateVertexShader((const DWORD*)Function, &((ShaderRecordVertex*)ShaderProg)->ShaderHandle);
 				}
@@ -290,15 +183,15 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 					ShaderProg = new ShaderRecordPixel(Name);
 					createResult = TheRenderManager->device->CreatePixelShader((const DWORD*)Function, &((ShaderRecordPixel*)ShaderProg)->ShaderHandle);
 				}
-				
+
 				if (SUCCEEDED(createResult)) {
 					ShaderProg->CreateCT(ShaderSource, ConstantTable);
-					Logger::Log("Shader loaded: %s", ShaderCompiledPath);
+					Logger::Log("Shader loaded: %s", job.BinPath.c_str());
 				}
 				else {
 					Logger::Log("ERROR: Failed to create DirectX shader for %s", Name);
 #ifdef NVR_DEV
-					ShaderCov::Error("create", Name, ShaderSourcePath);
+					ShaderCov::Error("create", Name, job.SrcPath.c_str());
 #endif
 					ReportError(createResult);
 					delete ShaderProg;
@@ -308,9 +201,9 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 		}
 	}
 	else {
-		if (Errors) Logger::Log((char*)Errors->GetBufferPointer());
+		if (!r.PreprocessErrors.empty()) Logger::Log("%s", r.PreprocessErrors.c_str());
 #ifdef NVR_DEV
-		ShaderCov::Error("preprocess", Name, Errors ? (const char*)Errors->GetBufferPointer() : ShaderSourcePath);
+		ShaderCov::Error("preprocess", Name, !r.PreprocessErrors.empty() ? r.PreprocessErrors.c_str() : job.SrcPath.c_str());
 #endif
 	}
 
@@ -320,8 +213,7 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 	timer.LogTime("ShaderRecord::LoadShader");
 
 	if (ShaderSource) ShaderSource->Release();
-	if (Shader) Shader->Release();
-	if (Errors) Errors->Release();
+	// the constant table stays alive: the records point at the constant names inside it
 	return ShaderProg;
 }
 

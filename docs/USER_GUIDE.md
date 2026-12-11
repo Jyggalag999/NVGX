@@ -124,7 +124,9 @@ DLL deletes the old compiled shaders and compiles them again, so that launch is 
 clearing is not yet confirmed in game). If
 something still looks off after an update, deleting the two `Cache` folders by hand still works:
 `Data\Shaders\NewVegasReloaded\Shaders\Cache` and `Data\Shaders\NewVegasReloaded\Effects\Cache`. On MO2 they
-usually sit in Overwrite or inside the NVGX mod folder, so check both. Keep your own `NewVegasReloaded.dll.toml` when you update (see Your settings file).
+usually sit in Overwrite or inside the NVGX mod folder, so check both. After the first launch NVGX skips re-reading a shader when
+its file size and modified time are the same as last time, so a shader file swapped in with the same size and an old date (for example
+restored from an archive) is not noticed: delete the two `Cache` folders then. Keep your own `NewVegasReloaded.dll.toml` when you update (see Your settings file).
 
 ### Old presets and the converter
 

@@ -65,6 +65,7 @@ AnisotropicFilter = 0                # [0-16] Forces this anisotropic filtering 
 OriginalBehaviour = false  # true = stock NVR behaviour: every feature we added (the switches we added and the performance items) is forced off, whatever its own setting says. Restart to be safe.
 
 [_Main.Main.Performance]
+ShaderCompileThreads = 0        # Worker threads that compile the game shaders and the effects at startup. 0 = automatic (every CPU thread, with a guard on free memory), 1 = no workers (one at a time on the main thread), N = that many (at most the number of CPU threads). Only matters when the shader cache is empty or a setting changed shader code. Needs a restart.
 FrameChain = true           # Effects hand the image to the next effect without copying the whole frame after every pass. false = the original copies.
 ChainUsesGameTexture = true # The game's own HDR image is one of the two buffers the effects alternate between (saves a full-frame copy). false = two separate buffers.
 SlimDepthBuffer = true      # The effects' depth buffer keeps one 32-bit value per pixel instead of two (the second is recomputed), halving depth reads. Needs a restart.

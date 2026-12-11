@@ -63,7 +63,7 @@ void GameMenuManager::MainMenuMessage() {
 	if (!MenuBackend::BeginFrame(false)) return;
 
 	ImGui::PushFont(MenuTheme::HeadingFont());
-	const char* message = "NVGX: New Vegas Graphics Extender";
+	const char* message = PluginVersion::NameWithVersion();	// "NVGX: New Vegas Graphics Extender vX.Y.Z"
 	const ImVec2 size = ImGui::CalcTextSize(message);
 	const ImGuiIO& io = ImGui::GetIO();
 	const ImVec2 pos((io.DisplaySize.x - size.x) * 0.5f, io.DisplaySize.y - size.y - 10.0f * MenuBackend::Scale());

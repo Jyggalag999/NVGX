@@ -80,6 +80,10 @@ speed-up that could break first-person arm animations after using a door.
 3.5.0 adds mesh edge blending and forward shadows (both off by default) and a memory log for crash reports. It also
 fixes the blood splash, occlusion flickering around lamps, and purple surfaces at night in PBR mode 0.
 
+3.6.0 cuts the startup shader compile from about 5 minutes to about 12 seconds with an empty cache, shows the version at startup and refuses to run with NVHR. It also fixes rocks changing colour in PBR mode when they switch to LOD.
+
+3.6.1 adds license terms for the NVGX name and for the art and documentation. No code changes.
+
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
 
@@ -354,6 +358,6 @@ Some cloud maps are derived from NASA MODIS imagery, obtained through NASA's Glo
 Thanks to Sneeze for the textures he has provided for NVGX.
 
 Same license as the original: GPL-3.0 with the extra terms in [License.md](License.md), provided as is. Builds have to keep
-a custom name and can't be sold.
+a custom name and can't be sold. The NVGX name and branding are covered by [NAME-AND-BRANDING-TERMS.md](NAME-AND-BRANDING-TERMS.md): forks can't use the name or claim to be official. The art and documentation are separate from the code and licensed CC BY-NC-ND 4.0 ([ASSETS-LICENSE.md](ASSETS-LICENSE.md)).
 
 The original NVR 4.4.1 / Boutique readme is still here: [docs/README-NVR-441-and-Boutique.md](docs/README-NVR-441-and-Boutique.md).

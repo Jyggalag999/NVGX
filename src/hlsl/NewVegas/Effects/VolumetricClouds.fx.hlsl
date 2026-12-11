@@ -244,7 +244,8 @@ float4 MarchRay(float3 dir, float jitter, bool fixedExit) {
 			// light reaching this point: six samples toward the light, each twice as far as the last
 			float opticalDepth = 0.0;
 			float reach = 0.0;
-			[unroll] for (int j = 0; j < 6; j++) {
+			// [loop], not [unroll]: the compiler inlines CloudDensity once instead of 6 times per march (compile 7.3 s -> 2.2 s; same maths)
+			[loop] for (int j = 0; j < 6; j++) {
 				float stepLength = lightStep * exp2((float)j) * 0.5;
 				reach += stepLength;
 				float3 q = p + light * reach;
@@ -486,7 +487,8 @@ float4 ShadowMapPS(VSOUT IN, float2 vpos : VPOS) : COLOR0 {
 	float stepLength = Thickness / light.z / 8.0;
 	float3 wind = float3(TESR_CloudsWind.xy, 0.0);
 	float opticalDepth = 0.0;
-	[unroll] for (int i = 0; i < 8; i++) {
+	// [loop] (compile time: one CloudDensity copy, not 8)
+	[loop] for (int i = 0; i < 8; i++) {
 		float3 p = float3(at, Base) + light * ((i + 0.5) * stepLength);
 		opticalDepth += CloudDensity(p + wind, (p.z - Base) / Thickness, 1.0, false) * stepLength;   // the full shape, as the clouds seen
 	}

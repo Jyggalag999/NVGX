@@ -3,6 +3,7 @@
 #include "Locations/HotReload.h"
 #endif
 #include "MemoryLog.h"
+#include "ShaderCompileQueue.h"
 #ifdef NVR_DEV
 #include "ShaderCoverage.h"
 #endif
@@ -23,6 +24,7 @@ void ShaderManager::Initialize() {
 
 	Logger::Log("Starting the shaders manager...");
 	TheShaderManager = new ShaderManager();
+	ShaderCompileQueue::Start();	// game shaders compile on worker threads while the effects below compile here
 	TheShaderManager->FrameVertex = NULL;
 
 	TheShaderManager->EffectReloadQueued = false;

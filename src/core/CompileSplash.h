@@ -8,5 +8,6 @@
 // game's own device: no engine hooks or patches. Stops for good on the first game frame (Done).
 namespace CompileSplash {
 	void Tick(bool Compiling);	// one shader or effect handled: true = being compiled now, false = loaded from the cache
+	void Pump();				// the loader is waiting on a worker thread: keep the screen and the window alive
 	void Done();				// first presented game frame: never draw again, free the fonts
 }

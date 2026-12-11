@@ -422,9 +422,23 @@ namespace MaterialRulesDraw {
 		TheRenderManager->device->SetPixelShaderConstantF(196, constant, 1);
 	}
 
+	// PBR ambient sky/ground split: world up in this mesh's own axes (VS c150, NVR_ObjectUp). The object shaders light in the
+	// mesh's axes, and (0,0,1) there is world up only for meshes that are not tilted: LOD meshes are built upright, placed rocks
+	// and decals often are not, so a rock changed colour when it swapped to its LOD. Skinned draws don't read it.
+	static void UpForObject(PBRShaders* pbr, NiGeometry* geometry) {
+		if (!pbr || !pbr->Enabled || !geometry) return;
+		const NiMatrix33& rot = geometry->m_worldTransform.rot;	// world = rot * model, so model-space up = third row
+		float up[4] = { rot.data[2][0], rot.data[2][1], rot.data[2][2], 0.0f };
+		const float length = sqrtf(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+		if (length < 0.0001f) { up[0] = 0.0f; up[1] = 0.0f; up[2] = 1.0f; }
+		else { up[0] /= length; up[1] /= length; up[2] /= length; }
+		TheRenderManager->device->SetVertexShaderConstantF(150, up, 1);
+	}
+
 	static void ForObject(NiGeometry* geometry) {
 		PBRShaders* pbr = TheShaderManager->Shaders.PBR;
 		SkinForObject(pbr, geometry);
+		UpForObject(pbr, geometry);
 		if (!pbr || !pbr->Enabled || !pbr->MaterialRulesSettings.Enabled) {
 			if (Active && pbr) {
 				TheRenderManager->device->SetPixelShaderConstantF(197, (const float*)&pbr->MaterialRule, 1);
@@ -682,7 +696,8 @@ void InstallRenderPassDetours() {
 	if (!culling) Logger::Log("[HiddenObjectCulling] off (switch it on in the Performance page or the toml and restart)");
 	const bool wetness = TheShaderManager->Shaders.ActorWetness && ActorWetnessShaders::CompiledIn();
 	const bool skin = !TheSettingManager->Original() && TheSettingManager->GetSettingF("Shaders.PBR.Main", "SkinRoughness") > 0.0f;
-	if (!culling && !materials && !wetness && !skin) {
+	const bool pbrUp = TheSettingManager->GetSettingI("Shaders.PBR.Status", "Enabled") != 0;	// per-object world up for the ambient split
+	if (!culling && !materials && !wetness && !skin && !pbrUp) {
 		Logger::Log("[HiddenObjectCulling] no RenderPassImmediately detours installed (culling, material rules/metal and actor wetness off at start)");
 		return;
 	}
@@ -697,7 +712,7 @@ void InstallRenderPassDetours() {
 	DetourAttach(&(PVOID&)RenderPassSkinned, &RenderPassSkinnedHook);
 	const LONG result = DetourTransactionCommit();
 	HiddenObjectCulling::Installed = culling && result == NO_ERROR;
-	MaterialRulesDraw::PerObject = (materials || skin) && result == NO_ERROR;
+	MaterialRulesDraw::PerObject = (materials || skin || pbrUp) && result == NO_ERROR;
 	ActorWetPerObject = wetness && result == NO_ERROR;
 	Logger::Log("[HiddenObjectCulling] RenderPassImmediately_Standard 0xB98E80 and _Skinned 0xB99110 detoured: %s (error %ld)", result == NO_ERROR ? "installed" : "FAILED, nothing changed", result);
 	if (MaterialRulesDraw::PerObject) Logger::Log("[PBR] material rules: per-object upload via RenderPassImmediately_Standard/_Skinned");

@@ -44,5 +44,30 @@ public:
 
 	}
 
+	// "NVGX: New Vegas Graphics Extender v<ProductVersion>", the version read once from this DLL's own version resource.
+	static const char* NameWithVersion() {
+		static char Name[0x80] = { 0 };
+		if (Name[0]) return Name;
+		strcpy_s(Name, "NVGX: New Vegas Graphics Extender");
+		char FileName[MAX_PATH];
+		HMODULE ModuleHandle = NULL;
+		if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&NameWithVersion, &ModuleHandle) && GetModuleFileNameA(ModuleHandle, FileName, MAX_PATH)) {
+			DWORD VersionHandle = 0;
+			DWORD VersionSize = GetFileVersionInfoSizeA(FileName, &VersionHandle);
+			if (VersionSize) {
+				char* VersionData = new char[VersionSize];
+				void* BufferData = NULL;
+				UINT BufferSize = 0;
+				if (GetFileVersionInfoA(FileName, VersionHandle, VersionSize, VersionData) &&
+					VerQueryValueA(VersionData, "\\StringFileInfo\\040904b0\\ProductVersion", &BufferData, &BufferSize) && BufferSize) {
+					strcat_s(Name, " v");
+					strncat_s(Name, (const char*)BufferData, _TRUNCATE);
+				}
+				delete[] VersionData;
+			}
+		}
+		return Name;
+	}
+
 	static char VersionString[0x80];
 };

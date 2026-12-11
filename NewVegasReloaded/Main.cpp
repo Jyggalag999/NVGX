@@ -6,6 +6,7 @@
 #include "../src/core/StormAudio.h"
 #include "../src/core/MemoryLog.h"
 #include "../src/base/NVGXVersion.h"
+#include <tlhelp32.h>
 
 // NVGX's compatibility stub carries the old plugin file name.
 #define OldPluginDll "Data\\NVSE\\Plugins\\NewVegasReloaded.dll"
@@ -91,13 +92,117 @@ static void CheckOtherExtenders() {
 	ExitProcess(0);
 }
 
-// NVAC (New Vegas Anti-Crash, nvac.dll): NVGX does not work with it. Matched by file name only.
+// One string from a DLL's version resource ("FileDescription", "OriginalFilename"...), or "" when it has none.
+// Tries the DLL's own language first, then the usual English ones.
+static std::string VersionString(const char* path, const char* key) {
+	DWORD handle = 0;
+	const DWORD size = GetFileVersionInfoSizeA(path, &handle);
+	if (!size) return "";
+	std::vector<char> data(size);
+	if (!GetFileVersionInfoA(path, 0, size, data.data())) return "";
+	char sub[96];
+	struct LangCp { WORD lang, cp; }* tr = nullptr;
+	UINT trLen = 0;
+	std::vector<std::string> blocks;
+	if (VerQueryValueA(data.data(), "\\VarFileInfo\\Translation", (void**)&tr, &trLen) && trLen >= sizeof(LangCp)) {
+		sprintf_s(sub, "%04x%04x", tr->lang, tr->cp);
+		blocks.push_back(sub);
+	}
+	blocks.push_back("040904b0");
+	blocks.push_back("040904e4");
+	for (const std::string& b : blocks) {
+		void* text = nullptr;
+		UINT length = 0;
+		sprintf_s(sub, "\\StringFileInfo\\%s\\%s", b.c_str(), key);
+		if (VerQueryValueA(data.data(), sub, &text, &length) && length) return std::string((const char*)text);
+	}
+	return "";
+}
+
+// NVAC keeps "NVAC - New Vegas Anti Crash", OriginalFilename nvac.dll and InternalName nvac in its version resource,
+// so a renamed copy is still recognised.
+static bool IsNvac(const char* path) {
+	const std::string desc = VersionString(path, "FileDescription");
+	return ContainsNoCase(desc, "Vegas Anti Crash") || ContainsNoCase(desc, "Vegas Anti-Crash")
+		|| !_stricmp(VersionString(path, "OriginalFilename").c_str(), "nvac.dll")
+		|| !_stricmp(VersionString(path, "InternalName").c_str(), "nvac");
+}
+
+// NVAC (New Vegas Anti-Crash): NVGX does not work with it. Finds it under any file name: every DLL in the NVSE
+// plugin folder, and every DLL already loaded into the game, is checked by name and by version resource.
 static void CheckNvac() {
-	if (GetFileAttributesA("Data\\NVSE\\Plugins\\nvac.dll") == INVALID_FILE_ATTRIBUTES) return;
-	Logger::Log("[Startup] ERROR: NVAC (Data\\NVSE\\Plugins\\nvac.dll) is installed, exiting");
+	std::string found;
+	WIN32_FIND_DATAA f;
+	HANDLE h = FindFirstFileA("Data\\NVSE\\Plugins\\*.dll", &f);
+	if (h != INVALID_HANDLE_VALUE) {
+		do {
+			if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+			const std::string path = std::string("Data\\NVSE\\Plugins\\") + f.cFileName;
+			if (!_stricmp(f.cFileName, "nvac.dll") || IsNvac(path.c_str())) { found = path; break; }
+		} while (FindNextFileA(h, &f));
+		FindClose(h);
+	}
+	if (found.empty()) {
+		HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+		if (snap != INVALID_HANDLE_VALUE) {
+			MODULEENTRY32W m = { sizeof(m) };
+			for (BOOL ok = Module32FirstW(snap, &m); ok; ok = Module32NextW(snap, &m)) {
+				char path[MAX_PATH] = {};
+				WideCharToMultiByte(CP_ACP, 0, m.szExePath, -1, path, MAX_PATH, NULL, NULL);
+				if (!_wcsicmp(m.szModule, L"nvac.dll") || IsNvac(path)) { found = path; break; }
+			}
+			CloseHandle(snap);
+		}
+	}
+	if (found.empty()) return;
+	Logger::Log("[Startup] ERROR: NVAC (%s) is installed, exiting", found.c_str());
+	const std::string text = "NVAC (New Vegas Anti-Crash) is installed:\n\n    " + found + "\n\n"
+		"NVGX does not work with NVAC. Disable NVAC in your mod manager (or delete that file), then start the game again.";
+	MessageBoxA(NULL, text.c_str(), "NVGX", MB_OK | MB_ICONERROR);
+	ExitProcess(0);
+}
+
+// True when the file holds one of the texts (any case, as 8-bit or UTF-16 text). Reads at most 16 MB.
+static bool FileHasText(const char* path, const char* const* texts, int count) {
+	FILE* f = nullptr;
+	if (fopen_s(&f, path, "rb") || !f) return false;
+	std::string data;
+	char buf[65536];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && data.size() < (16u << 20)) data.append(buf, n);
+	fclose(f);
+	for (char& c : data) c = (char)tolower((unsigned char)c);
+	for (int i = 0; i < count; i++) {
+		std::string t = texts[i];
+		for (char& c : t) c = (char)tolower((unsigned char)c);
+		if (data.find(t) != std::string::npos) return true;
+		std::string wide;
+		for (char c : t) { wide += c; wide += '\0'; }
+		if (data.find(wide) != std::string::npos) return true;
+	}
+	return false;
+}
+
+// NVHR (New Vegas Heap Replacer) installs as d3dx9_38.dll next to FalloutNV.exe (d3dx9_38.tmp only adds a console).
+// It made NVGX crash. Other mods can ship a d3dx9_38.dll too, and Microsoft's own is in System32, so the DLL has to
+// name NVHR or the heap replacer inside it. Checks the loaded d3dx9_38.dll and the one in the game folder.
+static void CheckNvhr() {
+	static const char* const kNames[] = { "NVHR", "Heap Replacer", "heap_replacer", "HeapReplacer" };
+	std::string paths[2];
+	if (HMODULE m = GetModuleHandleA("d3dx9_38.dll")) {
+		char p[MAX_PATH] = {};
+		if (GetModuleFileNameA(m, p, MAX_PATH)) paths[0] = p;
+	}
+	if (GetFileAttributesA("d3dx9_38.dll") != INVALID_FILE_ATTRIBUTES) paths[1] = "d3dx9_38.dll";
+	std::string hit;
+	for (const std::string& p : paths)
+		if (!p.empty() && FileHasText(p.c_str(), kNames, 4)) { hit = p; break; }
+	if (hit.empty()) return;
+	Logger::Log("[Startup] ERROR: NVHR (New Vegas Heap Replacer, %s) is installed, exiting", hit.c_str());
 	MessageBoxA(NULL,
-		"NVAC (New Vegas Anti-Crash) is installed:\n\n    Data\\NVSE\\Plugins\\nvac.dll\n\n"
-		"NVGX does not work with NVAC. Disable NVAC in your mod manager (or delete nvac.dll), then start the game again.",
+		"NVHR (New Vegas Heap Replacer) is installed:\n\n    d3dx9_38.dll in the game folder\n\n"
+		"NVGX does not work with NVHR, and the game crashes with both. Disable NVHR in your mod manager, or delete "
+		"d3dx9_38.dll (and d3dx9_38.tmp, if it's there) from the folder with FalloutNV.exe, then start the game again.",
 		"NVGX", MB_OK | MB_ICONERROR);
 	ExitProcess(0);
 }
@@ -260,6 +365,7 @@ extern "C" {
 			CheckOldDllName();
 			CheckOtherExtenders();
 			CheckNvac();
+			CheckNvhr();
 
 			StartupTrace::Stage("Loading settings (toml)");
 			SettingManager::Initialize();

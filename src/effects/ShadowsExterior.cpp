@@ -838,7 +838,7 @@ D3DXMATRIX ShadowsExteriorEffect::GetCascadeViewProj(ShadowMapSettings* ShadowMa
 static unsigned gFwdDbg[8];	// main begins, in world, first-person begins, mark binds, RT1 set, lookup refused (game VS / other RT), RT0 mismatch, enabled
 #define FWD_DBG(i) (gFwdDbg[i]++)
 #else
-#define FWD_DBG(i)
+#define FWD_DBG(i) ((void)0)	// a statement, so "if (x) FWD_DBG(n);" isn't an empty if (C4390)
 #endif
 // NiDX9Renderer reset notification: the MSAA twin is D3DPOOL_DEFAULT, so it goes before the reset (made again on demand).
 static bool __cdecl ForwardOnDeviceReset(bool abBeforeReset, void*) {
