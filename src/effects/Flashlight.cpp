@@ -6,6 +6,7 @@ void FlashlightEffect::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_FlashLightPosition", (D3DXVECTOR4*)&Constants.FlashlightViewProj);
 	TheShaderManager->RegisterConstant("TESR_FlashLightDirection", (D3DXVECTOR4*)&Constants.FlashlightViewProj);
 	TheShaderManager->RegisterConstant("TESR_FlashLightColor", (D3DXVECTOR4*)&Constants.FlashlightViewProj);
+	TheShaderManager->RegisterConstant("TESR_FlashlightProjected", &ProjectedParams);
 };
 
 void FlashlightEffect::UpdateSettings() {
@@ -13,6 +14,9 @@ void FlashlightEffect::UpdateSettings() {
 	Settings.attachToWeapon = TheSettingManager->GetSettingI("Shaders.Flashlight.Main", "AttachToWeapon");
 	Settings.renderShadows = TheSettingManager->GetSettingI("Shaders.Flashlight.Main", "RenderShadows");
 	selectedPass = Settings.renderShadows;
+	Settings.projectedBeam = TheSettingManager->GetSettingI("Shaders.Flashlight.Main", "ProjectedBeam") != 0;
+	ProjectedParams.x = std::clamp(TheSettingManager->GetSettingF("Shaders.Flashlight.Main", "ProjectedGain"), 0.0f, 4.0f);
+	ProjectedParams.y = std::clamp(TheSettingManager->GetSettingF("Shaders.Flashlight.Main", "ProjectedFloor"), 0.0f, 1.0f);
 
 	Settings.Offset = NiPoint3(
 		TheSettingManager->GetSettingF("Shaders.Flashlight.Main", "OffsetX"),
@@ -132,13 +136,24 @@ void FlashlightEffect::UpdateConstants() {
 
 bool FlashlightEffect::ShouldRender() { return SpotLight && spotLightActive; };
 
+bool FlashlightEffect::WantsProjectedShadow() const {
+	return Enabled && Settings.projectedBeam && Settings.renderShadows && spotLightActive && Settings.Distance > 0.1f && !TheSettingManager->Original();
+}
+
+int FlashlightEffect::CurrentTechnique() {
+	if (!Settings.projectedBeam || TheSettingManager->Original()) return selectedPass;
+	ProjectedParams.w = Settings.renderShadows && shadowMapTime == TheFrameRateManager->Time ? 1.0f : 0.0f;
+	if (TheShaderManager->GameState.isExterior) ProjectedParams.w += 2.0f;
+	return 2;
+}
+
 
 void FlashlightEffect::GetFlashlightViewProj() {
 	if (!SpotLight) return;
 	
-	D3DXVECTOR3 Up = D3DXVECTOR3(0, 0, 1);
 	D3DXVECTOR3 Eye = SpotLight->m_worldTransform.pos.toD3DXVEC3();
 	D3DXVECTOR3 Direction = D3DXVECTOR3(SpotLight->m_worldTransform.rot.data[0][0], SpotLight->m_worldTransform.rot.data[1][0], SpotLight->m_worldTransform.rot.data[2][0]);
+	const D3DXVECTOR3 Up = fabsf(Direction.z) < 0.99f ? D3DXVECTOR3(0, 0, 1) : D3DXVECTOR3(0, 1, 0);
 	D3DXVECTOR3 At = Eye + Direction;
 
 	float Radius = SpotLight->Spec.r;

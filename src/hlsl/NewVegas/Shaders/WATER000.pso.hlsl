@@ -36,9 +36,22 @@ sampler2D TESR_samplerWater : register(s5) < string ResourceName = "Water\water_
 sampler2D TESR_RippleSampler : register(s6) < string ResourceName = "Precipitations\ripples.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 
 #include "Includes/Helpers.hlsl"
+float4 TESR_WaterFlow : register(c29); // xy: current (units/s), zw: where the wind blows to
+float4 TESR_WaterSwell : register(c30); // x: swell strength, y: swell size, z: caustics from above
+float4 TESR_WaterOcean : register(c31); // x: FFT ocean strength, y: foam, zw: drift
+
+#define WATER_FLOW
 #include "Includes/Water.hlsl"
+#include "Includes/WaterCaustics.hlsl"
 #include "Includes/SkyDome.hlsl"
 #include "Includes/WaterIce.hlsl"
+#define SSPR_SCENE(uv) tex2Dlod(RefractionMap, float4(uv, 0, 0))
+#include "Includes/WaterSSPR.hlsl"
+#if defined(SSPR_MODE)
+#define ICE_REFLECTION ((TESR_WaterSSPR.x > 0.5) ? reflection.rgb : getIceReflection(ReflectionMap, reflectionPos, ice))
+#else
+#define ICE_REFLECTION getIceReflection(ReflectionMap, reflectionPos, ice)
+#endif
 
 PS_OUTPUT main(PS_INPUT IN, float2 PixelPos : VPOS) {
     PS_OUTPUT OUT;
@@ -86,6 +99,9 @@ PS_OUTPUT main(PS_INPUT IN, float2 PixelPos : VPOS) {
     float refractionCoeff = (waterDepth.y * depthFog) * ((saturate(distance * 0.002) * (-4 + VarAmounts.w)) + 4);
     float4 reflectionPos = getReflectionSamplePosition(IN, surfaceNormal, refractionCoeff * exteriorRefractionModifier);
     float4 reflection = addSkyDome(linearize(tex2Dproj(ReflectionMap, reflectionPos)), surfaceNormal, eyeDirection);
+#ifdef SSPR_MODE
+    [branch] if (TESR_WaterSSPR.x > 0.5) reflection = addSkyDome(getScreenReflection(IN.LTEXCOORD_0.xyz - EyePos.xyz, surfaceNormal, eyeDirection), surfaceNormal, eyeDirection);
+#endif
     float4 refractionPos = reflectionPos;
     refractionPos.y = refractionPos.w - reflectionPos.y;
     float3 refractedDepth = tex2Dproj(DepthMap, refractionPos).rgb * exteriorDepthModifier;
@@ -95,19 +111,30 @@ PS_OUTPUT main(PS_INPUT IN, float2 PixelPos : VPOS) {
     // float4 floorNormal = float4(normalize(float4(ddx(water), ddy(water), 1, 1).rgb) + eyeDirection.rgb, 1);
 
     float4 color = linearize(tex2Dproj(RefractionMap, refractionPos));
+    float caustic = getSurfaceCaustics(iceWorld, iceDx, iceDy, eyeDirection, refractedDepth.x, TESR_WaveParams.z, TESR_SunDirection.xyz, saturate(sunLuma * 1.5) * (1 - LODfade));
+    float4 plain = color;
+    float4 lit = float4(color.rgb * caustic, 1);    // the bed again with the caustics on it, added after the reflection
     color = getLightTravel(refractedDepth, linShallowColor, linDeepColor, sunLuma, TESR_WaterSettings, color);
+    lit = getTurbidityFog(refractedDepth, linShallowColor, TESR_WaterVolume, sunLuma, getLightTravel(refractedDepth, linShallowColor, linDeepColor, sunLuma, TESR_WaterSettings, lit));
     color = lerp(getTurbidityFog(refractedDepth, linShallowColor, TESR_WaterVolume, sunLuma, color), linearize(TESR_WaterLODColor) * sunLuma, LODfade); // fade to full fog to hide LOD seam
     //color = getDiffuse(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, distance, linHorizonColor, color);
+    float3 causticLight = 0;
+    [branch] if (caustic > 1) {
+        float3 bed = getTurbidityFog(refractedDepth, linShallowColor, TESR_WaterVolume, sunLuma, getLightTravel(refractedDepth, linShallowColor, linDeepColor, sunLuma, TESR_WaterSettings, plain)).rgb;
+        causticLight = max(lit.rgb - bed, 0) * (1 - LODfade) * getCausticShare(surfaceNormal, eyeDirection, reflection.rgb, TESR_WaveParams.w, color.rgb, refractedDepth.x);
+    }
     color = lerp(color, getFresnel(surfaceNormal, eyeDirection, reflection, TESR_WaveParams.w, color), smoothstep(0, 0.2, refractedDepth.x)); // reduce fresnel in low depths
+    color.rgb += causticLight;
     color = getSpecular(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, linSunColor.rgb, color);
     color = lerp(getShoreFade(IN, waterDepth.x, TESR_WaterShorelineParams.x, TESR_WaterVolume.y, color), color, LODfade);
     if (ice.amount > 0) {
         float3 below = linearize(tex2Dlod(RefractionMap, float4(refractionPos.xy / refractionPos.w, 0, 0)).rgb);
-        color.rgb = getIceColor(ice, color.rgb, below, getIceReflection(ReflectionMap, reflectionPos, ice), eyeDirection, TESR_SunDirection.xyz, linSunColor.rgb, isDayTime, iceDepth);
+        color.rgb = getIceColor(ice, color.rgb, below, ICE_REFLECTION, eyeDirection, TESR_SunDirection.xyz, linSunColor.rgb, isDayTime, iceDepth);
         float shore = smoothstep(0, 0.03 + ice.grain * 0.02, waterDepth.x);    // a still, ragged edge
         color.a = lerp(color.a, lerp(shore, 1, LODfade), ice.amount);
     }
 
+    color.rgb = addOceanFoam(color.rgb, linSunColor.rgb, linearize(TESR_HorizonColor).rgb, smoothstep(0, 0.5, TESR_SunAmount.x), ice.amount);
     color = delinearize(color);
     
     // Standard fog.

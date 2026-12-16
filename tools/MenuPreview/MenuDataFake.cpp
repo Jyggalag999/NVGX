@@ -188,6 +188,8 @@ namespace {
 			shadowMaps = 0.41f;
 		}
 		std::string OcclusionStatus() override { return "Occlusion culling: preview, not running."; }
+		std::string DxvkStatus() override { return "DXVK: NVGX DXVK 3.2.1. Not applied: this build keeps the edges smooth."; }
+		bool DxvkCompute() override { return false; }
 		std::string CurrentWeather() override { return ""; }
 		void CloudLooks(MenuCloudLooks& out) override { out.loaded = true; out.enabled = true; out.a = "fair_cumulus"; out.b = "broken_a"; out.t = 0.4f; out.names = { "fair_cumulus", "broken_a", "overcast_low" }; }
 		void CloudLooksNext() override {}

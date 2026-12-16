@@ -28,6 +28,65 @@ public:
 	WetWorldStruct	Constants;
 
 	bool keepComposite = true;
+	bool hiZTrace = false;		// ReflectionTrace 1: march a min-depth pyramid instead of fixed steps
+	bool litSetting = false;	// ReflectionLit: reflections show last frame's lit picture
+	bool	LitReflections() { return litSetting && Constants.Tint.w > 0.5f; }
+
+	// Min-depth pyramid for the Hi-Z trace: mip 0 half res. Each level is rendered into its own target and copied into the mip chain.
+	static constexpr int	HiZLevels = 6;
+	IDirect3DTexture9*	HiZTexture = nullptr;
+	IDirect3DTexture9*	HiZLevelTexture[HiZLevels] = {};
+	IDirect3DSurface9*	HiZLevelSurface[HiZLevels] = {};
+	D3DXVECTOR2			hiZSize[HiZLevels] = {};
+	UInt32				hiZWidth = 0, hiZHeight = 0;
+	bool				EnsureHiZ(IDirect3DDevice9* Device);
+	void				ReleaseHiZ();
+	bool				BuildHiZ(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
+
+	// constant blocks of SsrClassify.comp and SsrTrace.comp (std140)
+	struct SsrClassifyConstants {
+		D3DXMATRIX	Ortho;
+		D3DXVECTOR4	Forward, Right, Up, Camera, Level;
+		int			Size[4];
+		D3DXVECTOR2	ViewScale;
+		float		FarZ, Fill;
+	};
+	struct SsrTraceConstants {
+		D3DXVECTOR4	Project, UpView;
+		int			Size[4];
+		D3DXVECTOR2	ViewScale;
+		float		NearZ, FarZ, RayLength;
+		int			Iterations;
+	};
+
+	// SsrCompute: the rays traced in compute before the shading (our DXVK build only, core/Compute/Ssr*.comp). Half res,
+	// only the 8x8 tiles that hold a puddle texel (indirect dispatch).
+	bool				ssrSetting = false;
+	bool				ssrFailed = false;		// shader, target or dispatch failed once: the pixel shader traces from then on
+	IUnknown*			SsrShader[3] = {};		// args, classify, trace
+	IUnknown*			SsrTiles = nullptr;		// indirect arguments and tile list
+	IDirect3DTexture9*	SsrRays = nullptr;
+	UInt32				ssrWidth = 0, ssrHeight = 0;
+	IDirect3DTexture9*	TraceTexture = nullptr;	// not owned: TESR_HiZBuffer, the pyramid or (technique 5) the rays
+	bool				UseSsrCompute();
+	bool				EnsureSsr(IDirect3DDevice9* Device);
+	void				ReleaseSsr();
+	bool				DispatchSsr(IDirect3DDevice9* Device);
+
+	// HiZCompute: the same pyramid in one compute dispatch (our DXVK build only, core/Compute/HiZ.comp).
+	bool				hiZComputeSetting = false;
+	bool				hiZStorage = false;		// HiZTexture was made for compute (no level targets)
+	bool				hiZComputeFailed = false;	// shader, texture or dispatch failed once: D3D9 passes from then on
+	IUnknown*			HiZShader = nullptr;
+	bool				UseHiZCompute();
+	bool				DispatchHiZ();
+
+	// Where a reflection hit reads its colour (TESR_ReflectionSource): the frame copy, or the reprojected lit picture.
+	IDirect3DTexture9*	ReflectionTexture = nullptr;	// not owned: one of the two below
+	IDirect3DTexture9*	LitTexture = nullptr;
+	IDirect3DSurface9*	LitSurface = nullptr;
+	D3DFORMAT			litFormat = D3DFMT_UNKNOWN;
+	bool				BuildLitSource(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
 	bool footstepRipples = true;
 
 	// Footstep rings in puddles: actors are followed like the snow footprints; each stride puts a ring in a small ring buffer.
@@ -59,6 +118,10 @@ public:
 	IDirect3DTexture9*	TempTexture = nullptr;
 	IDirect3DSurface9*	TempSurface = nullptr;
 	int					maskResolution = 0;
+	// The water levels of the hollows are filled texel by texel at half that size (x ground, y water), then put in the mask's red channel.
+	static constexpr int	FloodSteps = 40;	// two texels each
+	IDirect3DTexture9*	FloodTexture[2] = {};
+	IDirect3DSurface9*	FloodSurface[2] = {};
 	UInt32				lastOrthoRedraw = 0;
 	float				lastPuddleAmount = -1.0f;
 	bool				maskValid = false;
@@ -66,4 +129,5 @@ public:
 	bool	EnsureMask(IDirect3DDevice9* Device, int Resolution);
 	void	ReleaseMask();
 	void	UpdateMask(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
+	void	FloodMask(IDirect3DDevice9* Device);
 };

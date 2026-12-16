@@ -15,7 +15,7 @@
 struct MenuNode {
 	char			Section[64] = {};	// full path, e.g. "Shaders.Bloom.Main"
 	char			Key[40] = {};
-	char			Value[80] = {};
+	char			Value[512] = {};
 	std::string		Description;
 	unsigned		Type = 0;			// MenuNodeType
 };
@@ -34,6 +34,29 @@ struct MenuCloudLooks {	// the volumetric clouds' look library (VolumetricClouds
 	std::string		a, b, forced;	// look showing, look fading in ("" none), ForceLook
 	float			t = 0.0f;		// the fade 0..1
 	std::vector<std::string> names;
+};
+
+struct MenuCloudsInfo {	// the Clouds renderer's weather state (HorizonClouds.cpp)
+	bool			available = false;
+	std::string		weather, map;			// the sky's weather (editor ID), the weather map it uses now
+	int				cls = 0, poolSize = 0, variant = 0;	// class 0 pleasant, 1 cloudy, 2 rain, 3 snow
+	bool			forcedClass = false, forcedVariant = false;
+	std::string		hold;					// HoldUntilLoad's status line, empty when off
+	bool			on = false;				// HorizonClouds is enabled: the classic clouds draw nothing
+	std::vector<std::string> maps;			// the weather map files
+	std::vector<std::string> altoMaps;		// the high-layer texture files (for AltoTexture)
+	float			clearing = 0.0f;		// the clearing weight now, 0..1
+	std::vector<std::string> pool[5];		// each class's map list
+};
+
+struct MenuCloudPresetRow { std::string section, key, value; };
+struct MenuCloudPresetInfo {	// the Clouds page's cloud presets (HorizonClouds.cpp: Data\NVGX\CloudPresets\*.ini)
+	std::vector<std::string> names;			// the preset files
+	std::string		active;					// the one in use ("" = none)
+	std::string		source;					// where the choice comes from: "settings", "location preset X", "weather preset X"
+	std::string		folder;					// where the files are
+	std::vector<MenuCloudPresetRow> rows;	// the active preset's values
+	std::vector<MenuCloudPresetRow> look;	// the keys a preset usually holds, with their value now (for adding keys and Save current as)
 };
 
 struct MenuInstalled {
@@ -70,6 +93,9 @@ public:
 	virtual void	ToggleShader(const std::string& name) = 0;
 	virtual void	Timings(std::vector<MenuTiming>& rows, float& shadowMaps) = 0;
 	virtual std::string OcclusionStatus() = 0;
+	virtual std::string DxvkStatus() = 0;						// which DXVK runs and what DisableTMSAAWithDXVK did
+	virtual std::string DxvkPath(const char* key) { return std::string(); }	// what the compute switch did lately ("Compute (Bloom)"), "" when nothing ran
+	virtual bool DxvkCompute() = 0;								// our DXVK build's compute extension is there
 	virtual void	ForceWeather(const std::string& name) = 0;
 	virtual bool	ForceRain(bool on, std::string& message) = 0;				// a rainy weather held (on) or released to the climate (off)
 	virtual bool	ForceSnow(bool on, std::string& message) = 0;				// a snow weather held (on) or released to the climate (off)
@@ -92,6 +118,15 @@ public:
 	virtual void	CloudLooksNext() = 0;												// another look from the current weather's pool, faded in
 	virtual void	SetForceLook(const std::string& name) = 0;							// "" = pick by weather
 	virtual std::string WeatherLookPool(const std::string& weatherEditorId, std::vector<std::string>& pool) = 0;	// the looks a weather draws from; returns where the pool comes from ("" none)
+	virtual void	CloudPresets(MenuCloudPresetInfo& out) {}							// the Clouds page: cloud preset files, the active one
+	virtual bool	SaveCloudPreset(const std::string& name, const std::vector<MenuCloudPresetRow>& rows, std::string& message) { return false; }	// write a preset file (the active one reloads)
+	// a setting the active cloud preset sets: its value there and the preset's name (false: the setting is used)
+	virtual bool	CloudPresetValue(const char* section, const char* key, std::string& value, std::string& preset) { return false; }
+	virtual bool	SetCloudPresetValue(const char* section, const char* key, const char* value) { return false; }
+	virtual bool	CloudLookValue(const char* section, const char* key, std::string& value, std::string& look) { return false; }	// a key the Look owns
+	virtual std::string	CloudLookName(int look) { return std::string(); }
+	virtual std::string	CloudLookText(int look) { return std::string(); }
+	virtual void	CloudsInfo(MenuCloudsInfo& out) {}									// the Clouds page: weather class, map and the files to pick from
 	virtual bool	SkyColorsActive() = 0;												// Shaders.SkyColors: hook installed and the tables in use
 	virtual bool	SkyColorsCopyWeather(std::string& message) = 0;						// the current weather's colours -> all five time tables
 	virtual bool	SkyColorsCopyCurrent(int time, std::string& message) = 0;			// the colours on screen -> one time table (SkyColors::kTimeSections order)

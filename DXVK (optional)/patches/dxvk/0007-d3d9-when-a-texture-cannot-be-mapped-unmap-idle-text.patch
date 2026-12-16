@@ -1,0 +1,151 @@
+From c20cab51794ab2c4b76ba9112c2c751e1b2c04f4 Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Tue, 15 Dec 2026 10:18:47 -0500
+Subject: [PATCH 7/8] d3d9: when a texture cannot be mapped, unmap idle
+ textures and retry, so long sessions do not get black textures (NVGX)
+
+---
+ src/d3d9/d3d9_device.cpp      | 51 +++++++++++++++++++++++++++++++++++
+ src/d3d9/d3d9_device.h        |  9 +++++++
+ src/d3d9/d3d9_initializer.cpp |  4 +++
+ src/util/util_unmap.cpp       | 15 +++++++++--
+ 4 files changed, 77 insertions(+), 2 deletions(-)
+
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index c0e78817..867e7f09 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -9096,6 +9096,11 @@ namespace dxvk {
+     // Will only be called inside the device lock
+     void *ptr = pTexture->GetData(Subresource);
+ 
++    if (unlikely(!ptr && pTexture->GetMapMode() == D3D9_COMMON_TEXTURE_MAP_MODE_UNMAPPABLE)) {
++      ReclaimAddressSpace();
++      ptr = pTexture->GetData(Subresource);
++    }
++
+ #ifdef DXVK_USE_UNMAPPABLE_MEMORY
+     if (likely(pTexture->GetMapMode() == D3D9_COMMON_TEXTURE_MAP_MODE_UNMAPPABLE)) {
+       m_mappedTextures.insert(pTexture);
+@@ -9152,6 +9157,52 @@ namespace dxvk {
+ #endif
+   }
+ 
++
++  void D3D9DeviceEx::ReclaimAddressSpace() {
++#ifdef DXVK_USE_UNMAPPABLE_MEMORY
++    D3D9DeviceLock lock = LockDevice();
++
++    uint64_t mappedBefore = m_memoryAllocator.getStats().memoryMapped;
++
++    auto iter = m_mappedTextures.leastRecentlyUsedIter();
++    while (iter != m_mappedTextures.leastRecentlyUsedEndIter()) {
++      if ((*iter)->IsAnySubresourceLocked() != 0) {
++        iter++;
++        continue;
++      }
++      (*iter)->UnmapData();
++
++      iter = m_mappedTextures.remove(iter);
++    }
++
++    static std::atomic<uint32_t> s_messages = { 0u };
++
++    if (s_messages++ < 20u) {
++      size_t freeTotal = 0u;
++      size_t freeLargest = 0u;
++
++      MEMORY_BASIC_INFORMATION info = { };
++      uintptr_t address = 0u;
++
++      while (VirtualQuery(reinterpret_cast<void*>(address), &info, sizeof(info))) {
++        if (info.State == MEM_FREE) {
++          freeTotal += info.RegionSize;
++          freeLargest = std::max<size_t>(freeLargest, info.RegionSize);
++        }
++
++        uintptr_t next = reinterpret_cast<uintptr_t>(info.BaseAddress) + info.RegionSize;
++        if (next <= address)
++          break;
++        address = next;
++      }
++
++      Logger::warn(str::format("D3D9: Out of address space mapping a texture, unmapped ",
++        (mappedBefore - m_memoryAllocator.getStats().memoryMapped) >> 20, " MB. Now free: ",
++        freeTotal >> 20, " MB, largest block ", freeLargest >> 10, " KB"));
++    }
++#endif
++  }
++
+   ////////////////////////////////////
+   // D3D9 Device Lost
+   ////////////////////////////////////
+diff --git a/src/d3d9/d3d9_device.h b/src/d3d9/d3d9_device.h
+index a78c6efb..3363c138 100644
+--- a/src/d3d9/d3d9_device.h
++++ b/src/d3d9/d3d9_device.h
+@@ -1465,6 +1465,15 @@ namespace dxvk {
+      */
+     void UnmapTextures();
+ 
++  public:
++
++    /**
++     * \brief Unmaps every texture that is not locked, after a failed map
++     */
++    void ReclaimAddressSpace();
++
++  private:
++
+     /**
+      * \brief Get the swapchain that was used the most recently for presenting
+      * Has to be externally synchronized.
+diff --git a/src/d3d9/d3d9_initializer.cpp b/src/d3d9/d3d9_initializer.cpp
+index a9980357..66d6e2be 100644
+--- a/src/d3d9/d3d9_initializer.cpp
++++ b/src/d3d9/d3d9_initializer.cpp
+@@ -50,6 +50,10 @@ namespace dxvk {
+ 
+     if (pTexture->Desc()->Pool != D3DPOOL_DEFAULT) {
+       mapPtr = pTexture->GetData(0);
++      if (unlikely(mapPtr == nullptr)) {
++        m_parent->ReclaimAddressSpace();
++        mapPtr = pTexture->GetData(0);
++      }
+       if (mapPtr == nullptr)
+         throw DxvkError("D3D9: InitTexture: map failed");
+     }
+diff --git a/src/util/util_unmap.cpp b/src/util/util_unmap.cpp
+index c385651b..343186b1 100644
+--- a/src/util/util_unmap.cpp
++++ b/src/util/util_unmap.cpp
+@@ -195,13 +195,24 @@ namespace dxvk {
+           if (!(page.mapCount++))
+             page.mapPtr = chunk.file.map(chunkOffset - pageOffset, pageSize);
+ 
+-          allocInfo.mapPtr = reinterpret_cast<char*>(page.mapPtr) + pageOffset;
++          if (page.mapPtr)
++            allocInfo.mapPtr = reinterpret_cast<char*>(page.mapPtr) + pageOffset;
++          else
++            page.mapCount--;
+         } else {
+           // We're straddling multiple pages, map them all and offset the base address
+           auto mapPtr = chunk.file.map(pageLo * pageSize, (pageHi - pageLo + 1u) * pageSize);
+-          allocInfo.mapPtr = reinterpret_cast<char*>(mapPtr) + pageOffset;
++
++          if (mapPtr)
++            allocInfo.mapPtr = reinterpret_cast<char*>(mapPtr) + pageOffset;
+         }
+       }
++
++      // Leave no trace of a failed attempt, so that the caller can retry
++      if (!allocInfo.mapPtr) {
++        allocInfo.mapCount--;
++        m_memoryMapped -= allocInfo.size;
++      }
+     }
+ 
+     return allocInfo.mapPtr;
+-- 
+2.54.0.windows.1
+

@@ -6,6 +6,9 @@ void PBRShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_PBRAmbientData", &Constants.AmbientData);
 	TheShaderManager->RegisterConstant("TESR_PBRMetal", &Constants.Metal);
 	TheShaderManager->RegisterConstant("TESR_PBRMetalLook", &Constants.MetalLook);
+	TheShaderManager->RegisterConstant("TESR_Foliage", &Foliage);
+	TheShaderManager->RegisterConstant("TESR_HairData", &HairData);
+	TheShaderManager->RegisterConstant("TESR_HairData2", &HairData2);
 	// per-object material rules (c197-c199): MaterialRulesDraw uploads them after each bind; these are the "no rule" values a bind starts from
 	TheShaderManager->RegisterConstant("TESR_MaterialRule", &MaterialRule);
 	TheShaderManager->RegisterConstant("TESR_MaterialRough", &MaterialRough);
@@ -31,6 +34,21 @@ void PBRShaders::UpdateSettings() {
 		MaterialRulesSettings.MetalOn = metalOn;
 		MaterialRough.z = MaterialRulesSettings.Enabled && MaterialRulesSettings.DebugView ? 1.0f : 0.0f;
 	}
+	{
+		HairData.x = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "PrimaryShift"), -1.0f, 1.0f);
+		HairData.y = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "SecondaryShift"), -1.0f, 1.0f);
+		HairData.z = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "PrimaryGloss"), 1.0f, 500.0f);
+		HairData.w = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "SecondaryGloss"), 1.0f, 500.0f);
+		HairData2.x = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "PrimaryStrength"), 0.0f, 4.0f);
+		HairData2.y = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "SecondaryStrength"), 0.0f, 4.0f);
+		HairData2.z = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Hair", "Softness"), 0.0f, 1.0f);
+		const bool hairOn = !TheSettingManager->Original() && TheSettingManager->GetSettingI("Shaders.PBR.Hair", "Enabled") != 0;
+		const float axis = TheSettingManager->GetSettingI("Shaders.PBR.Hair", "StrandAxis") == 1 ? 2.0f : 1.0f;
+		HairData2.w = !hairOn ? 0.0f : (TheSettingManager->GetSettingI("Shaders.PBR.Hair", "DebugView") != 0 ? -axis : axis);
+	}
+	Foliage.x = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Foliage", "MipScale"), 0.0f, 2.0f);
+	Foliage.y = std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Foliage", "TexSizeGuess"), 64.0f, 8192.0f);
+	Foliage.z = TheSettingManager->Original() ? 0.0f : (float)std::clamp(TheSettingManager->GetSettingI("Shaders.PBR.Foliage", "Mode"), 0, 2);
 	SkinRoughness = TheSettingManager->Original() ? 0.0f : std::clamp(TheSettingManager->GetSettingF("Shaders.PBR.Main", "SkinRoughness"), 0.0f, 1.0f);
 	Settings.Default.Saturation = TheSettingManager->GetSettingF("Shaders.PBR.Main", "Saturation");
 	Settings.Default.Metallicness = TheSettingManager->GetSettingF("Shaders.PBR.Main", "Metallicness");
@@ -78,6 +96,8 @@ void PBRShaders::UpdateSettings() {
 }
 
 void PBRShaders::UpdateConstants() {
+	Foliage.w = TheShaderManager->Effects.TAA ? (float)TheShaderManager->Effects.TAA->FrameIndex() : 0.0f;
+
 	// get max value between rain animator and puddle animator
 	float rainFactor = max(TheShaderManager->Effects.WetWorld->Constants.Data.x, TheShaderManager->Effects.WetWorld->Constants.Data.z);
 

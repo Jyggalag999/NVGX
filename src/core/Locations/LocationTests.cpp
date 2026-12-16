@@ -285,7 +285,7 @@ void RegisterLocationTests() {
 		const OurFeatures::Feature* t = OurFeatures::Table(n);
 		m = std::string("OriginalBehaviour=") + (TheSettingManager->Original() ? "1" : "0") + ", one [Test] feature line per row";
 		for (int i = 0; i < n; i++) {
-			char value[80];
+			char value[512];
 			const bool has = TheSettingManager->Config.GetValue(t[i].keys[0].section, t[i].keys[0].key, value);
 			Logger::Log("[Test] feature %s = %d%s", t[i].name, has ? (OurFeatures::Active(t[i].id) ? 1 : 0) : -1, has ? "" : " (key not on this branch)");
 		}
@@ -427,8 +427,8 @@ void RegisterLocationTests() {
 	// value <Section> <Key>: log a setting's current value
 	TestRunner::Register("value", [](const Args& a, std::string& m) {
 		if (a.size() < 2) { m = "usage: value <Section> <Key>"; return false; }
-		char v[80];
-		TheSettingManager->GetSettingS(a[0].c_str(), a[1].c_str(), v);
+		char v[512];
+		TheSettingManager->GetSettingS(a[0].c_str(), a[1].c_str(), v, sizeof(v));
 		int type = TheSettingManager->GetSettingType(a[0].c_str(), a[1].c_str());
 		if (type != SettingManager::Configuration::NodeType::String) snprintf(v, sizeof(v), "%g", TheSettingManager->GetSettingF(a[0].c_str(), a[1].c_str()));
 		m = a[0] + " " + a[1] + " = " + v;

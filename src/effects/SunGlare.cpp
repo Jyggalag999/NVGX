@@ -1,4 +1,6 @@
 #include "SunGlare.h"
+#include "CloudCommon.h"
+#include "HorizonClouds.h"
 
 void SunGlareEffect::RegisterTextures() {
 	TheTextureManager->InitTexture("TESR_SunGlareVisibility", &Textures.VisibilityTexture, &Textures.VisibilitySurface, 1, 1, D3DFMT_A16B16G16R16F);
@@ -50,7 +52,8 @@ void SunGlareEffect::UpdateConstants() {
 		SunGlareLinear((std::min)(sun.z / peak, 1.0f)), 0.0f);
 	// the cloud buffer is only current while the volumetric clouds are drawn
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	Constants.Color.w = clouds && clouds->Enabled && clouds->Effect && clouds->ShouldRender() ? 1.0f : 0.0f;
+	const HorizonCloudsEffect* horizon = TheShaderManager->Effects.HorizonClouds;	// its buffer stands in while it is the renderer
+	Constants.Color.w = (CloudCommon::HorizonActive ? horizon->RecentlyDrawn() : clouds && clouds->Enabled && clouds->Effect && clouds->ShouldRender()) ? 1.0f : 0.0f;
 }
 
 // technique 0: how much of the sun shows, eased into the 1x1 target; technique 1: the glare onto the picture

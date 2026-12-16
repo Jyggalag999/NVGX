@@ -172,6 +172,27 @@
 #ifdef PS
     #include "includes/HandBlood.hlsl"
     #include "includes/ActorWet.hlsl"
+    #include "includes/Foliage.hlsl"
+    #ifdef HAIR
+        #include "includes/Hair.hlsl"
+    #else
+        #define getHairSunLighting getSunLighting
+        #define getHairPointLighting getPointLightLighting
+    #endif
+    float4 TESR_Foliage;
+    float4 NVR_AlphaTested : register(c195);    // x 1 while the mesh drawn is alpha tested and not blended (Render.cpp)
+
+    // uv, model position (w 0: the vertex shader gave none, so no hashing)
+    float FoliageObjectAlpha(float alpha, float2 uv, float4 position) {
+        const float2 dx = ddx(uv), dy = ddy(uv);
+        const float footprint = max(length(ddx(position.xyz)), length(ddy(position.xyz)));
+        [branch] if (NVR_AlphaTested.x > 0.5f && TESR_Foliage.z > 0.5f) {
+            alpha = FoliageMipAlpha(alpha, dx, dy, TESR_Foliage);
+            if (TESR_Foliage.z > 1.5f && position.w > 0.5f)
+                alpha = alpha >= FoliageHashThreshold(position.xyz, footprint, TESR_Foliage.w) ? 1.0f : 0.0f;
+        }
+        return alpha;
+    }
 #endif
 
 // Toggles.
@@ -224,9 +245,7 @@ struct VS_OUTPUT {
 #ifdef HAS_AMBIENT
     float3 up : TEXCOORD4;
 #endif
-#ifdef HAND_BLOOD
-    float4 hbPos : TEXCOORD5;   // model space (after skinning), w = 1
-#endif
+    float4 hbPos : TEXCOORD5;   // model space (after skinning), w = 1: hand blood and hashed foliage alpha
 #ifdef FORWARD_SHADOW
     float4 forwardPos : TEXCOORD8;
 #endif
@@ -296,9 +315,7 @@ VS_OUTPUT main(VS_INPUT IN) {
     
     OUT.viewDir.xyz = mul(tbn, EyePosition.xyz - position.xyz);
     
-    #ifdef HAND_BLOOD
-        OUT.hbPos = float4(position.xyz, 1);
-    #endif
+    OUT.hbPos = float4(position.xyz, 1);
     
     #ifdef HAS_AMBIENT
         // World up in tangent space. Skinned positions are already in world axes.
@@ -534,9 +551,7 @@ struct PS_INPUT {
 #ifdef HAS_AMBIENT
     float3 up : TEXCOORD4_centroid;
 #endif
-#ifdef HAND_BLOOD
     float4 hbPos : TEXCOORD5;
-#endif
 #ifdef FORWARD_SHADOW
     float4 forwardPos : TEXCOORD8;
 #endif
@@ -595,6 +610,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     
     #if !defined(DIFFUSE) && !defined(ONLY_SPECULAR)
         float4 baseColor = tex2D(BaseMap, IN.uv.xy);
+        baseColor.a = FoliageObjectAlpha(baseColor.a, IN.uv.xy, IN.hbPos);
     
         #if defined(ONLY_LIGHT)
             baseColor.rgb = 1;
@@ -614,7 +630,6 @@ PS_OUTPUT main(PS_INPUT IN) {
     normal.xyz = HandBloodNormal(normal.xyz);
     #ifdef ACTOR_WET
         const float3 wetDrop = ActorWetDrop(IN.uv.xy);
-        normal.xyz = safeNormalize(normal.xyz + float3(wetDrop.xy, 0));
     #endif
     
     // Mesh gloss exists in every pass that has specular, except the OPT diffuse-only ones (no specular there).
@@ -636,12 +651,23 @@ PS_OUTPUT main(PS_INPUT IN) {
     #ifdef ACTOR_WET
         roughness = ActorWetRoughness(roughness, wetDrop.z);
     #endif
-    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine
+    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine, unless it is wet
         roughness = max(roughness, NVR_SkinSurface.x);
+        #ifdef ACTOR_WET
+            roughness = ActorWetRoughness(ActorWetSkinRoughness(roughness), wetDrop.z);
+        #endif
         f0 = min(f0, 0.028);
+        #ifdef ACTOR_WET
+            f0 = lerp(f0, 0.06, ActorWetDraw.x);
+        #endif
     }
     float2 material = float2(roughness, f0);
-    
+    #ifdef HAIR
+        HairSetup(IN.uv.xy, normal.xyz, normal.a);    // takes derivatives: top level
+        #ifdef PBR_METAL
+            [flatten] if (HairEnabled) PBRMetalness = 0.0f;    // grey hair is not metal
+        #endif
+    #endif
 
     #ifndef NO_VERTEX_COLOR
         #if defined(HAIR)
@@ -682,12 +708,12 @@ PS_OUTPUT main(PS_INPUT IN) {
     
     #if !defined(DIFFUSE) && !defined(POINT)
         // the sun before the vanilla multiplier (for the forward sun share), then with it (the light colour scales linearly)
-        float3 sunLit = getSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        float3 sunLit = getHairSunLighting(IN.lightDir.xyz, PBRToLinear(PSLightColor[0].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
         float3 lighting = sunLit * PBRToLinear(shadowMultiplier);
     #else
         const float3 sunLit = 0;
         // Pointlights only.
-        float3 lighting = getPointLightLighting(IN.lightDir.xyz, IN.lightDir.w, PBRToLinear(PSLightColor[0].rgb * shadowMultiplier), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        float3 lighting = getHairPointLighting(IN.lightDir.xyz, IN.lightDir.w, PBRToLinear(PSLightColor[0].rgb * shadowMultiplier), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     // Self emmitance.
@@ -704,16 +730,22 @@ PS_OUTPUT main(PS_INPUT IN) {
             ao = saturate(max(IN.vertexColor.r, max(IN.vertexColor.g, IN.vertexColor.b)));
         #endif
         ambientLit = getAmbientLightingPBR(PBRToLinear(AmbientColor.rgb), baseColor.rgb, normal.xyz, IN.viewDir.xyz, IN.up, material, ao);
+        #ifdef HAIR
+            [flatten] if (HairDebug) ambientLit = 0;
+        #endif
+        #if defined(ACTOR_WET) && !defined(HAIR)
+            ambientLit += ActorWetSheen(PBRToLinear(AmbientColor.rgb), dot(normal.xyz, safeNormalize(IN.viewDir.xyz)), wetDrop.z, NVR_SkinSurface.x > 0.0f ? 1.0f : 0.35f);
+        #endif
         lighting += ambientLit;
     #endif
     
     // Other light sources.
     #if LIGHTS > 1 || NUM_PT_LIGHTS > 1
-        lighting += getPointLightLighting(IN.light2Dir.xyz, IN.light2Dir.w, PBRToLinear(PSLightColor[1].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        lighting += getHairPointLighting(IN.light2Dir.xyz, IN.light2Dir.w, PBRToLinear(PSLightColor[1].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     #if LIGHTS > 2 || NUM_PT_LIGHTS > 2
-        lighting += getPointLightLighting(IN.light3Dir.xyz, IN.light3Dir.w, PBRToLinear(PSLightColor[2].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        lighting += getHairPointLighting(IN.light3Dir.xyz, IN.light3Dir.w, PBRToLinear(PSLightColor[2].rgb), IN.viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     #if !defined(ONLY_LIGHT) && !defined(DIFFUSE) && !defined(ONLY_SPECULAR)
@@ -744,7 +776,9 @@ PS_OUTPUT main(PS_INPUT IN) {
     #endif
     
     finalColor.rgb = PBRMaterialDebug(finalColor.rgb, baseColor.rgb);
-    finalColor.rgb = min(max(finalColor.rgb, 0.0), 60000.0); // no NaN/negative/Inf pixels (they showed as black blocks)
+    // no NaN/negative/Inf pixels (they showed as black blocks). The cap keeps several additive light passes on one pixel inside fp16
+    // (65504): at 60000 two passes overflowed to +inf, which the tonemap turned into black.
+    finalColor.rgb = min(max(finalColor.rgb, 0.0), 4096.0);
     OUT.color.rgb = finalColor.rgb;
     
     #if defined(DIFFUSE)
@@ -827,6 +861,7 @@ PS_OUTPUT main(PS_INPUT IN) {
     PS_OUTPUT OUT;
 
     float4 baseColor = tex2D(BaseMap, IN.uv.xy);
+    baseColor.a = FoliageObjectAlpha(baseColor.a, IN.uv.xy, float4(IN.lPosition.xyz, 1.0f));
     
     #ifndef OPT
         clip(AmbientColor.a >= 1 ? 0 : (baseColor.a - alphaTestRef));
@@ -857,10 +892,13 @@ PS_OUTPUT main(PS_INPUT IN) {
     normal.xyz = HandBloodNormal(normal.xyz);
     #ifdef ACTOR_WET
         const float3 wetDrop = ActorWetDrop(IN.uv.xy);
-        normal.xyz = safeNormalize(normal.xyz + float3(wetDrop.xy, 0));
     #endif
     
-    float roughness = getRoughness(normal.a, glossPow);
+    #if defined(OPT) && !defined(SPECULAR)
+        float roughness = getRoughness(normal.a);    // PSLightColor[1].w is only the gloss in the specular variant (SLS2035), not in SLS2032
+    #else
+        float roughness = getRoughness(normal.a, glossPow);
+    #endif
     #if PBR_MODE == 1
     roughness = SpecularAA(normal.xyz, roughness, 0, 0);
     #endif
@@ -874,9 +912,15 @@ PS_OUTPUT main(PS_INPUT IN) {
     #ifdef ACTOR_WET
         roughness = ActorWetRoughness(roughness, wetDrop.z);
     #endif
-    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine
+    [flatten] if (NVR_SkinSurface.x > 0.0f) {    // character skin: no wet shine, unless it is wet
         roughness = max(roughness, NVR_SkinSurface.x);
+        #ifdef ACTOR_WET
+            roughness = ActorWetRoughness(ActorWetSkinRoughness(roughness), wetDrop.z);
+        #endif
         f0 = min(f0, 0.028);
+        #ifdef ACTOR_WET
+            f0 = lerp(f0, 0.06, ActorWetDraw.x);
+        #endif
     }
     float2 material = float2(roughness, f0);
     
@@ -891,26 +935,26 @@ PS_OUTPUT main(PS_INPUT IN) {
         float3 lighting = sunLit;
     #else
         att = vanillaAtt(PSLightPosition[0].xyz - IN.lPosition.xyz, PSLightPosition[0].w);
-        float3 lighting = getPointLightLightingAtt(IN.lightDir.xyz, att, PBRToLinear(PSLightColor[0].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        float3 lighting = (0 >= lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.lightDir.xyz, att, PBRToLinear(PSLightColor[0].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     att = vanillaAtt(PSLightPosition[lightOffset + 0].xyz - IN.lPosition.xyz, PSLightPosition[lightOffset + 0].w);
-    lighting += (1 >= lightsUsed ? 0.0 : 1.0) * getPointLightLightingAtt(IN.light2.xyz, att, PBRToLinear(PSLightColor[1].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+    lighting += (1 >= lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.light2.xyz, att, PBRToLinear(PSLightColor[1].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     
     att = vanillaAtt(PSLightPosition[lightOffset + 1].xyz - IN.lPosition.xyz, PSLightPosition[lightOffset + 1].w);
-    lighting += (2 > lightsUsed ? 0.0 : 1.0) * getPointLightLightingAtt(IN.light3.xyz, att, PBRToLinear(PSLightColor[2].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+    lighting += (2 > lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.light3.xyz, att, PBRToLinear(PSLightColor[2].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     
     #if MAX_LIGHTS > 3
         att = vanillaAtt(PSLightPosition[lightOffset + 2].xyz - IN.lPosition.xyz, PSLightPosition[lightOffset + 2].w);
-        lighting += (3 > lightsUsed ? 0.0 : 1.0) * getPointLightLightingAtt(IN.light4.xyz, att, PBRToLinear(PSLightColor[3].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        lighting += (3 > lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.light4.xyz, att, PBRToLinear(PSLightColor[3].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     #if MAX_LIGHTS > 4
         att = vanillaAtt(PSLightPosition[3].xyz - IN.lPosition.xyz, PSLightPosition[3].w);
-        lighting += (4 > lightsUsed ? 0.0 : 1.0) * getPointLightLightingAtt(IN.light5.xyz, att, PBRToLinear(PSLightColor[4].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        lighting += (4 > lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.light5.xyz, att, PBRToLinear(PSLightColor[4].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     
         att = vanillaAtt(PSLightPosition[4].xyz - IN.lPosition.xyz, PSLightPosition[4].w);
-        lighting += (5 > lightsUsed ? 0.0 : 1.0) * getPointLightLightingAtt(IN.light6.xyz, att, PBRToLinear(PSLightColor[5].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
+        lighting += (5 > lightsUsed) ? 0.0 : getPointLightLightingAtt(IN.light6.xyz, att, PBRToLinear(PSLightColor[5].rgb), viewDir.xyz, normal.xyz, baseColor.rgb, material);
     #endif
     
     #if MAX_LIGHTS > 4
@@ -919,6 +963,9 @@ PS_OUTPUT main(PS_INPUT IN) {
         const float3 worldUp = IN.up;
     #endif
     float3 ambientLit = getAmbientLightingPBR(PBRToLinear(AmbientColor.rgb), baseColor.rgb, normal.xyz, viewDir.xyz, worldUp, material, ao);
+    #ifdef ACTOR_WET
+        ambientLit += ActorWetSheen(PBRToLinear(AmbientColor.rgb), dot(normal.xyz, safeNormalize(viewDir)), wetDrop.z, NVR_SkinSurface.x > 0.0f ? 1.0f : 0.35f);
+    #endif
     lighting += ambientLit;
     
     #ifdef FORWARD_MARK
@@ -941,7 +988,9 @@ PS_OUTPUT main(PS_INPUT IN) {
     #endif
     
     finalColor.rgb = PBRMaterialDebug(finalColor.rgb, baseColor.rgb);
-    finalColor.rgb = min(max(finalColor.rgb, 0.0), 60000.0); // no NaN/negative/Inf pixels (they showed as black blocks)
+    // no NaN/negative/Inf pixels (they showed as black blocks). The cap keeps several additive light passes on one pixel inside fp16
+    // (65504): at 60000 two passes overflowed to +inf, which the tonemap turned into black.
+    finalColor.rgb = min(max(finalColor.rgb, 0.0), 4096.0);
     OUT.color.rgb = finalColor.rgb;
     OUT.color.a = baseColor.a * AmbientColor.a;
     #ifdef FORWARD_MARK

@@ -39,6 +39,9 @@ void AttachHooks() {
 	if (SettingsMain->FlyCam.Enabled) DetourAttach(&(PVOID&)UpdateFlyCam, &UpdateFlyCamHook);
 	DetourTransactionCommit();
 
+	if (SettingsMain->Main.ForceReflections) AttachWaterWorldSceneSkip();
+	if (SettingsMain->Main.ForceReflections) AttachWaterReflectionSkip();	// a call-site patch, not a detour
+
 	AttachScopeCameraHooks();	// B42 Optics' picture-in-picture scope; its own transaction, so a failure leaves the hooks above in
 
 	// Vanilla shader specific hooks.

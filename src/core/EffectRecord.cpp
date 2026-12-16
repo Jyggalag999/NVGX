@@ -471,6 +471,7 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 		if (SUCCEEDED(BeginEffect(&Passes))) {
 			const bool prefill = !ClearRenderTarget && needsPrefill;
 			for (UINT p = 0; p < Passes; p++) {
+				BeforePass(Device, p);
 				const bool direct = p == Passes - 1 && !prefill && chain.IsDirectFinal(this);
 				IDirect3DSurface9* destination = direct ? chain.FinalSurface() : chain.Output();
 				if (prefill) {
@@ -508,6 +509,7 @@ void EffectRecord::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTar
 		BeginEffect(&Passes);
 		for (UINT p = 0; p < Passes; p++) {
 			if (ClearRenderTarget) Device->Clear(0L, NULL, D3DCLEAR_TARGET, D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0L);
+			BeforePass(Device, p);
 			GpuScope passScope(Device, PassProfileName(p));
 			Effect->BeginPass(p);
 			Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);

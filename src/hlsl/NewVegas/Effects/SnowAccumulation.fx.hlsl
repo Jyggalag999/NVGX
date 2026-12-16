@@ -60,6 +60,8 @@ static const float BloodRes = 1024.0f;	// must equal BloodStainsEffect::MapRes
 // Sand ground textures (keep after the blood map), laid out like the snow's.
 sampler2D TESR_SandGroundSampler : register(s13) < string ResourceName = "Effects\SandGround\sand_ground.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_SandGroundNormSampler : register(s14) < string ResourceName = "Effects\SandGround\sand_ground_n.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
+// The ground mask after DxvkExt::DepthBlur (technique 3, our DXVK build; keep last): r ground mask, g water near, b its height.
+sampler2D TESR_SnowBlurred : register(s15) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 static const float groundTile = 175.0f;	// world units one texture covers (the set is 2.5 m x 2.5 m, about 70 units per metre)
 static const float sandTile = 140.0f;	// the sand set is a 2 m x 2 m photo
 static const float2x2 sandTurn = float2x2(0.7986f, 0.6018f, -0.6018f, 0.7986f);	// 37 degrees: the wide sand sample, so the photo does not repeat in a grid
@@ -186,13 +188,15 @@ float4 SnowCoverage( VSOUT IN ) : COLOR0
 {
 	// compute at quarter scale
     float2 uv = IN.UVCoord * 4;
-	if (uv.x > 1 || uv.y > 1) return white;
+	// two texels past the edge repeat it: the scale back up reads them, and white there broke the water height (snow on water along the screen's right and bottom edge)
+	if (any(uv > 1.0f + 8.0f * TESR_ReciprocalResolution.xy)) return white;
+	uv = min(uv, 1.0f);
 	
     float depth;
     float4 world = reconstructWorldPosition(uv, depth);
 
-	float water = OnWaterPlane(world.xyz, max((depth / farZ) * 200, 8.0f));	// kept in green, for the last pass
-	if (depth > TESR_OrthoData.x) return float4(1.0f, water, 1.0f, 1.0f); // early out for the sky pixels
+	float2 water = NearestWater(world.xyz, 64.0f + (depth / farZ) * 200);	// in green and blue, for the last pass: 1 and the surface's height
+	if (depth > TESR_OrthoData.x) return float4(1.0f, water, 1.0f); // early out for the sky pixels
 
 	// sample an average ortho
     float ortho = GetOrtho(world);
@@ -214,7 +218,7 @@ float4 SnowCoverage( VSOUT IN ) : COLOR0
     ortho = lerp(ortho, 1, smoothstep(0.6 * TESR_OrthoData.x, TESR_OrthoData.x, depth)); // fade out ortho with distance
 
 
-	return float4(ortho, water, ortho, 1);
+	return float4(ortho, water, 1);
 }
 
 
@@ -403,7 +407,7 @@ float SnowSurround(float2 uv, float depth, float height, float3 norm, out float3
 // Textured snow only: low kerbs. Their faces are wider than the crevice search, so a steep pixel looks over its own face (behind
 // and above, in front and below) for the first up-facing ground: a top just above and a bottom just below, one low step apart
 // (not walls, bases or poles). Snow banks over such a face. Returns 0..1; also the normal and shadow to shade it with, and the open-sky coverage at the foot.
-float SnowKerb(float2 uv, float depth, float3 world, float3 norm, out float3 bankNormal, out float bankShadow, out float open)
+float SnowKerb(float2 uv, float depth, float3 world, float3 norm, out float3 bankNormal, out float bankShadow, out float open, uniform sampler2D maskBuffer)
 {
 	float4 top = 0.0f, bottom = 0.0f;	// xy uv, z height, w found
 	// one step of ~5 units over the face, projected to the screen (right and up are the camera's axes in world space)
@@ -430,7 +434,7 @@ float SnowKerb(float2 uv, float depth, float3 world, float3 norm, out float3 ban
 	bank *= step(bottom.z - 1.0f, world.z) * step(world.z, top.z + 1.0f);
 	bankNormal = normalize(GetWorldNormalLod(top.xy) + GetWorldNormalLod(bottom.xy));
 	bankShadow = max(tex2Dlod(TESR_PointShadowBuffer, float4(top.xy, 0.0f, 0.0f)).r, tex2Dlod(TESR_PointShadowBuffer, float4(bottom.xy, 0.0f, 0.0f)).r);
-	open = tex2Dlod(TESR_RenderedBuffer, float4(bottom.xy, 0.0f, 0.0f)).x;
+	open = tex2Dlod(maskBuffer, float4(bottom.xy, 0.0f, 0.0f)).x;
 	return bank;
 }
 
@@ -505,7 +509,7 @@ float SandWall(float3 world, float3 rel, float3 norm, float viewDepth)
 }
 
 
-float4 Snow( VSOUT IN ) : COLOR0
+float4 Snow( VSOUT IN, uniform sampler2D maskBuffer ) : COLOR0
 {
 	float4 color = tex2D(TESR_SourceBuffer, IN.UVCoord);
 	float3 world = toWorld(IN.UVCoord);
@@ -515,17 +519,21 @@ float4 Snow( VSOUT IN ) : COLOR0
 	float3 eyeDirection = -1 * normalize(world);
 	float4 worldPos = float4(TESR_CameraPosition.xyz + camera_vector, 1.0f);
 
-	float ortho = tex2D(TESR_RenderedBuffer, IN.UVCoord).x;
+	float3 mask = tex2D(maskBuffer, IN.UVCoord).xyz;
+	float ortho = mask.x;
 	float3 norm = GetWorldNormal(IN.UVCoord);
 
 	// early out for the character gun, water surfaces/areas and surfaces above the ortho map (such as actors)
-	// early out for water. The first pass marks (green) where a water plane is at the pixel's height. Water planes are not
-	// in the height map: a surface that is in the map at the pixel's own height is solid ground, not water.
-	float isWaterSurface = step(0.9, norm.z) * step(0.5f, tex2D(TESR_RenderedBuffer, IN.UVCoord).y);
+	// early out for water. The first pass finds the height of the water near here; it is the same for all pixels around, so the
+	// blur and the quarter size do not matter, and each pixel compares its own height with it. (Testing the height in the first
+	// pass left snow on shores and far water, and it flickered.) Water planes are not in the height map: where the map's
+	// surface is at the pixel's own height it is solid ground, unless the pixel is exactly at the water's height (a shallow shore).
+	float waterGap = abs(camera_vector.z - mask.z / max(mask.y, 0.001f)) / (1.0f + depth * 0.001f);	// 1 = about as exact as the depth is
+	float isWaterSurface = norm.z > 0.5f && mask.y > 0.001f && waterGap < 6.0f;
 	float topValid;
 	float top = OrthoTop(camera_vector.xy, topValid);
 	float4 own = mul(float4(camera_vector, 1.0f), TESR_ShadowCameraToLightTransformOrtho);
-	isWaterSurface *= (topValid < 0.5f || (top - own.z / own.w) * TESR_SnowDepthFlags.w > 16.0f);
+	isWaterSurface *= (topValid < 0.5f || waterGap < 1.0f || (top - own.z / own.w) * TESR_SnowDepthFlags.w > 6.0f);
 	// Debug 3: which test rejects a pixel. r = ground mask from the height map, g = the surface faces up, b = nothing
 	// overhead in the height map; magenta = taken for water. White passes everything.
 	[branch] if (TESR_SnowDepthWind.w > 2.5f) {
@@ -540,7 +548,7 @@ float4 Snow( VSOUT IN ) : COLOR0
 	[branch]
 	if (TESR_SnowGroundParams.x > 0.5f && !isWaterSurface && norm.z < 0.6f && depth > 60.0f && depth < 2000.0f) {
 		float open;
-		bank = SnowKerb(IN.UVCoord, depth, worldPos.xyz, norm, bankNormal, bankShadow, open) * open * TESR_SnowGroundParams.y;
+		bank = SnowKerb(IN.UVCoord, depth, worldPos.xyz, norm, bankNormal, bankShadow, open, maskBuffer) * open * TESR_SnowGroundParams.y;
 	}
 	const bool sand = TESR_SandPileParams.x > 0.5f;
 	float wall = 0.0f;
@@ -791,14 +799,14 @@ float4 Snow( VSOUT IN ) : COLOR0
 	float alpha = coverage * max(max(min(vertical, ortho), objectMask), bank * smoothstep(0.3f, 0.7f, amount));
 	[branch] if (wall > 0.0f) {	// patchy, denser at the foot: the photo's hollows fill first
 		float n = textured ? lerp(ground.a, groundWide.a, 0.4f) : 0.5f;
-		float coat = smoothstep(0.0f, 0.4f, wall - (n - 0.3f) * 0.9f * TESR_SandPileNoise.x) * saturate(wall * 4.0f) * 0.92f;
+		float coat = smoothstep(0.0f, 0.4f, wall - (n - 0.3f) * 0.9f * TESR_SandPileNoise.x) * saturate(wall * 4.0f) * 0.9f;
 		if (coat > alpha) { alpha = coat; solid = 0.75f; }
 	}
 	[branch] if (sand) {
 		if (TESR_SandPileNoise.w > 0.5f) return float4(alpha, alpha * solid, alpha * solid, 1.0f);	// debug: red thin sand, white solid
 		// thin sand is dust on the ground: its colours greyed and warmed a little toward the sand's, its light and shape kept
 		// (the road shows through). Deep sand replaces it.
-		float3 tone = snow_tex / max(dot(snow_tex, float3(0.2126f, 0.7152f, 0.0722f)), 0.005f);
+		float3 tone = snow_tex / max(luma(snow_tex), 0.005f);
 		float3 dusty = lerp(color.rgb, luma(color.rgb) * lerp(1.0f, tone, 0.35f), 0.65f);
 		snowColor.rgb = lerp(lerp(dusty, snowColor.rgb, 0.35f), snowColor.rgb, solid);
 	}
@@ -835,7 +843,7 @@ technique
 	pass
 	{
 		VertexShader = compile vs_3_0 FrameVS();
-		PixelShader = compile ps_3_0 Snow();
+		PixelShader = compile ps_3_0 Snow(TESR_RenderedBuffer);
 	}
 }
 
@@ -992,5 +1000,25 @@ technique
 	{
 		VertexShader = compile vs_3_0 PrintVS();
 		PixelShader = compile ps_3_0 PrintUpdate();
+	}
+}
+
+// Technique 3: technique 0 with the two blur passes done in compute before the last pass (our DXVK build).
+technique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 SnowCoverage();
+	}
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Scale(TESR_RenderedBuffer, 4);
+	}
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Snow(TESR_SnowBlurred);
 	}
 }

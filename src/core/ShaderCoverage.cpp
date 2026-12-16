@@ -1,7 +1,7 @@
 #ifdef NVR_DEV
 #include "ShaderCoverage.h"
 #include "TestRunner.h"
-#include "Occlusion/Governor.h"
+#include "PlaceName.h"
 #include <map>
 #include <set>
 #include <string>
@@ -73,11 +73,20 @@ namespace {
 		return text;
 	}
 
+	// D3DX has faulted once reading a game shader's table (2026-12-13, at startup). Coverage is only a dev log: skip that shader instead.
+	// Kept apart from GameConstants because __try cannot share a function with objects that need unwinding.
+	bool ConstantTableOf(const DWORD* code, ID3DXConstantTable** table) {
+		__try { return SUCCEEDED(D3DXGetShaderConstantTable(code, table)); }
+		__except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+	}
+
 	// The names in the constant table of the game's own bytecode: what the vanilla shader works with (fog, lights, shadow maps...).
 	std::string GameConstants(const std::vector<DWORD>& code) {
 		std::string names;
 		ID3DXConstantTable* table = nullptr;
-		if (code.empty() || FAILED(D3DXGetShaderConstantTable(code.data(), &table)) || !table) return names;
+		// whole shader only: a version token at the start and the end token at the end
+		if (code.size() < 2 || (code[0] >> 16) < 0xFFFE || code.back() != 0x0000FFFF) return names;
+		if (!ConstantTableOf(code.data(), &table) || !table) { Logger::Log("[ShaderCov] constant table unreadable"); return names; }
 		D3DXCONSTANTTABLE_DESC desc;
 		if (SUCCEEDED(table->GetDesc(&desc)))
 			for (UINT c = 0; c < desc.Constants; c++) {
@@ -154,7 +163,7 @@ namespace ShaderCov {
 	void Dump(const char* Label) {
 		State& s = S();
 		char cell[128];
-		PerfGov::LocationName(cell, sizeof(cell));
+		Place::Name(cell, sizeof(cell));
 		// menu: the top menu id; anything but none means the world is not being drawn behind it
 		Logger::Log("[ShaderCov] dump-begin|%s|%s|%u|menu %u", Label, Clean(cell).c_str(), s.Objects, InterfaceManager ? (unsigned)InterfaceManager->menuStack[0] : 0u);
 		for (auto& [key, u] : s.Uses) {

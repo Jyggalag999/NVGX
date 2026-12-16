@@ -21,6 +21,7 @@ looks are off until you switch them on.
    - [Your settings file](#your-settings-file)
    - [The Stock NVR switch](#the-stock-nvr-switch)
    - [What's on and off by default](#whats-on-and-off-by-default)
+   - [DXVK and NVGX](#dxvk-and-nvgx)
 2. [Menu tools](#2-menu-tools)
    - [See-through edit mode](#see-through-edit-mode)
    - [Keybinds page](#keybinds-page)
@@ -29,6 +30,7 @@ looks are off until you switch them on.
    - [Performance preset](#performance-preset)
    - [Speed-ups](#speed-ups)
    - [Speed-ups that change the picture a little](#speed-ups-that-change-the-picture-a-little)
+   - [Water reflections](#water-reflections)
    - [Occlusion culling](#occlusion-culling)
    - [Profiler and logs](#profiler-and-logs)
    - [Memory log](#memory-log)
@@ -54,6 +56,7 @@ looks are off until you switch them on.
    - [Aurora](#aurora)
    - [Fantasy night sky](#fantasy-night-sky)
 7. [Clouds and storms](#7-clouds-and-storms)
+   - [Clouds (the new renderer)](#clouds-new-renderer)
    - [Volumetric clouds](#volumetric-clouds)
    - [Cloud looks](#cloud-looks)
    - [A second, higher cloud layer](#a-second-higher-cloud-layer)
@@ -68,18 +71,22 @@ looks are off until you switch them on.
    - [Snow detection](#snow-detection)
    - [Snow on the ground](#snow-on-the-ground)
    - [Deep snow trails](#deep-snow-trails)
+   - [Footprints on dirt and sand](#footprints-on-dirt-and-sand)
    - [Snow on the lens](#snow-on-the-lens)
    - [Icy water](#icy-water)
    - [Blood in snow and puddles](#blood-in-snow-and-puddles)
    - [Rain wetness on people](#rain-wetness-on-people)
+   - [Rivers, swells and caustics](#rivers-swells-and-caustics)
 9. [Light, fog and atmosphere](#9-light-fog-and-atmosphere)
    - [Shadows and ambient occlusion](#shadows-and-ambient-occlusion)
+   - [Contact shadows](#contact-shadows)
    - [Forward sun shadows](#forward-sun-shadows)
    - [Volumetric fog and the modern fog model](#volumetric-fog-and-the-modern-fog-model)
    - [Volumetric light](#volumetric-light)
    - [Cloud shafts and god rays](#cloud-shafts-and-god-rays)
    - [Mist pockets](#mist-pockets)
    - [Ambient light](#ambient-light)
+   - [Flashlight](#flashlight)
    - [Heat haze](#heat-haze)
    - [Bloom look](#bloom-look)
    - [Desert haze preset](#desert-haze-preset)
@@ -87,6 +94,7 @@ looks are off until you switch them on.
    - [LUT colour grading](#lut-colour-grading)
    - [Tonemapping additions](#tonemapping-additions)
    - [Temporal anti-aliasing (TAA)](#temporal-anti-aliasing-taa)
+   - [Motion blur](#motion-blur)
    - [Anisotropic filtering](#anisotropic-filtering)
 11. [Ground, characters and materials](#11-ground-characters-and-materials)
     - [Terrain variation and blending](#terrain-variation-and-blending)
@@ -94,6 +102,8 @@ looks are off until you switch them on.
     - [PBR modes](#pbr-modes)
     - [Sunlight through grass](#sunlight-through-grass)
     - [Skin shader](#skin-shader)
+    - [Hair shading](#hair-shading)
+    - [Foliage in the distance](#foliage-in-the-distance)
     - [Blood on your weapon and hands](#blood-on-your-weapon-and-hands)
     - [Blood on the screen](#blood-on-the-screen)
 12. [Weapon scopes](#12-weapon-scopes)
@@ -207,10 +217,28 @@ physical sky, volumetric clouds and everything built on them, lightning, the mod
 ambient light, forward sun shadows, mesh edge blending, heat haze, bloom look, sandstorm, sand piling, storm sounds,
 blood stains, blood on your weapon, blood on the screen, rain
 wetness on people, the skin shader, sunlight through grass, deep snow trails, icy water, TAA, LUT, terrain
-variation/blending and the PBR modes.
+variation/blending, the PBR modes (with hair shading and distant foliage, which need PBR) and motion blur.
 
 A line saying *Not yet confirmed in game* means that feature is in the build but nobody has signed off on how it
 looks or works while playing. Try it, and please report what you see (see [section 15](#15-bug-reports-ideas-and-help)).
+
+### DXVK and NVGX
+
+Everything in this guide works without DXVK. The DXVK download that comes with NVGX (DXVK 3.2.1-nvgx) is optional and
+adds two things:
+
+- **Smooth foliage edges.** Grass, leaves, hair and fences keep smooth edges without the dotted screen-door look DXVK
+  normally gives them. NVGX recognizes the build and keeps transparency multisampling on by itself, so there's nothing
+  to set. With any other DXVK, `DisableTMSAAWithDXVK` turns it off (see [Troubleshooting](#14-troubleshooting)). The
+  line under that setting (Main > Main > Misc) says which DXVK is running and whether the setting was applied.
+- **Compute versions of effects.** With this build loaded, NVGX runs faster compute versions of bloom, the specular,
+  snow and screen-space shadow blurs, contact shadows and the puddle reflections, on its own. Each has its own
+  `...Compute` switch on its effect's page if you want the normal version back. Without this build those switches are
+  greyed out and the normal versions run. The FFT ocean waves (`OceanFFT`) only exist in this build.
+
+Out of memory: FNV only has 4 GB to work with. Stock DXVK leaves a texture black when it can't get memory, which is
+where black hills after a long session come from. This build crashes instead, so the crash log and NVGX.log's `[Mem]`
+lines show what ran out.
 
 <a id="2-menu-tools"></a>
 ![2. Menu tools](images/headers/guide-2-menu-tools.png)
@@ -260,6 +288,10 @@ Trades a little shadow quality for about 2 ms per frame: sun shadows reach a bit
 fewer tiny objects cast them, and lamp shadows are trimmed the same way. It never touches your own toml values;
 the preset's values sit on top while it's on.
 
+It also switches outdoor water to [screen-space reflections](#water-reflections), which saves about 1 to 2.5 ms
+where water is in view. The cost is that things off screen don't show up in the water. That part needs a
+restart after you turn the preset on.
+
 Rows the preset controls show a **PRESET** badge. You can still edit them: your edit is saved under
 `_Preset.Performance` in your toml, and Reset takes the row back to the preset's value. Turn the preset off and
 you're back to your own values.
@@ -287,6 +319,7 @@ normally never need to touch them; they're switchable only so you can rule them 
 | BatchScriptSettings | Scripts that set lots of graphics values on a cell change cost one settings rebuild per frame instead of one per value. This is what fixed the door freeze. |
 | DedicatedGodRays | God rays get their own half-size buffers, no copies. |
 | SkipEmptyLayers | Terrain texture layers that add nothing are skipped. |
+| NormalsPacked10 | Stores the buffer of surface directions in half the space, so AO, specular, fog, snow, wetness and the other effects that read it move half as much data. Falls back to the old format if the card can't do it. Restart to change. |
 | SkipRedundantConstants | Skips sending shader values the GPU already has. Measured at +3 FPS at the Mojave Outpost, +8 on the Strip and +6 in the Tops. Turn it off if anything ever renders wrong. |
 
 ### Speed-ups that change the picture a little
@@ -300,8 +333,38 @@ normally never need to touch them; they're switchable only so you can rule them 
 | HiddenObjectCulling | on | Skips extra lamp passes for objects that weren't visible a few frames ago. They can show up a frame or two late when you spin around fast. |
 | PortalLightPriority | off | In interiors, shadow-casting lamp slots go to lamps in rooms you can actually see. |
 | PortalCullUnshadowed | off | Needs PortalLightPriority. Lamps behind walls also drop out of the unshadowed lights. |
+| NormalsSinglePass | off | Skips the two blur passes on the buffer of surface directions, about 0.3 ms. AO and specular can look a little rougher. |
+| LampShadowFarEveryOther | off | Shadows of far lamps are redrawn every second frame, so a far moving shadow updates at half speed. |
 | StaggeredSunShadows | off | Redraws the middle and far sun shadows less often. Distant shadows can lag behind. |
 | No parallax shadows at night (`ShadowsAtNight` on Shaders > Terrain, Parallax) | off | Drops parallax self-shadows in the dark for about 1 ms back at night. On means `ShadowsAtNight` is false. |
+
+### Water reflections
+
+**Where:** Shaders > Water > ScreenReflections, and the Performance page. **Default:** screen-space reflections
+come on with the Performance preset (off without it); `WaterReflectionSkip` and `WaterReflectionHalfRate` are off.
+
+To draw the reflection in water, the game normally renders the whole world a second time every frame. These settings
+cut that work down:
+
+- **Screen-space reflections** (`Mode` 1 under Shaders > Water > ScreenReflections). The water reflects what's
+  already on screen. Where a reflection runs off the screen it shows the sky and clouds instead. It saves about 1 to
+  2.5 ms where water is in view, but anything off screen, like a cliff behind you or the top of a tall building,
+  is missing from the water. Needs Clouds (HorizonClouds) with `WaterReflections` above 0; without them
+  the game's own reflection is used. Takes effect on restart. `Steps` (16) and `Thickness` (24) decide how well thin
+  things like poles get caught, `EdgeFade` blends the reflection into the sky at the screen edge, and `MaxDistance`
+  is how far a reflection reaches.
+- **`WaterReflectionSkip`** (off, Performance page). Stops drawing the reflection once no water has been on screen
+  for `WaterReflectionSkipFrames` (3) frames. Up to 2 ms back where a pond is out of sight. The first frame the
+  water comes back can show an old reflection.
+- **`WaterReflectionHalfRate`** (off, Performance page). While water covers less than `WaterReflectionSmallShare`
+  (5%) of the screen, the reflection is redrawn only every second frame. A small reflection can trail one frame
+  behind.
+
+The clouds in water reflections are also read from a small sky map now (`ReflectionMapSize`, 256, under Shaders >
+HorizonClouds), which saves about 1 ms on DXVK and 0.3 ms on D3D9. Set it to 0 to go back to the old way.
+
+Use it when you want more FPS around lakes and rivers and can live with reflections that only show what's on
+screen. If a reflection looks wrong, turn the Performance preset off (or set `Mode` to 0) and restart.
 
 ### Occlusion culling
 
@@ -314,12 +377,11 @@ in game). About +12% FPS where it was measured.
 
 `MaxQueriesPerFrame` and `MaxAnswerAge` tune how fast it reacts. `AnimThrottle` (off) updates the bones of
 far-away hidden NPCs every other frame.
-`Governor` (off) switches culling off in places where it clearly makes frames longer.
 `TerrainLOD` (off) also culls distant terrain. It is off because far terrain could flicker.
 
 ### Profiler and logs
 
-**Where:** sidebar, Main > Main > Profiler. **Default: off**, except `StartupLog` and `MemoryLog`.
+**Where:** sidebar, Main > Main > Profiler. **Default: off**, except `StartupLog`.
 
 - `Enabled`: writes the GPU cost of every effect and shadow pass to `NVGX.log` every few seconds.
 - `WorldBreakdown`: adds a per-category split (terrain, objects, grass, water and so on).
@@ -328,14 +390,15 @@ far-away hidden NPCs every other frame.
 
 ### Memory log
 
-**Where:** Main > Main > Profiler, `MemoryLog`. **Default: on.**
+**Where:** Main > Main > Profiler, `MemoryLog`. **Default: off.** Turn it on when you're chasing out-of-memory crashes.
 
 New Vegas is a 32-bit game, so it can only use 4 GB of memory, and running out is a common cause of crashes. With this
 on, `NVGX.log` gets `[Mem]` lines that show how much of those 4 GB is used, how much is free, the largest free block
 left and how much NVGX itself holds. A line is written at startup, on every cell change, every `MemoryLogSeconds`
 (60 by default; 0 writes only at startup, cell changes and low memory) and whenever memory runs low.
 
-You don't need to do anything with it while playing. If the game crashes, send `NVGX.log` along with your crash log:
+Each timed line scans the game's whole memory map. On Windows that is quick, but under Proton/Wine it can cause a
+short hitch, which is why it's off by default. With it on, if the game crashes, send `NVGX.log` along with your crash log:
 the last `[Mem]` lines show whether memory ran out. The profiler doesn't have to be on for this.
 
 ### Profile CSV
@@ -611,6 +674,34 @@ covers the game's own cloud layers at night; volumetric clouds still show.
 <a id="7-clouds-and-storms"></a>
 ![7. Clouds and storms](images/headers/guide-7-clouds-and-storms.png)
 
+<a id="clouds-new-renderer"></a>
+### Clouds (the new renderer)
+
+**Where:** Shaders > HorizonClouds, and the Clouds button in the menu sidebar. **Default: off.** Exteriors only.
+
+A newer cloud renderer that reads a weather map: a flat picture that says where the clouds are, how much of the sky they cover and how tall they are. The map repeats in every direction and drifts with the game's wind. The clouds are lit by the sun and sky, cast shadows on the ground, show in water and glow in lightning. When it is on, the classic volumetric clouds skip drawing. The Clouds page has a Renderer box to switch between the two.
+
+**Weather classes.** Every weather belongs to one of four classes: Pleasant, Cloudy, Rain or Snow. A weather that rains counts as Rain whatever its type says. Each class has its own section with a list of weather maps (`Maps`) and pushes on the cloud look: `Coverage`, `Type`, `Density`, `Wind` and the rest. A weather picks one map from its class by its form ID and the game day, so it shows the same sky all day and a different one tomorrow. The tables at the bottom of the Clouds page edit these values. Two boxes there change the choice: `ForceClass` makes every weather use one class, and `ForceVariant` steps through the maps of a class.
+
+**Rain cover.** While it rains or snows, the sky above you closes over, wherever the weather map has gaps. The cover follows you: it is full within `RainRadius` metres (8000 for rain) and gone by twice that. `RainCover` sets how complete it is (0 turns it off), `RainType` how flat the clouds are, and `RainBaseDrop` how far the cloud bottoms drop.
+
+**Cloud presets.** A cloud preset is a small file in `Data\NVGX\CloudPresets\` that holds a whole cloud look. Eight come with the mod: Clear, Fair cumulus, Heavy cumulus, Broken, Mackerel sky, High overcast, Overcast and Storm. Pick one with `CloudPreset` in the Main section or in the Cloud presets block at the top of the Clouds page. A change fades in over 8 seconds. On that page you can preview a preset, assign it to the current location, save the current look under a new name and edit the values inside a preset file. A value that a location or weather preset sets itself beats the cloud preset, and the cloud preset beats your settings file. `CoverageFloor` sets a minimum amount of cloud everywhere, so a clear day never gets an empty sky.
+
+**Looks.** The `Look` slider at the top of the Clouds page picks the overall style, with a short description under each choice. Soft decks (the default) gives broad, soft, wind-sheared decks with plenty of cover. Crisp cumulus gives lumpier clouds with sharper edges and more blue sky between them. Custom leaves every value to your presets and settings file. A look sets a few values itself (edge softness, erosion, haze and the lighting model). The page marks those as set by the look, and for them the look beats every preset. Pick Custom to tune them yourself.
+
+**Sky layers.** `Layers` (on) adds a thin second deck of cloud between `MidBase` and `MidTop` (3800 to 4600 m), above the low clouds and under the flat alto and cirrus. `MidCoverage` sets how much of the sky it covers, and each weather class has its own value (Rain covers the most). `MidDensity` sets how solid it is.
+
+**Slow changes.** With `HoldUntilLoad` on (the default), the clouds you can see change slowly: a full change takes `ChangeMinutes` real minutes (6). Bigger changes, such as a new weather map or a cloud preset switch, wait for a loading screen or until you wait or sleep. Changes you make on the Clouds page apply at once.
+
+**Resolution.** `RenderScale` (0.5) sets how finely the clouds are worked out, as a share of the screen each way:
+0.25 is a quarter, 0.5 half, 1.0 full. Higher is sharper, most of all for far clouds and the horizon, but the cost
+grows with the square: 0.75 costs about 2.25 times as much as 0.5, and 1.0 about 4 times. Restart the game after
+changing it.
+
+**Speed.** `SkipHidden`, `SkipClearSky` and `SkipFarDetail` (all on) save GPU time. Clouds behind ground and walls aren't worked out, clear sky is crossed in big jumps, and far clouds skip the fine detail. If a cloud goes missing at the edge of a roof or in clear weather, turn the matching switch off and report it. While Clouds is on, the classic Volumetric Clouds draw nothing.
+
+The other settings on the page are the same kind as the classic clouds: `CloudBase` and `CloudTop` for height, `Density`, `Erosion` for how ragged the edges are, `SunStrength`, `AmbientStrength` and `Brightness` for lighting, and the alto and cirrus layers for the high clouds.
+
 ### Volumetric clouds
 
 **Where:** Shaders > VolumetricClouds. **Default: off.** Experimental.
@@ -749,6 +840,9 @@ clouds and things on screen, and rings spread where you or nearby characters ste
 - `PuddleDepth`: shallow puddles on flat ground in long rain. They fill from the level of the ground around them,
   lowest spots first, stay off slopes and don't leave a line of water along roof edges. 0 keeps water in hollows only.
 - `PuddleMaxRise`: how high a hollow can fill, so sidewalks stay dry.
+- Each hollow fills to its own flat water level, and the water stops at kerbs and walls. A hollow drains away when
+  the ground around it is lower, so very wide, flat dips stay dry. The puddle edges hold still when you move the
+  camera.
 - `FootstepRipples`: the rings from footsteps.
 
 ### Snow detection
@@ -771,6 +865,7 @@ Snow builds up over `Increase` game hours and disappears over `Decrease` hours.
 - **Textures**: gives the snow grain, bumps and glints, and fills narrow cracks.
 - `ObjectSnow`: snow on top of cars, rocks, roofs and other things open to the sky (not yet confirmed in game).
 - `NightBrightness`: lower it if the snow seems to glow at night.
+- Snow doesn't settle on lakes, rivers or the water at the dam, from any camera angle.
 
 ### Deep snow trails
 
@@ -784,6 +879,17 @@ sand. The effect is subtle, and easiest to see from behind.
 - `TrailDistance`: how close to the camera the deep prints are drawn (1100 is about 15 m).
 - `TrailRim`: how much snow is pushed up beside a print.
 - `TrailSteps`: more gives cleaner walls and costs more.
+
+### Footprints on dirt and sand
+
+**Where:** Shaders > MaterialFootprints. **Default: off.**
+
+You leave prints when you walk outdoors on dirt, scrub or sand, without any snow or piled-up sand. They fade within
+half a minute. Only the landscape takes prints: roads, floors and other placed objects don't.
+
+- `Lifetime`: seconds before a print is gone (22 by default).
+- `Strength`: how dark and deep a print looks.
+- `NearbyActors`: up to three people near you leave prints too. Off by default.
 
 ### Snow on the lens
 
@@ -799,6 +905,22 @@ Flakes land on the screen, melt into drops, and frost grows in from the edges. I
 Outdoor water freezes over `FreezeHours` game hours of snow and thaws over `ThawHours` after it stops, with shallow
 edges freezing first. It only changes the look: you still swim and wade through it. `Strength` sets how far full ice
 replaces the water, and `Dusting` adds loose snow on top.
+
+### Rivers, swells and caustics
+
+**Where:** Shaders > Water. **Default: swells and caustics on, river flow off.** Needs the Water shader on. Works with or
+without DXVK. New in 4.0. Cost not measured yet. *Not yet confirmed in game.*
+
+Three things that make water look less like a flat, repeating texture:
+
+- **River flow.** The waves move downstream. `FlowSpeed` sets the current in game units per second (70 is about a metre
+  per second; 0 is still water) and `FlowDirX` / `FlowDirY` the direction. It's meant for location presets on rivers,
+  such as the Colorado: set it there, not in your settings file, or lakes will flow too.
+- **Swells.** Long, slow waves from the wind on large outdoor water break up the repeating pattern. `SwellStrength`
+  (0.5) sets how strong they are (0 is off). `SwellScale` (1.0) sets their size. Set it once for every place: if presets
+  change it, the waves slide while one preset fades into the next.
+- **Caustics from above.** Sunlight patterns on shallow beds, seen from above the water. `causticsAbove` (0.5) sets
+  their strength (0 is off). `causticsStrength` is still the underwater version.
 
 ### Blood in snow and puddles
 
@@ -816,8 +938,6 @@ accumulation on, and puddle stains need wet surfaces.
 
 **Where:** Shaders > ActorWetness. **Default: off.** Restart needed.
 
-*Not yet confirmed in game.*
-
 In rain, people and creatures turn glossy and bead with drops, and dry off after it stops or when they go indoors.
 Clothes and armour need PBR on (Shaders > PBR). Faces and bare skin need the [Skin shader](#skin-shader). There is no
 roof check for characters yet, so someone under a porch still gets wet.
@@ -826,6 +946,8 @@ roof check for characters yet, so someone under a porch still gets wet.
 - `Droplets`, `DropletSize`: the beads of water.
 - `DryTime`: seconds to dry (120).
 - `Darkening`: raise it if clothes don't darken enough.
+
+Wet skin catches the light as a soft sheen, with fine drops on top, and wet hair goes darker and glossy.
 
 <a id="9-light-fog-and-atmosphere"></a>
 ![9. Light, fog and atmosphere](images/headers/guide-9-light-fog-and-atmosphere.png)
@@ -839,7 +961,7 @@ NVGX keeps all the shadows and ambient occlusion of the extender it's built on, 
   near to far. `Darkness` sets how dark they are, and the Forms pages pick which kinds of objects cast them. They glide
   as the sun moves (see [Sun page and smooth sun shadows](#sun-page-and-smooth-sun-shadows)).
 - **Contact shadows** (Shaders > ShadowsExteriors > ScreenSpace). **Default: on.** Small screen-space shadows that fill
-  in fine detail the shadow maps miss.
+  in fine detail the shadow maps miss (see [Contact shadows](#contact-shadows)).
 - **Lamp shadows indoors** (Shaders > ShadowsInteriors). **Default: on.** Up to 12 lamps cast shadows (`LightPoints`),
   out to `DrawDistance`. `PlayerShadowThirdPerson` adds your own character's shadow.
 - **Lamp shadows outdoors** (Shaders > ShadowsExteriors, `UsePointShadowsDay` and `UsePointShadowsNight`).
@@ -851,6 +973,26 @@ NVGX keeps all the shadows and ambient occlusion of the extender it's built on, 
 
 The [Performance preset](#performance-preset), on by default, makes the sun and lamp shadows a bit shorter and
 softer, and stops the tiniest objects casting them. Turn it off on the Performance page for full shadow quality.
+
+### Contact shadows
+
+**Where:** Shaders > ShadowsExteriors > ScreenSpace. **Default: on.** Works with or without DXVK. New in 4.0. About
+0.3 ms at 1440p (measured under DXVK with TAA on). *Not yet confirmed in game.*
+
+Small, sharp shadows where things touch the ground: boots, rocks on sand, fence posts, grass roots. A short ray goes
+from each pixel toward the sun and checks whether anything on screen is in the way, the way Bend Studio did it in
+Days Gone. The sun shadow maps are too coarse for this kind of detail.
+
+- `ContactMode` (1): 1 uses the new method. 0 goes back to the older, softer one.
+- `Samples` (16): steps along the ray. More reaches further and misses less, and costs more (24 costs about 0.37 ms).
+- `RayLength` (40): how long the ray is, in game units (70 is about a metre). It gets longer with distance.
+- `SurfaceThickness` (0.01): how thick surfaces are taken to be. Higher gives more shadow but can leave dark outlines.
+- `HardSamples` and `FadeSamples`: how hard the shadow is right at the contact and how softly it ends.
+- `DebugView`: 1 shows only these shadows, the old method on the left and the new one on the right. 2 shows only the
+  new ones. Use it while tuning.
+
+With TAA on and no lamps casting shadows outdoors, the blur pass is skipped and TAA smooths the shadows instead. If
+they look grainy, check that TAA is on.
 
 ### Forward sun shadows
 
@@ -927,6 +1069,20 @@ corners and the ground under things.
 - `DrawDistance`: where it has faded out.
 - `Temporal` (off by default): blends the occlusion with the last few frames. It no longer flickers around lamps, but
   it can make the shading shimmer, so it stays off.
+
+### Flashlight
+
+**Where:** Shaders > Flashlight. **Default: off.**
+
+Replaces the Pip-Boy light with a cone of light that comes from your weapon (or the camera, with `AttachToWeapon`
+off).
+
+- `ColorR`, `ColorG`, `ColorB`: the colour. The same value in all three gives a white beam (2.0 by default).
+- `Dimmer`, `Angle`, `Distance`: how bright, how wide and how far.
+- `ProjectedBeam` (off by default): a single projected beam with a soft edge and a bright middle. It lights each
+  surface by its own colour and by how much light is already around it, so dark roads at night come up clearly
+  without everything turning flat grey. `ProjectedGain` sets its brightness.
+- `RenderShadows`: shadows inside the cone.
 
 ### Heat haze
 
@@ -1005,6 +1161,24 @@ and fading distant objects.
 - `HistoryWeight`: higher is smoother, but moving people can trail more.
 - `WeaponTAA`: how much it applies to your weapon and hands.
 - `Jitter` and `MipBias`: leave these alone unless textures look too soft or too noisy.
+
+With `Sharpness` above 0, leave the separate Sharpening effect off, or the picture gets sharpened twice.
+
+### Motion blur
+
+**Where:** Shaders > MotionBlur. **Default: off.** Works with or without DXVK. New in 4.0. About 0.23 ms while turning
+(measured at 1440p under DXVK). *Not yet confirmed in game.*
+
+Blurs the picture when you turn or move, the way a film camera does. It follows each pixel's distance, so near and far
+things blur by different amounts and the edges of objects stay clean. Your weapon stays sharp. Only the camera's own
+movement blurs; people and creatures moving on their own don't.
+
+- `Mode` (1): 1 is the new blur. 0 is the old one-direction smear of the whole screen, with its own `Blur...` settings.
+- `Shutter` (0.5): how long the blur is for a given movement. 0.5 is like a film camera; the look stays the same at any
+  frame rate.
+- `CameraMove` (0.3): how much walking and strafing blur, next to turning. 0 blurs only when you turn.
+- `MaxBlurPixels` (20) and `Samples` (15): the longest blur, and how smooth it is.
+- `DebugView`: 1 shows the motion as colours (direction) and brightness (length).
 
 ### Anisotropic filtering
 
@@ -1091,6 +1265,39 @@ highlights, while keeping the game's face colours.
 - `Translucency`, `MaterialThickness`: the light through ears and fingers.
 - `RimScalar`: the sun's rim light.
 
+### Hair shading
+
+**Where:** Shaders > PBR > Hair. **Default: on, but it needs PBR on (off by default).** Works with or without DXVK.
+New in 4.0. *Not yet confirmed in game.*
+
+Hair gets two highlight bands that run across the strands, a sharp white one and a wider one in the hair's own colour,
+plus softer shading. Without it, hair gets the same plastic-looking shine as any other object. It works for the sun and
+for lamps.
+
+- `StrandAxis` (0): which way the strands run in the hair textures. 0 suits vanilla and Character Kit Remake hair.
+- `PrimaryStrength` and `SecondaryStrength`: how bright the two bands are. On dark hair the bands are faint; raise these
+  if hair looks flat.
+- `PrimaryGloss` and `SecondaryGloss`: how thin the bands are.
+- `PrimaryShift` and `SecondaryShift`: move the bands along the strands.
+- `Softness` (0.5): how far light wraps around the hair.
+- `DebugView`: shows only the highlights. The bands should run across the strands; if they run along them, change
+  `StrandAxis`.
+
+### Foliage in the distance
+
+**Where:** Shaders > PBR > Foliage (trees, bushes, fences) and Shaders > GrassLighting > Foliage (grass).
+**Default: on (Mode 1), but each needs its effect on: PBR for objects, Sunlight through grass for grass.** Works with or
+without DXVK. New in 4.0.
+
+Trees, bushes and grass normally thin out and look see-through as they get further away, because their smaller
+texture versions lose most of their solid parts. This fills them back in, so distant trees and grass stay full.
+
+- `Mode`: 0 off, 1 keeps foliage full in the distance. 2 also uses a stable noise pattern for the see-through edges,
+  for when transparency multisampling is off and TAA is on.
+- `MipScale` (0.25): how much is filled back in with distance. Higher gives fuller distant trees.
+- `TexSizeGuess` (1024): the texture size the distance is judged by. Leave it alone unless distant foliage looks too
+  thick or too thin.
+
 ### Blood on your weapon and hands
 
 **Where:** Shaders > HandBlood. **Default: off.** Restart needed. PBR (Shaders >
@@ -1136,6 +1343,8 @@ with the scope camera's own settings.
   and is the cheapest.
 - `Water`: 1 (default) uses the game's water inside the scope.
 - `Clouds`: keeps the game's cloud layers in the scope. Volumetric clouds aren't drawn there.
+- `Shadows` (on by default): draws sun and cloud shadows into the scope picture, as dark as in the main view. Needs
+  sun shadows on. They reach as far as the main view's shadows do; past that you only get contact and cloud shadows.
 
 With PBR on, cracks in roads can look darker and rougher through a scope than outside it.
 
@@ -1173,7 +1382,7 @@ Tips:
 - **Grass, leaves, hair or fences look dotted under DXVK**: `DisableTMSAAWithDXVK` (Main > Main > Misc, on by default)
   fixes this by turning transparency multisampling off, so those edges are not smoothed by MSAA. Needs a restart.
   Your game INI is not changed. The DXVK download that comes with NVGX has a patch that fixes the dots and keeps the
-  smooth edges: with it, set `DisableTMSAAWithDXVK = false`.
+  smooth edges, and NVGX skips this setting when that build is running.
 - **Locations does nothing**: check that `Cartographer.esp` is disabled, then look at the Current location tab for
   the reason.
 - **Performance preset not active**: an older toml may say `PerformancePreset = false`. Switch it on and save.

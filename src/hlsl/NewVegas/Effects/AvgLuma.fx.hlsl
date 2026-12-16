@@ -3,6 +3,7 @@
 float4 TESR_MotionBlurData;
 float4 TESR_DepthOfFieldData;
 float4 TESR_GameTime;
+float NVR_SeedMeter;
 float4 TESR_ExposureData; // x:min brightness, y;max brightness, z:dark adapt speed, w: light adapt speed
 
 sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
@@ -84,6 +85,7 @@ float getFocalDistance() {
 	depth = centerDepth > depth ? centerDepth:depth; //if pixel at the center is farther than the average, we use that value (fix for some iron sights)
 	depth = saturate(depth/HyperFocalDistance); // remaps to [0-1] to save as color value in the texture
 
+	if (NVR_SeedMeter > 0.5) return depth;
 	float step = pow(max(oldFocus, depth), 0.1); // because of the nature of depth, we scale the speed with distance
 	return stepTo(oldFocus, depth, 3 * step * TESR_GameTime.w, 1 * step * TESR_GameTime.w);
 }
@@ -122,10 +124,11 @@ float4 AvgLuma(VSOUT IN) : COLOR0
 		totalAll++;
 	}
 	color = total >= 12 ? color / total : colorAll / totalAll;
-	float newLuma = (luma(color) + (7 * oldLuma.r)) / 8; // average over 8 frames
+	float currentLuma = max(0.0, luma(color));
+	float newLuma = NVR_SeedMeter > 0.5 ? currentLuma : (currentLuma + 7 * oldLuma.r) / 8;
 
 	// gradually change average luma
-	float animatedLuma = stepTo(oldLuma.g, newLuma, TESR_GameTime.w * decreaseRate, TESR_GameTime.w * increaseRate);
+	float animatedLuma = NVR_SeedMeter > 0.5 ? currentLuma : stepTo(oldLuma.g, newLuma, TESR_GameTime.w * decreaseRate, TESR_GameTime.w * increaseRate);
 
 	// texture will store the actual current luma, the animated current luma, and the animated focal distance for DoF.
 	return float4(newLuma, animatedLuma, getFocalDistance(), 1);

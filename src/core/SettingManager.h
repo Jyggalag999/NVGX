@@ -30,6 +30,14 @@ struct SettingsMainStruct {
 		bool	SkipUnusedCubeMap;
 		bool	CubeMapCameraCulling;
 		bool	LampShadowSplit;
+		bool	LampShadowFarEveryOther;	// far lamps redraw their shadow cube every second frame
+		int		LampShadowNearDistance;		// units: lamps closer than this redraw every frame
+		bool	NormalsPacked10;			// Normals buffer as 10-bit A2B10G10R10 (4 bytes/pixel) instead of fp16
+		bool	NormalsSinglePass;			// Normals: skip the two blur passes
+		bool	WaterReflectionSkip;		// skip the game's water reflection render while no water was drawn
+		int		WaterReflectionSkipFrames;	// frames without water before it is skipped
+		bool	WaterReflectionHalfRate;	// reflection redrawn every other frame while water covers little of the screen
+		float	WaterReflectionSmallShare;	// screen share (0-1) under which water counts as small
 		int		LampShadowSplitStableFrames;
 		int		LampShadowSplitRebuildFaces;
 		int		LampShadowSplitRefreshFrames;
@@ -42,7 +50,6 @@ struct SettingsMainStruct {
 		bool	PortalCullUnshadowed;		// with PortalLightPriority: lamps behind walls also stay out of the unshadowed tracked lights (live)
 		bool	HiddenObjectCulling;		// Vegas Shaders port: skip later lamp-only passes of objects that drew 0 pixels (needs a restart to switch on)
 		UInt8	HiddenObjectCullingMaxAge;	// oldest occlusion answer (frames) that counts, 1-7
-		bool	CullingGovernor;			// [_Main.Main.Occlusion] Governor: keep the two cullers only where they pay
 		bool	OriginalBehaviour;		// Main.Main.Compat: true forces every p84-port feature and p84 perf port off (stock NVR code paths)
 		bool	BatchScriptSettings;	// script NVRSetSetting calls rebuild the settings once per frame (false = on every call, as in stock NVR)
 		UInt8	AnisotropicFilter;
@@ -357,7 +364,7 @@ public:
 			char		Section[40];
 			char		Key[40];
 			char		MidSection[80];
-			char		Value[80];
+			char		Value[512];		// long enough for a comma list such as the cloud maps; every copy into it is bounded
 			std::string Description;
 			bool		Reboot;
 			UInt32		Type;
@@ -374,7 +381,7 @@ public:
 		void			SetValue(ConfigNode* Node, bool abKeepCache = false);	// abKeepCache: drop only this key from ValueCache
 		void			SetPresetValue(ConfigNode* Node);	// writes the user's override of a Performance preset value (_Preset.Performance.<Section>.<Key>)
 		bool			RemovePresetValue(const char* Section, const char* Key);	// deletes that override (back to the preset's default); true if one existed
-		bool			GetValue(const char* Section, const char* Key, char* Value); // cached FillNode value; Value must hold ConfigNode::Value (80)
+		bool			GetValue(const char* Section, const char* Key, char* Value); // cached FillNode value; Value must hold ConfigNode::Value (512)
 		bool			PresetActive();	// Main.Main.Performance PerformancePreset (user value, else default); cached until the config changes
 		bool			PresetLookup(const char* Section, const char* Key, tomlValue& Out); // value the Performance preset sets for this key, if active and listed
 		int				PresetState = -1;	// cache of PresetActive: -1 unknown, 0 off, 1 on
@@ -408,7 +415,8 @@ public:
 	bool					SaveSettings();	// false: the file could not be written
 	int						GetSettingI(const char* Section, const char* Key);
 	float					GetSettingF(const char* Section, const char* Key);
-	char*					GetSettingS(const char* Section, const char* Key, char* Value);
+	char*					GetSettingS(const char* Section, const char* Key, char* Value);	// Value holds 80 bytes: a longer text is cut
+	char*					GetSettingS(const char* Section, const char* Key, char* Value, size_t Size);	// bounded to Size bytes
 	float					GetSettingTransition(const char* Section, const char* Key, bool isExterior, float isDaytime);
 	void					SetSetting(const char* Section, const char* Key, float Value);
 	void					SetSetting(const char* Section, const char* Key, int Value);

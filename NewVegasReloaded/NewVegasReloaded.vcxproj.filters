@@ -157,6 +157,9 @@
     <ClInclude Include="..\src\effects\Specular.h">
       <Filter>Effects</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\effects\ScopeShadows.h">
+      <Filter>Effects</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\effects\SunShadows.h">
       <Filter>Effects</Filter>
     </ClInclude>
@@ -652,6 +655,9 @@
       <Filter>NewVegas\Hooks</Filter>
     </ClCompile>
     <ClCompile Include="..\src\effects\SMAA.cpp">
+      <Filter>Effects</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\effects\ScopeShadows.cpp">
       <Filter>Effects</Filter>
     </ClCompile>
     <ClCompile Include="..\src\effects\SunShadows.cpp">

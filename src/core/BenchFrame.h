@@ -40,6 +40,18 @@ namespace Bench {
 				++d.Window, d.State.c_str(), n, (double)n / d.WindowSeconds, worstAvg > 0.0 ? 1000.0 / worstAvg : 0.0,
 				d.WindowSeconds * 1000.0 / (double)n, d.MinMs, d.MaxMs);
 		}
+		if (aLog && d.Ms.size() > 100) {
+			// the regular stall (item 11): frames well over the median, with the number of frames between them
+			std::vector<float> sorted(d.Ms);
+			std::sort(sorted.begin(), sorted.end());
+			const float median = sorted[sorted.size() / 2];
+			std::string line = "[Bench] spikes (> 1.6 x median " + std::to_string(median).substr(0, 5) + " ms), frame gap:ms ->";
+			size_t last = 0; int shown = 0;
+			for (size_t i = 0; i < d.Ms.size() && shown < 24; i++) {
+				if (d.Ms[i] > median * 1.6f) { line += " " + std::to_string(i - last) + ":" + std::to_string((int)d.Ms[i]); last = i; shown++; }
+			}
+			Logger::Log("%s", line.c_str());
+		}
 		d.Ms.clear();
 		d.WindowSeconds = 0.0;
 		d.MaxMs = 0.0;

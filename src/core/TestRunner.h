@@ -14,6 +14,7 @@
 *   console <line>                   any console command (fw, set GameHour to 17, coc ...)
 *   reload                           Locations: re-read the Cartographer files and re-apply
 *   screenshot <name>                save the next frame to shots\<name>.png
+*   burst <name> <n> [every] [crop]  record n frames (every k-th) without stalling, then save shots\<name>_NN.png (1280x720; crop = 1:1 bottom centre)
 *   compare <a> <b> [same|differ]    note for the report: compare two screenshots
 *   expect <text>                    note for the report: the log since the last step must contain <text>
 *   end                              stop here

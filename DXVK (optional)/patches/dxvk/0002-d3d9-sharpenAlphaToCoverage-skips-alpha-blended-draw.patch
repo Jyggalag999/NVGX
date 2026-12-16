@@ -1,0 +1,42 @@
+From e6de15a06a77dec539e32fbb310ca8065cbc58bc Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Sun, 13 Dec 2026 16:25:43 -0500
+Subject: [PATCH 2/8] d3d9: sharpenAlphaToCoverage skips alpha-blended draws,
+ whose blend used the sharpened alpha as opacity (solid mist, black Pip-Boy
+ screen) (NVGX)
+
+---
+ src/d3d9/d3d9_device.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index 538f5cd1..6873c8ec 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -2386,6 +2386,9 @@ namespace dxvk {
+         case D3DRS_SRCBLEND:
+         case D3DRS_SRCBLENDALPHA:
+           m_dirty.set(D3D9DeviceDirtyFlag::BlendState);
++          // NVGX: blending decides whether alpha-to-coverage gets the sharpened alpha
++          if (State == D3DRS_ALPHABLENDENABLE && m_atocEnabled && m_d3d9Options.sharpenAlphaToCoverage)
++            m_dirty.set(D3D9DeviceDirtyFlag::AlphaTestState);
+           break;
+ 
+         case D3DRS_COLORWRITEENABLE:
+@@ -7176,9 +7179,12 @@ namespace dxvk {
+ 
+     if (m_alphaTestEnabled)
+       alphaOp = DecodeCompareOp(D3DCMPFUNC(rs[D3DRS_ALPHAFUNC]));
+-    else if (m_atocEnabled && rs[D3DRS_ALPHATESTENABLE] && m_d3d9Options.sharpenAlphaToCoverage) {
++    else if (m_atocEnabled && rs[D3DRS_ALPHATESTENABLE] && !rs[D3DRS_ALPHABLENDENABLE]
++          && m_d3d9Options.sharpenAlphaToCoverage) {
+       // NVGX: bit 3 of the compare op tells the pixel shader to sharpen the
+       // alpha that feeds alpha-to-coverage instead of running the alpha test.
++      // Not for blended draws (mist, glass, screens): the shader writes the
++      // sharpened alpha to oC0.a, which the blend would use as opacity.
+       alphaOp = VkCompareOp(uint32_t(DecodeCompareOp(D3DCMPFUNC(rs[D3DRS_ALPHAFUNC]))) | 8u);
+     }
+ 
+-- 
+2.54.0.windows.1
+

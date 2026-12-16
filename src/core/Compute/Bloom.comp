@@ -1,0 +1,97 @@
+// Bloom.fx's down and up chain, one dispatch per level instead of one render pass: same taps, same filtering.
+// Change both together.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_nonuniform_qualifier : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	vec4 Glow;		// TESR_BloomGlow: x spread, y normalization, z GlowBoost, w glow threshold
+	vec4 GlowExtra;	// TESR_BloomGlowExtra: x AntiFlicker, y LinearLight
+	vec2 Radius;	// TESR_BloomData.xy: tent radius of the way up
+	float Blend;	// TESR_BloomData.z
+	int Mode;		// 0 first down, 1 down, 2 up, 3 last up
+};
+layout(set = 0, binding = 1) uniform texture2D Source;		// the level above on the way down, the smaller one on the way up
+layout(set = 0, binding = 2, rgba16f) uniform image2D Dest;
+layout(set = 1, binding = 0) uniform sampler Samplers[];	// DXVK's sampler heap
+layout(push_constant) uniform Push { uint SamplerIndex; };
+
+vec4 tap(vec2 uv) { return textureLod(sampler2D(Source, Samplers[SamplerIndex & 0xffffu]), uv, 0.0); }
+
+const vec3 Luma = vec3(0.2126, 0.7152, 0.0722);
+
+float GlowAmount(vec3 c, float threshold) {
+	float peak = max(c.r, max(c.g, c.b));
+	float saturation = 1.0 - min(c.r, min(c.g, c.b)) / max(peak, 1.0e-4);
+	float brightness = mix(dot(c, Luma), peak, saturation);
+	return clamp((brightness - threshold) / threshold, 0.0, 1.0);
+}
+vec3 GlowLinear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
+vec3 GlowEncode(vec3 c) {
+	vec3 s1 = sqrt(c), s2 = sqrt(s1), s3 = sqrt(s2);
+	return max(0.662002687 * s1 + 0.684122060 * s2 - 0.323583601 * s3 - 0.0225411470 * c, 0.0);
+}
+vec4 GlowTap(vec4 c, float threshold) {
+	vec3 lin = GlowLinear(max(c.rgb, 0.0));
+	lin *= 1.0 + Glow.z * GlowAmount(lin, threshold);
+	return vec4(GlowExtra.y > 0.0 ? lin : GlowEncode(lin), c.a);
+}
+float Weight(vec4 c) { return 1.0 / (1.0 + max(dot(c.rgb, Luma), 0.0)); }
+
+// DownsampleBox13 (Sampling.hlsl), and DownsampleFirst of Bloom.fx on the first level
+vec4 down(vec2 uv, vec2 t, bool first) {
+	const ivec2 offsets[13] = ivec2[](
+		ivec2(-2, 2), ivec2(0, 2), ivec2(2, 2), ivec2(-2, 0), ivec2(0, 0), ivec2(2, 0), ivec2(-2, -2), ivec2(0, -2), ivec2(2, -2),
+		ivec2(-1, 1), ivec2(1, 1), ivec2(-1, -1), ivec2(1, -1));
+	vec4 s[13];
+	for (int i = 0; i < 13; i++) s[i] = tap(uv + vec2(offsets[i]) * t);
+	if (first && (Glow.z > 0.0 || GlowExtra.y > 0.0)) {
+		float threshold = max(Glow.w, 0.002);
+		for (int i = 0; i < 13; i++) s[i] = GlowTap(s[i], threshold);
+	}
+	vec4 a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7], i = s[8], j = s[9], k = s[10], l = s[11], m = s[12];
+	if (first && GlowExtra.x > 0.0) {	// AntiFlicker
+		float wa = Weight(a), wb = Weight(b), wc = Weight(c), wd = Weight(d), we = Weight(e), wf = Weight(f), wg = Weight(g),
+			wh = Weight(h), wi = Weight(i), wj = Weight(j), wk = Weight(k), wl = Weight(l), wm = Weight(m);
+		vec4 sum = (a * wa + b * wb + d * wd + e * we) * 0.125 + (b * wb + c * wc + e * we + f * wf) * 0.125
+			+ (d * wd + e * we + g * wg + h * wh) * 0.125 + (e * we + f * wf + h * wh + i * wi) * 0.125
+			+ (j * wj + k * wk + l * wl + m * wm) * 0.5;
+		float total = (wa + wb + wd + we) * 0.125 + (wb + wc + we + wf) * 0.125 + (wd + we + wg + wh) * 0.125
+			+ (we + wf + wh + wi) * 0.125 + (wj + wk + wl + wm) * 0.5;
+		return sum / total;
+	}
+	return ((a + b + d + e) * 0.25 + (b + c + e + f) * 0.25 + (d + e + g + h) * 0.25 + (e + f + h + i) * 0.25) * 0.125
+		+ (j + k + l + m) * 0.25 * 0.5;
+}
+
+// UpsampleTent9 (Sampling.hlsl)
+vec3 tent(vec2 uv, vec2 r) {
+	vec3 sum = tap(uv).rgb * 4.0;
+	sum += (tap(uv + vec2(0.0, r.y)).rgb + tap(uv - vec2(r.x, 0.0)).rgb + tap(uv + vec2(r.x, 0.0)).rgb + tap(uv - vec2(0.0, r.y)).rgb) * 2.0;
+	sum += tap(uv + vec2(-r.x, r.y)).rgb + tap(uv + r).rgb + tap(uv - r).rgb + tap(uv + vec2(r.x, -r.y)).rgb;
+	return sum / 16.0;
+}
+
+vec3 Delinearize(vec3 c) {
+	return mix(pow(abs(c), vec3(1.0 / 2.4)) * 1.055 - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308))));
+}
+
+void main() {
+	const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	const ivec2 size = imageSize(Dest);
+	if (p.x >= size.x || p.y >= size.y) return;
+	const vec2 texel = 1.0 / vec2(size);
+	const vec2 uv = (vec2(p) + 0.5) * texel;
+	if (Mode < 2) {
+		imageStore(Dest, p, down(uv, texel, Mode == 0));
+		return;
+	}
+	const vec3 upsample = tent(uv, Radius);
+	const vec3 nextMip = imageLoad(Dest, p).rgb;
+	vec3 result = Blend > 0.0 ? mix(nextMip, upsample, Blend) : upsample * Glow.x + nextMip;
+	if (Mode == 3) {
+		if (Blend <= 0.0) result *= Glow.y;
+		if (GlowExtra.y > 0.0) result = Delinearize(max(result, 0.0));
+	}
+	imageStore(Dest, p, vec4(result, 1.0));
+}

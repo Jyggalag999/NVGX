@@ -46,8 +46,11 @@ VSOUT FrameVS(VSIN IN)
 
 float2 cylindrical(float3 world)
 {
-	float u = -atan2(world.y, world.x) / PI;
-	float v = world.z / length(world.xy);
+	float radius = length(world.xy);
+	const float minRadius = 0.0001f;
+	float2 direction = radius >= minRadius ? world.xy : float2(1.0f, 0.0f);
+	float u = -atan2(direction.y, direction.x) / PI;
+	float v = world.z / max(radius, minRadius);
 	return float2(0.5f * u + 0.5f, hscale * v);
 }
 
@@ -92,7 +95,9 @@ float4 Snow( VSOUT IN ) : COLOR0
 
 		// creating the noise with magic
 		float3 m = float3(floor(noiseSurfacePosition), i); // places the drops at the same distance from the camera?
-		float3 mp = m/frac(mul(p, m)); // bayer matrix? grid of grey values stretch depending on the world positions
+		float3 divisor = frac(mul(p, m));
+		// The replicated hash can land on an integer, including for signed cells.
+		float3 mp = m / (divisor > 0.0f ? divisor : 0.754877666f);
 		float3 snowNoise = frac(mp); //r.x is a random generated grid of different darknesses
 
         // determin flake shape

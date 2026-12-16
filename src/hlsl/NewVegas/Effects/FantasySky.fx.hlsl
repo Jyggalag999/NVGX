@@ -1,8 +1,9 @@
 // Fantasy night sky (NVGX): replaces the night gradient and the stock stars on sky pixels with nebulae, a galaxy band,
 // dense coloured stars, shooting stars and two moons. Original procedural art. Drawn before the aurora and the
 // volumetric clouds, so both stay in front.
-// Technique 0 draws the soft parts (nebulae, galaxy) into a half-size HDR buffer; technique 1 adds stars and moons
-// at full size and blends over the picture.
+// The soft parts (nebulae, galaxy) are baked into an equirect texture in the turning sky's frame: technique 0 draws it,
+// a tile at a time (FantasySky.cpp sets the scissor). Technique 1 looks it up, adds stars and moons and blends over the
+// picture; technique 2 fills the water's sky dome from the same bake.
 
 float4 TESR_FantasyData;     // x: night 0..1, y: time (s), z: nebula amount, w: star density
 float4 TESR_FantasyShape;    // x: galaxy, y: horizon blend, z: angle of one pixel (rad), w: 1 = keep the stock moon
@@ -17,6 +18,15 @@ float4 TESR_FantasySecunda;
 float4 TESR_FantasyMoonLight; // xyz: light on the moons in their own frame (x right, y up, z towards the viewer)
 float4 TESR_FantasyStockMoon;  // the game's moon: xyz direction, w disc radius (rad, 0 = none)
 float4 TESR_FantasyStockMoonB; // its second moon, if any
+float4 TESR_FantasyBakeData;  // x: cross-fade to the next bake 0..1, y: bake width in texels
+
+float4 TESR_FantasyNextRot0;   // the same for the bake being faded in (styles keep their sky in different frames)
+float4 TESR_FantasyNextRot1;
+float4 TESR_FantasyNextRot2;
+float4 TESR_FantasyStarMix;    // styles 6+: x crowding base, y crowding per gas brightness, z share of them showing, w star brightness
+float4 TESR_FantasyLocal;      // x: share of style 6 showing (horizon dimming, airglow), y: zodiacal light, z: city glow, w: drift now
+float4 TESR_FantasySun;        // xyz: the sun in the local frame
+float4 TESR_FantasyEcliptic;   // xyz: the ecliptic pole in the local frame
 
 float4 TESR_FantasyStyleA;     // style: x cover (more/less gas), y gas gain, z filament gain, w warp (swirl)
 float4 TESR_FantasyStyleB;     // x: dark dust, y: galaxy gain, z: galaxy band tightness, w: animation angle (rad, wraps at 20 pi)
@@ -26,7 +36,10 @@ float4 TESR_FantasySkyHigh;    // rgb: and overhead
 sampler2D TESR_RenderedBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D TESR_SkyNoise : register(s2) = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
-sampler2D TESR_FantasyBuffer : register(s3) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
+sampler2D TESR_FantasyBake : register(s3) = sampler_state { ADDRESSU = WRAP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
+sampler2D TESR_FantasyBakeNext : register(s4) = sampler_state { ADDRESSU = WRAP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
+
+sampler2D TESR_FantasyPhoto : register(s5) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 
 #include "Includes/Depth.hlsl"
 #include "Includes/Helpers.hlsl"
@@ -52,16 +65,41 @@ float Fbm(float3 p, int octaves) {
 	return v / norm;
 }
 
-// the soft sky (deep colour, nebulae, galaxy) along dir; d = dir in the turning sky's frame
-float3 SoftSky(float3 dir, float3 d) {
+#define DEG 0.01745329f
+#define PHOTO_SPIKE 0.0022f		// a star spike is at least a bake texel wide
+#define PhotoData TESR_FantasyPhoto
+#include "Includes/NightSkyPhoto.hlsl"
+#include "Includes/NightSkyStyles.hlsl"
+
+float2 BakeUV(float2 vpos) { return (vpos + 0.5f) / float2(TESR_FantasyBakeData.y, TESR_FantasyBakeData.y * 0.5f); }
+float3 BakeDir(float2 vpos) {
+	const float2 uv = BakeUV(vpos);
+	const float az = (uv.x - 0.5f) * 6.2831853f, polar = uv.y * 3.14159265f;
+	return float3(float2(cos(az), sin(az)) * sin(polar), cos(polar));
+}
+
+// styles 6-11: rgb = the soft sky, a = what gets through its dust (dims the stars)
+float4 StylePS(float2 vpos : VPOS, uniform int style) : COLOR0 {
+	const float3 d = BakeDir(vpos);
+	Sky s;
+	if (style == 6) s = MilkyWay(d);
+	else if (style == 7) s = PillarSky(d);
+	else if (style == 8) s = CliffSky(d);
+	else if (style == 9) s = EmissionSky(d);
+	else if (style == 10) s = GalaxySky(d);
+	else s = HeartSky(d);
+	return float4(s.rgb, saturate(dot(s.trans, float3(0.3f, 0.5f, 0.2f))));
+}
+
+// the gas and galaxy along d (the turning sky's frame), as baked: the gas amounts and colours are in, the deep sky
+// colour, brightness and animation are not
+float3 SoftGas(float3 d) {
 	const float off = dot(d, GALAXY_POLE);
 	const float band = exp(-off * off * 14.0f);
+	float3 sky = 0.0f;
 
-	float3 sky = lerp(TESR_FantasySkyLow.rgb, TESR_FantasySkyHigh.rgb, saturate(dir.z * 1.6f));
-
-	// animation: the swirl field and the gas each circle slowly through the noise, at different rates, so shapes fold and
-	// stream instead of just sliding
-	const float t = TESR_FantasyStyleB.w;
+	// the swirl field and the gas sit at fixed offsets in the noise (the bake's moment); SampleGas keeps it moving
+	const float t = 0.0f;
 	const float3 swirl = float3(sin(t), cos(t), sin(t * 0.7f)) * 0.35f;
 	const float3 stream = float3(cos(t * 1.4f), sin(t * 0.9f), cos(t * 1.1f)) * 0.22f;
 	const float3 q = d * 2.2f + swirl;
@@ -78,7 +116,7 @@ float3 SoftSky(float3 dir, float3 d) {
 	fil = pows(fil, 9.0f) * TESR_FantasyStyleA.z;
 	const float dust = smoothstep(0.48f, 0.70f, Fbm(p * 4.3f + 131.0f + stream * 0.6f, 5));
 
-	// the two colours slowly trade strength from one part of the sky to another
+	// the two colours trade strength from one part of the sky to another
 	const float breathe = 0.25f * sin(t * 3.0f + d.x * 2.7f + d.y * 1.9f);
 	float3 neb = TESR_FantasyColorA.rgb * (gasA * 0.16f + gasA * fil * 0.55f) * (1.0f + breathe)
 		+ TESR_FantasyColorB.rgb * (gasB * 0.14f + gasB * fil * 0.35f) * (1.0f - breathe);
@@ -94,13 +132,58 @@ float3 SoftSky(float3 dir, float3 d) {
 	sky += galaxyColor * (exp(-off * off * 28.0f * tight) * smoothstep(0.25f, 0.8f, clumps) * 0.11f + exp(-off * off * 14.0f * tight) * 0.012f)
 		* (1.0f - 0.85f * lane) * TESR_FantasyShape.x * TESR_FantasyStyleB.y;
 
-	return sky * TESR_FantasyLook.x;
+	return sky;
 }
 
-float4 NebulaPS(VSOUT IN) : COLOR0 {
-	[branch] if (SkyNearby(IN.UVCoord, TESR_FantasyLook.zw) < 0.5f) return 0.0f;
-	const float3 dir = normalize(toWorld(IN.UVCoord));
-	return float4(SoftSky(dir, Turn(dir)), 1.0f);
+float4 BakePS(float2 vpos : VPOS) : COLOR0 {
+	return float4(SoftGas(BakeDir(vpos)), 1.0f);
+}
+
+// the baked gas along d. A slow drifting offset of the lookup (one noise octave) keeps the shapes folding and streaming.
+float4 SampleBake(sampler2D bake, float3 d, float lod) {
+	return tex2Dlod(bake, float4(atan2(d.y, d.x) * 0.15915494f + 0.5f, acos(clamp(d.z, -1.0f, 1.0f)) * 0.31830989f, 0.0f, lod));
+}
+
+// dir: local; a: what gets through the dust
+float4 SampleGas(float3 dir, float lod) {
+	const float t = TESR_FantasyStyleB.w;
+	const float3 q = Turn(dir) * 3.5f + float3(sin(t), cos(t), sin(t * 0.7f)) * 1.5f;
+	const float3 drift = (float3(SkyNoise3(q), SkyNoise3(q + 17.3f), SkyNoise3(q + 39.1f)) - 0.5f) * TESR_FantasyLocal.w;
+	float4 gas = SampleBake(TESR_FantasyBake, normalize(Turn(dir) + drift), lod);
+	[branch] if (TESR_FantasyBakeData.x > 0.0f) {
+		const float3 n = float3(dot(dir, TESR_FantasyNextRot0.xyz), dot(dir, TESR_FantasyNextRot1.xyz), dot(dir, TESR_FantasyNextRot2.xyz));
+		gas = lerp(gas, SampleBake(TESR_FantasyBakeNext, normalize(n + drift), lod), TESR_FantasyBakeData.x);
+	}
+	return gas;
+}
+
+// airglow, zodiacal light and city glow (style 6): fixed to the ground, never baked
+float3 LocalLayers(float3 d) {
+	const float el = max(d.z, 0.0f);
+	const float vr = 1.0f / sqrt(max(1.0f - sqr(0.985f * sqrt(1.0f - el * el)), 0.03f));		// path through a thin high layer
+	const float band = Fbm(float3(d.x * 2.0f, d.y * 2.0f, d.z * 9.0f) + 5.0f, 4);
+	const float ext = smoothstep(0.0f, 0.14f, d.z);
+	float3 col = float3(0.10f, 0.42f, 0.16f) * (vr - 0.8f) * ext * (0.3f + 1.4f * smoothstep(0.35f, 0.7f, band)) * 0.0014f;
+	col += float3(0.45f, 0.07f, 0.05f) * smoothstep(0.1f, 0.5f, d.z) * (0.3f + smoothstep(0.4f, 0.75f, band)) * 0.0012f;
+	// zodiacal light: along the ecliptic, brighter close to the sun
+	const float elong = acos(clamp(dot(d, TESR_FantasySun.xyz), -1.0f, 1.0f)) / DEG;
+	const float lat = asin(clamp(dot(d, TESR_FantasyEcliptic.xyz), -1.0f, 1.0f)) / DEG;
+	col += float3(0.95f, 0.90f, 0.78f) * exp(-abs(lat) / (5.0f + elong * 0.13f)) * exp(-(elong - 30.0f) / 28.0f) * 0.016f * ext * TESR_FantasyLocal.y;
+	// Las Vegas: a low warm dome in the north-east
+	const float az = acos(clamp(dot(normalize(float3(d.xy, 1e-4f)), float3(0.7071f, 0.7071f, 0.0f)), -1.0f, 1.0f)) / DEG;
+	col += float3(1.0f, 0.55f, 0.22f) * exp(-el / 0.11f) * exp(-sqr(az / 42.0f)) * 0.035f * TESR_FantasyLocal.z;
+	return col;
+}
+
+// the soft sky (deep colour, nebulae, galaxy) along dir; gas = SampleGas(dir)
+float3 SoftSky(float3 dir, float3 gas) {
+	float3 sky = lerp(TESR_FantasySkyLow.rgb, TESR_FantasySkyHigh.rgb, saturate(dir.z * 1.6f)) + gas;
+	[branch] if (TESR_FantasyLocal.x > 0.0f) {
+		const float air = smoothstep(-0.01f, 0.16f, dir.z);		// the air dims the low sky
+		sky *= lerp(1.0f, lerp(float3(0.45f, 0.40f, 0.36f), 1.0f, air), TESR_FantasyLocal.x);
+		sky += LocalLayers(dir) * TESR_FantasyLocal.x;
+	}
+	return sky * TESR_FantasyLook.x;
 }
 
 // one layer of stars on the faces of a cube around the player
@@ -184,7 +267,7 @@ float StockDisc(float3 dir, float4 moon) {
 // its own reflection). Only the moons and the soft sky: single stars are lost in the waves.
 float4 DomePS(VSOUT IN) : COLOR0 {
 	const float3 dir = SkyDomeDir(IN.UVCoord);
-	float3 sky = SoftSky(dir, Turn(dir));
+	float3 sky = SoftSky(dir, SampleGas(dir, 1.0f).rgb);	// the dome's texels are coarser than the bake's
 	const float4 m1 = Moon(dir, TESR_FantasyMasser, float3(0.42f, 0.20f, 0.13f), float3(0.13f, 0.055f, 0.05f), 4.0f);
 	sky = sky * (1.0f - m1.a) + m1.rgb;
 	const float4 m2 = Moon(dir, TESR_FantasySecunda, float3(0.62f, 0.62f, 0.66f), float3(0.24f, 0.25f, 0.30f), 29.0f);
@@ -198,20 +281,21 @@ float4 CompositePS(VSOUT IN) : COLOR0 {
 	[branch] if (tex2D(TESR_DepthBuffer, IN.UVCoord).x < 0.996f) return color;
 
 	const float3 dir = normalize(toWorld(IN.UVCoord));
-	const float3 d = Turn(dir);
-	const float2 o = TESR_FantasyLook.zw * 0.5f;
-	float3 sky = tex2D(TESR_FantasyBuffer, IN.UVCoord + o).rgb + tex2D(TESR_FantasyBuffer, IN.UVCoord - o).rgb;
-	sky *= 0.5f;
+	const float3 d = Turn(dir);		// the stars turn with the bake that shows
+	const float4 gas = SampleGas(dir, 0.0f);
+	float3 sky = SoftSky(dir, gas.rgb);
 
 	const float off = dot(d, GALAXY_POLE);
-	const float crowd = exp(-off * off * 18.0f) * TESR_FantasyShape.x;
+	const float fromBake = TESR_FantasyStarMix.z;
+	const float crowd = lerp(exp(-off * off * 18.0f) * TESR_FantasyShape.x,
+		TESR_FantasyStarMix.x + TESR_FantasyStarMix.y * dot(gas.rgb, float3(0.3f, 0.5f, 0.2f)), fromBake);
 	const float density = TESR_FantasyData.w;
 	const float air = saturate(1.0f - dir.z * 3.0f);	// stars twinkle more and dim near the horizon
 	float3 stars = Stars(d, 520.0f, saturate((0.10f + 0.35f * crowd) * density), 0.0006f, 0.22f, 0.3f);
 	stars += Stars(d, 210.0f, saturate((0.09f + 0.12f * crowd) * density), 0.0009f, 0.7f, 0.4f + air * 0.5f);
 	stars += Stars(d, 64.0f, saturate(0.07f * density), 0.0016f, 1.8f, 0.5f + air * 0.5f);
 	stars += Stars(d, 17.0f, saturate(0.05f * density), 0.0028f, 3.2f, 0.35f);
-	stars *= saturate(dir.z * 6.0f);
+	stars *= saturate(dir.z * 6.0f) * lerp(1.0f, TESR_FantasyStarMix.w * gas.a, fromBake);
 	stars += (ShootingStar(dir, 9.0f, 0.0f) + ShootingStar(dir, 23.0f, 0.37f)) * TESR_FantasyLook.y;
 	sky += stars * TESR_FantasyLook.x;
 
@@ -250,7 +334,7 @@ float4 CompositePS(VSOUT IN) : COLOR0 {
 technique {
 	pass {
 		VertexShader = compile vs_3_0 FrameVS();
-		PixelShader = compile ps_3_0 NebulaPS();
+		PixelShader = compile ps_3_0 BakePS();
 	}
 }
 
@@ -265,5 +349,48 @@ technique {
 	pass {
 		VertexShader = compile vs_3_0 FrameVS();
 		PixelShader = compile ps_3_0 DomePS();
+	}
+}
+
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(6);
+	}
+}
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(7);
+	}
+}
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(8);
+	}
+}
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(9);
+	}
+}
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(10);
+	}
+}
+
+technique {
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 StylePS(11);
 	}
 }

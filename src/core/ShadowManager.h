@@ -22,7 +22,7 @@ public:
 	void					RenderShadowMap(ShadowsExteriorEffect::ShadowMapSettings* ShadowMap, D3DXMATRIX* ViewProj, const char* WalkName = nullptr, const char* CountName = nullptr, bool ClearTarget = true);
 	void					AccumExteriorCell(TESObjectCELL* Cell, ShadowsExteriorEffect::ShadowMapSettings* ShadowMap);
 	void					RenderShadowCubeMap(ShadowSceneLight** Lights, UInt32 LightIndex);
-	void					RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightIndex);
+	bool					RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightIndex);
 	void					RenderShadowMaps();
 	void					PrepareCubeFaceVisibility();
 	void					CheckCubeFaceVisibilityCamera();
@@ -89,6 +89,17 @@ public:
 	bool					lodSpreadWasActive = false;
 	bool					lodBuildValid = false;
 	int						lodLastPart = -1;
+	// LodOnDemand: the finished LOD cascade is kept; a build starts only when LodDemandDue says so (see ShadowManager.cpp).
+	bool					lodDemand = false;		// on this frame (setting on, LimitFrequency, LOD cascade holds only static forms)
+	bool					lodMovingForms = false;	// the LOD cascade holds actors, activators, furniture or containers
+	bool					lodStale = true;		// the kept cascade can't be trusted: build at once
+	bool					lodCycleActive = false;	// SpreadLod: a four-part build is running
+	int						lodCyclePart = 0;
+	D3DXVECTOR3				lodBuiltSun = D3DXVECTOR3(0, 0, 0), lodBuiltCam = D3DXVECTOR3(0, 0, 0);
+	DWORD					lodBuiltTick = 0, lodRecheckTick = 0;
+	TESObjectCELL*			lodBuiltCell = nullptr;
+	unsigned				lodBuilds[6] = {};		// per cause: forced, sun, move, cell, cell later, timer
+	bool					LodDemandDue(bool spread, const D3DXVECTOR3& sun, ShadowsExteriorEffect* Shadows);
 	D3DXMATRIX				lodBuildViewProj;
 	D3DXVECTOR3				lodBuildCam;
 	NiFrustumPlanes			lodBuildPlanes;

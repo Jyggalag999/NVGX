@@ -1,0 +1,83 @@
+From b68f47ac2b8b7f3df84d65a23a4ba533863fd418 Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Mon, 14 Dec 2026 07:13:06 -0500
+Subject: [PATCH 3/8] d3d9: export NVGX_GetDxvkInfo, so the NVGX plugin can
+ tell this build and its alpha-to-coverage option (NVGX)
+
+---
+ src/d3d9/d3d9.def      |  2 ++
+ src/d3d9/d3d9_main.cpp | 24 ++++++++++++++++++++++++
+ src/d3d9/meson.build   |  2 +-
+ 3 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/src/d3d9/d3d9.def b/src/d3d9/d3d9.def
+index 96ae240f..10ba88ff 100644
+--- a/src/d3d9/d3d9.def
++++ b/src/d3d9/d3d9.def
+@@ -21,6 +21,8 @@ EXPORTS
+   Direct3DCreate9 @37
+   Direct3DCreate9Ex @38
+ 
++  NVGX_GetDxvkInfo
++
+   DXVK_RegisterAnnotation @28257 NONAME
+   DXVK_UnRegisterAnnotation @28258 NONAME
+ 
+diff --git a/src/d3d9/d3d9_main.cpp b/src/d3d9/d3d9_main.cpp
+index 3fe778a3..5103931e 100644
+--- a/src/d3d9/d3d9_main.cpp
++++ b/src/d3d9/d3d9_main.cpp
+@@ -5,6 +5,9 @@
+ 
+ #include "d3d9_annotation.h"
+ 
++#include <version.h>
++#include <cstdio>
++
+ class D3DFE_PROCESSVERTICES;
+ using PSGPERRORID = UINT;
+ 
+@@ -103,6 +106,27 @@ extern "C" {
+   DLLEXPORT void __stdcall Direct3D9ForceHybridEnumeration(UINT uHybrid) {
+   }
+ 
++  // NVGX: tells the NVGX plugin that this is our build. version is
++  // 0x00MMmmpp of the DXVK base, caps bit 0 means
++  // d3d9.sharpenAlphaToCoverage is on. Reads the config the way the
++  // instance does, so it works before any device exists.
++  DLLEXPORT void __stdcall NVGX_GetDxvkInfo(uint32_t* version, uint32_t* caps) {
++    if (version) {
++      unsigned major = 0, minor = 0, patch = 0;
++      const char* text = DXVK_VERSION;
++      if (*text == 'v')
++        text++;
++      std::sscanf(text, "%u.%u.%u", &major, &minor, &patch);
++      *version = (major << 16) | (minor << 8) | patch;
++    }
++
++    if (caps) {
++      dxvk::Config config = dxvk::Config::getUserConfig();
++      config.merge(dxvk::Config::getAppConfig(dxvk::env::getExePath()));
++      *caps = config.getOption<bool>("d3d9.sharpenAlphaToCoverage", false) ? 1u : 0u;
++    }
++  }
++
+   DLLEXPORT IDirect3D9* __stdcall Direct3DCreate9On12(UINT sdk_version, D3D9ON12_ARGS* override_list, UINT override_entry_count) {
+     dxvk::Logger::warn("Direct3DCreate9On12: 9On12 functionality is unimplemented.");
+ 
+diff --git a/src/d3d9/meson.build b/src/d3d9/meson.build
+index 53d23a64..3215e6e1 100644
+--- a/src/d3d9/meson.build
++++ b/src/d3d9/meson.build
+@@ -60,7 +60,7 @@ if platform != 'windows'
+   d3d9_link_depends += files('d3d9.sym')
+ endif
+ 
+-d3d9_dll = shared_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res,
++d3d9_dll = shared_library(dxvk_name_prefix+'d3d9', d3d9_src, glsl_generator.process(d3d9_shaders), d3d9_res, dxvk_version,
+   dependencies        : [ dxbc_spirv_dep, dxvk_dep ],
+   include_directories : dxvk_include_path,
+   install             : true,
+-- 
+2.54.0.windows.1
+

@@ -1,4 +1,4 @@
-From fe8c536247042155234192031cb96e95a1c24ef1 Mon Sep 17 00:00:00 2001
+From 9a12c1e27954a8da64b6070883e652983332d33a Mon Sep 17 00:00:00 2001
 From: Jyggalag999 <jyggalag339@gmail.com>
 Date: Sun, 6 Dec 2026 16:22:41 -0500
 Subject: [PATCH] sm3: sharpened alpha-to-coverage when bit 3 of the alpha
@@ -10,7 +10,7 @@ Subject: [PATCH] sm3: sharpened alpha-to-coverage when bit 3 of the alpha
  2 files changed, 61 insertions(+), 1 deletion(-)
 
 diff --git a/sm3/sm3_converter.cpp b/sm3/sm3_converter.cpp
-index 81a3bf3..b9f0409 100644
+index 9968b87..30cf5a7 100644
 --- a/sm3/sm3_converter.cpp
 +++ b/sm3/sm3_converter.cpp
 @@ -335,8 +335,63 @@ bool Converter::finalize(ir::Builder& builder, ShaderType shaderType) {
@@ -78,7 +78,7 @@ index 81a3bf3..b9f0409 100644
      builder.add(ir::Op::Demote());
      auto discardEndIf = builder.add(ir::Op::ScopedEndIf(discardIf));
      builder.rewriteOp(discardIf, ir::Op(builder.getOp(discardIf)).setOperand(0u, discardEndIf));
-@@ -2295,6 +2350,7 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
+@@ -2299,6 +2354,7 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
  
    /* Declare alpha test inputs */
    auto alphaTestInput = emitAlphaTestInput(builder);
@@ -86,7 +86,7 @@ index 81a3bf3..b9f0409 100644
  
    /* The lower 8 bits of the alpha ref contain the actual reference value
     * from the API, the upper bits store the accuracy bit count minus 8.
-@@ -2304,6 +2360,9 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
+@@ -2308,6 +2364,9 @@ void Converter::emitAlphaTest(ir::Builder& builder) {
    auto alphaComparisonMode = builder.add(ir::Op::InputLoad(ir::ScalarType::eU32, alphaTestInput,
      builder.makeConstant(uint32_t(ir::LegacyAlphaTestLayout::eAlphaCompareOp))));
  

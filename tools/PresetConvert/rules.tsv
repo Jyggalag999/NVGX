@@ -68,6 +68,8 @@ drop	_Shaders.Sandstorm.Main.ThroughBlended		p84's see-through blended depth is 
 drop	_Shaders.Sandstorm.Main.CharactersKeepDepth		p84's see-through blended depth is not in NVGX
 drop	_Shaders.BloodLens.Main.Time		replaced by Duration in NVGX 3.5, in seconds (NVR counted frames); the old number is not copied
 drop	_Main.Main.Performance.BatchBoneUploads		removed in NVGX 3.4: it broke first-person arm animations and gained nothing
+drop	_Main.Main.Occlusion.Governor		removed in NVGX 4.0: occlusion and hidden object culling now run wherever they are switched on
+drop	_Shaders.HorizonClouds.Main.Resolution		replaced by RenderScale in NVGX 4.0, a share of the screen (old 0 = 0.25, 1 = 0.5, 2 = 1.0); the old number is not copied
 drop	_Main.Menu.Keys.*		key of NVR's old text menu; NVGX has a new menu
 drop	_Main.Menu.Style.*		style of NVR's old text menu; NVGX has a new menu
 drop	_Main.Main.Locations.Enabled		Locations is always on (it steps aside only for Cartographer.esp)
@@ -86,10 +88,27 @@ drop	_Weathers.*		NVGX does not read per-weather tables from the settings file; 
 changed	_Shaders.ShadowsExteriors.Ortho.LimitFrequency		was true/false, is now a number: 0 every frame, 1 one frame in four (the old true), 2 only when the camera moved
 changed	_Main.Menu.Keys.KeyEnable		Menu key: yours is kept (NVGX's default is 207 = End, NVR's was 24 = O)
 clamp	_Main.Main.Performance.HiddenObjectCullingMaxAge	1	7
+clamp	_Main.Main.Performance.LampShadowNearDistance	128	8192
+clamp	_Main.Main.Performance.WaterReflectionSkipFrames	1	60
+clamp	_Main.Main.Performance.WaterReflectionSmallShare	0.0	1.0
 clamp	_Main.Main.Scope.Shaders	0	2
 clamp	_Main.Main.Scope.Water	0	1
 clamp	_Main.Menu.Style.EditOpacity	0.0	1.0
+clamp	_Shaders.Flashlight.Main.ProjectedFloor	0.0	1.0
+clamp	_Shaders.Flashlight.Main.ProjectedGain	0.0	4.0
 clamp	_Shaders.GodRays.Main.CloudMask	0.0	1.0
+clamp	_Shaders.MaterialFootprints.Main.Lifetime	2.0	90.0
+clamp	_Shaders.MaterialFootprints.Main.Strength	0.0	1.0
+clamp	_Shaders.PBR.Foliage.MipScale	0.0	2.0
+clamp	_Shaders.PBR.Foliage.Mode	0	2
+clamp	_Shaders.PBR.Foliage.TexSizeGuess	64.0	8192.0
+clamp	_Shaders.PBR.Hair.PrimaryGloss	1.0	500.0
+clamp	_Shaders.PBR.Hair.PrimaryShift	-1.0	1.0
+clamp	_Shaders.PBR.Hair.PrimaryStrength	0.0	4.0
+clamp	_Shaders.PBR.Hair.SecondaryGloss	1.0	500.0
+clamp	_Shaders.PBR.Hair.SecondaryShift	-1.0	1.0
+clamp	_Shaders.PBR.Hair.SecondaryStrength	0.0	4.0
+clamp	_Shaders.PBR.Hair.Softness	0.0	1.0
 clamp	_Shaders.PBR.Main.SkinRoughness	0.0	1.0
 clamp	_Shaders.PBR.Metal.ColourEnd	0.0	1.0
 clamp	_Shaders.PBR.Metal.ColourStart	0.0	1.0
@@ -103,6 +122,12 @@ clamp	_Shaders.ShadowsExteriors.Ortho.Resolution	0	4
 clamp	_Shaders.ShadowsExteriors.ShadowMaps.Anisotropy	0	2
 clamp	_Shaders.ShadowsExteriors.ShadowMaps.CascadeLambda	0.0	1.0
 clamp	_Shaders.ShadowsExteriors.ShadowMaps.CascadeResolution	0	2
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.LodMovingSeconds	0.1	10.0
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.LodRedrawMove	0.01	0.5
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.LodRedrawSeconds	1.0	120.0
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.ThinCasterDebug	0	3
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.ThinCasterTexels	0.0	8.0
+clamp	_Shaders.ShadowsExteriors.ShadowMaps.ThinCasterWidth	0.0	3.0
 clamp	_Shaders.ShadowsExteriors.SunSmoothing.MaxJumpAngle	5.0	30.0
 clamp	_Shaders.ShadowsExteriors.SunSmoothing.PitchStepSize	0.0	15.0
 clamp	_Shaders.ShadowsExteriors.SunSmoothing.SmoothingFactor	0.0	1.0
@@ -1882,6 +1907,7 @@ p84key	_Shaders.WetWorld.Main.PersistentShade
 p84key	_Shaders.WetWorld.Main.PersistentWetTime		
 stockdefault	_Main.Menu.Keys.KeyEnable	24	207
 stockdefault	_Shaders.BloodLens.Main.Chance	10.0	60.0
+stockdefault	_Shaders.Flashlight.Main.ColorB	1.0	2.0
 stockdefault	_Shaders.Snow.Status.Enabled	false	true
 stockdefault	_Shaders.SnowAccumulation.Status.Enabled	false	true
 stockdefault	_Shaders.WetWorld.Main.Amount	0.0	0.4

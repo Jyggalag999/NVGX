@@ -17,6 +17,9 @@ public:
 		D3DXVECTOR4		Modern[6];	// p84 fog model (Modern = true), see the shader
 		D3DXVECTOR4		Mist;		// mist pockets: x strength (0 = off), y layer depth, w pull towards water height
 		D3DXVECTOR4		Mist2;		// x range, game units
+		D3DXVECTOR4		Tint;		// fog colour: rgb (linear), w strength (0 = the weather's fog colour)
+		D3DXVECTOR4		Dense;		// dense fog bank: x amount (0 = off), y extinction per metre, z top (world Z), w fade above the top (m)
+		D3DXVECTOR4		Dense2;		// x sky share, y noise, z sun glow, w longest distance counted for the sky (m)
 	};
 	VolumetricFogStruct	Constants;
 
@@ -37,6 +40,7 @@ public:
 	void	Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface,
 		UINT techniqueIndex, bool ClearRenderTarget, IDirect3DSurface9* SourceBuffer) override;
 	bool	CanComposite();
+	void	RenderDenseFog(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
 	bool	compositeShadow = false;
 	bool	compositeAO = false;
 	bool	compositeApplied = false;

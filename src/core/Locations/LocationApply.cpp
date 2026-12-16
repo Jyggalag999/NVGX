@@ -148,14 +148,14 @@ bool IsStringSetting(const std::string& asSection, const std::string& asKey) {
 }
 
 std::string GetStringSetting(const std::string& asSection, const std::string& asKey) {
-	char value[80];
-	TheSettingManager->GetSettingS(asSection.c_str(), asKey.c_str(), value);
+	char value[512];
+	TheSettingManager->GetSettingS(asSection.c_str(), asKey.c_str(), value, sizeof(value));
 	return value;
 }
 
 // String NVR settings (e.g. Shaders.Lut.Main File) switch like bools: set when different. True if it was set.
 bool ApplyStringSetting(const std::string& asSection, const std::string& asKey, const std::string& asValue) {
-	if (asValue.empty() || asValue.size() >= 80 || GetStringSetting(asSection, asKey) == asValue) return false;
+	if (asValue.empty() || asValue.size() >= 512 || GetStringSetting(asSection, asKey) == asValue) return false;
 	std::string copy = asValue;
 	TheSettingManager->SetSettingS(asSection.c_str(), asKey.c_str(), &copy[0]);
 	return true;
@@ -806,7 +806,7 @@ void LocationManager::NoteExtras(const Resolution& aRes) {
 		if (ExtraOwned.count(id)) continue;
 		int type = TheSettingManager->GetSettingType(v.section.c_str(), v.key.c_str());
 		if (type < 0) continue;
-		char own[80];
+		char own[512];
 		if (!TheSettingManager->Config.GetValue(v.section.c_str(), v.key.c_str(), own)) continue;
 		ExtraOwned[id] = { v.section, v.key, own, type };
 	}
@@ -1438,7 +1438,7 @@ void LocationManager::TakeEditBaseline() {
 			const std::string section = parent + "." + group;
 			TheSettingManager->Config.FillSettings(&nodes, section.c_str());
 			for (const auto& node : nodes) {
-				char value[80];
+				char value[512];
 				if (!TheSettingManager->Config.GetValue(section.c_str(), node.Key, value)) continue;
 				EditBaseline[Lower(section + ":" + node.Key)] = { section, node.Key, value, (int)node.Type };
 			}
@@ -1541,7 +1541,7 @@ bool LocationManager::WritePresetValues(const std::string& fileName, const Resol
 			const EditValue& e = item.second;
 			if (inDefault.count(item.first)) continue;
 			if (TheSettingManager->IsPresetOverridden(e.Section.c_str(), e.Key.c_str())) continue;
-			char now[80];
+			char now[512];
 			if (!TheSettingManager->Config.GetValue(e.Section.c_str(), e.Key.c_str(), now) || e.Value == now) continue;
 			if (e.Type != SettingManager::Configuration::NodeType::String) {	// same number written differently is no change
 				float a, b;

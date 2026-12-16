@@ -309,6 +309,13 @@ bool ShaderWork::MakeJob(const char* Name, const char* SubPath, ShaderTemplate T
 		if (pbrMode2) { static bool m2Logged = false; if (!m2Logged) { m2Logged = true; Logger::Log("[PBR] Mode 2 (metal look): original shaders, MetalOn + MaterialRules forced on"); } }
 		if (pbrMode2 || TheSettingManager->GetSettingI("Shaders.PBR.Metal", "MetalOn") || TheSettingManager->GetSettingI("Shaders.PBR.MaterialRules", "Enabled")) appendDefine("PBR_METAL", "1");
 		if (pbrMode2 || TheSettingManager->GetSettingI("Shaders.PBR.MaterialRules", "Enabled")) appendDefine("MATERIAL_RULES", "1");
+		// water: screen-space reflections (restart to apply), only the shaders that draw outdoor reflections
+		if (TheSettingManager->GetSettingI("Shaders.Water.ScreenReflections", "Mode") == 1 && strstr(Name, ".pso") &&
+			(!strncmp(Name, "WATER000", 8) || !strncmp(Name, "WATER017", 8) || !strncmp(Name, "WATER033", 8))) {
+			appendDefine("SSPR_MODE", "1");
+			static bool ssprLogged = false;
+			if (!ssprLogged) { ssprLogged = true; Logger::Log("[WaterSSPR] Mode 1: define added to WATER000/017/033"); }
+		}
 		if (HandBloodShaders::CompiledIn()) appendDefine("HAND_BLOOD", "1");	// blood on the first-person weapon and gloves (Vegas Shaders port)
 		if (ActorWetnessShaders::CompiledIn()) appendDefine("ACTOR_WET", "1");	// rain wetness on people and creatures
 		if (TheSettingManager->GetSettingI("Shaders.Sky.Physical", "Enabled")) appendDefine("PHYSICAL_SKY_ON", "1");

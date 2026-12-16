@@ -1,0 +1,158 @@
+From dc766a8d310e08d250e33d4cd6e34e2024400f7c Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Mon, 14 Dec 2026 08:06:04 -0500
+Subject: [PATCH 5/8] d3d9: NVGX compute extension: a linear clamp sampler
+ binding (NVGX_BIND_SAMPLER_LINEAR, NVGX_DXVK_CAP_SAMPLER) (NVGX)
+
+---
+ src/d3d9/d3d9_nvgx_ext.cpp | 43 +++++++++++++++++++++++++++++++++++---
+ src/d3d9/nvgx_dxvk_ext.h   |  7 ++++++-
+ 2 files changed, 46 insertions(+), 4 deletions(-)
+
+diff --git a/src/d3d9/d3d9_nvgx_ext.cpp b/src/d3d9/d3d9_nvgx_ext.cpp
+index 082904a0..4361fdb6 100644
+--- a/src/d3d9/d3d9_nvgx_ext.cpp
++++ b/src/d3d9/d3d9_nvgx_ext.cpp
+@@ -21,10 +21,12 @@ namespace dxvk {
+ 
+     constexpr uint32_t NvgxResourceSlot = 960u;
+     constexpr uint32_t NvgxUniformSlot  = 120u;
++    constexpr uint32_t NvgxSamplerSlot  = 127u;
+ 
+     struct NvgxShader : public ComObjectClamp<IUnknown> {
+       Rc<DxvkShader>  shader;
+       Rc<DxvkBuffer>  constants;
++      Rc<DxvkSampler> sampler;
+       std::array<NvgxBindingType, NVGX_MAX_BINDINGS> types = { };
+       uint32_t        bindingCount = 0u;
+       uint32_t        constantSize = 0u;
+@@ -86,7 +88,7 @@ namespace dxvk {
+ 
+     *pInfo = NvgxDxvkExtInfo();
+     pInfo->version         = NVGX_DXVK_EXT_VERSION;
+-    pInfo->caps            = NVGX_DXVK_CAP_COMPUTE;
++    pInfo->caps            = NVGX_DXVK_CAP_COMPUTE | NVGX_DXVK_CAP_SAMPLER;
+     pInfo->subgroupSize    = props.vk11.subgroupSize;
+     pInfo->maxSharedMemory = props.core.properties.limits.maxComputeSharedMemorySize;
+     std::strncpy(pInfo->deviceName, props.core.properties.deviceName, sizeof(pInfo->deviceName) - 1u);
+@@ -111,6 +113,7 @@ namespace dxvk {
+ 
+     std::array<DxvkBindingInfo, NVGX_MAX_BINDINGS> infos = { };
+     uint32_t constantBindings = 0u;
++    uint32_t samplerBindings = 0u;
+ 
+     for (uint32_t i = 0u; i < BindingCount; i++) {
+       auto& info = infos[i];
+@@ -148,12 +151,23 @@ namespace dxvk {
+           info.flags.set(DxvkDescriptorFlag::UniformBuffer);
+           break;
+ 
++        case NVGX_BIND_SAMPLER_LINEAR:
++          // DXVK has no sampler descriptors of its own: the shader indexes the
++          // global sampler heap (set 1) with the index DXVK writes to push data.
++          info.resourceIndex = NvgxSamplerSlot;
++          info.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
++          info.viewType = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
++          info.blockOffset = 0u;
++          info.flags.set(DxvkDescriptorFlag::PushData);
++          samplerBindings++;
++          break;
++
+         default:
+           return D3DERR_INVALIDCALL;
+       }
+     }
+ 
+-    if (constantBindings != (ConstantSize ? 1u : 0u))
++    if (samplerBindings > 1u || constantBindings != (ConstantSize ? 1u : 0u))
+       return D3DERR_INVALIDCALL;
+ 
+     try {
+@@ -169,6 +183,18 @@ namespace dxvk {
+       createInfo.bindings = infos.data();
+       createInfo.debugName = "NVGX compute";
+ 
++      if (samplerBindings) {
++        createInfo.localPushData = DxvkPushDataBlock(VK_SHADER_STAGE_COMPUTE_BIT, 0u, 4u, 4u, 1u);
++        createInfo.samplerHeap = DxvkShaderBinding(VK_SHADER_STAGE_COMPUTE_BIT, 1u, 0u);
++
++        DxvkSamplerKey key;
++        key.setFilter(VK_FILTER_LINEAR, VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST);
++        key.setAddressModes(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
++          VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
++        key.setLodRange(0.0f, 0.0f, 0.0f);
++        result->sampler = m_device->GetDXVKDevice()->createSampler(key);
++      }
++
+       result->shader = new DxvkSpirvShader(createInfo,
+         SpirvCodeBuffer(SizeInBytes / 4u, pSpirv));
+ 
+@@ -309,7 +335,7 @@ namespace dxvk {
+       NvgxBound& out = bound[i];
+       out.type = shader->types[i];
+ 
+-      if (out.type == NVGX_BIND_CONSTANTS)
++      if (out.type == NVGX_BIND_CONSTANTS || out.type == NVGX_BIND_SAMPLER_LINEAR)
+         continue;
+ 
+       if (out.type == NVGX_BIND_BUFFER) {
+@@ -386,6 +412,7 @@ namespace dxvk {
+       cShader    = shader->shader,
+       cBuffer    = shader->constants,
+       cStorage   = std::move(constants),
++      cSampler   = shader->sampler,
+       cBound     = std::move(bound),
+       cCount     = ResourceCount,
+       cArgs      = std::move(args),
+@@ -409,6 +436,11 @@ namespace dxvk {
+               NvgxUniformSlot - 1u - i, DxvkBufferSlice(cBound[i].buffer));
+             break;
+ 
++          case NVGX_BIND_SAMPLER_LINEAR:
++            ctx->bindResourceSampler(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxSamplerSlot, Rc<DxvkSampler>(cSampler));
++            break;
++
+           default:
+             ctx->bindResourceImageView(VK_SHADER_STAGE_COMPUTE_BIT,
+               NvgxResourceSlot + i, Rc<DxvkImageView>(cBound[i].view));
+@@ -437,6 +469,11 @@ namespace dxvk {
+               NvgxUniformSlot - 1u - i, DxvkBufferSlice());
+             break;
+ 
++          case NVGX_BIND_SAMPLER_LINEAR:
++            ctx->bindResourceSampler(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxSamplerSlot, nullptr);
++            break;
++
+           default:
+             ctx->bindResourceImageView(VK_SHADER_STAGE_COMPUTE_BIT,
+               NvgxResourceSlot + i, nullptr);
+diff --git a/src/d3d9/nvgx_dxvk_ext.h b/src/d3d9/nvgx_dxvk_ext.h
+index 9eb40543..6ec13a4c 100644
+--- a/src/d3d9/nvgx_dxvk_ext.h
++++ b/src/d3d9/nvgx_dxvk_ext.h
+@@ -13,14 +13,19 @@
+ #define NVGX_DXVK_EXT_VERSION 1u
+ 
+ #define NVGX_DXVK_CAP_COMPUTE 1u
++#define NVGX_DXVK_CAP_SAMPLER 2u // NVGX_BIND_SAMPLER_LINEAR
+ 
+ // What sits at binding N of set 0. Binding numbers are the array index
+ // given to CreateComputeShader.
+ enum NvgxBindingType : uint32_t {
+   NVGX_BIND_CONSTANTS = 0, // uniform block, filled from Dispatch's constants
+-  NVGX_BIND_SAMPLED   = 1, // sampled image read with texelFetch (no sampler)
++  NVGX_BIND_SAMPLED   = 1, // sampled image (texelFetch, or with the sampler below)
+   NVGX_BIND_STORAGE   = 2, // storage image of a CreateStorageTexture texture
+   NVGX_BIND_BUFFER    = 3, // storage buffer made by CreateBuffer
++  // A linear, clamp-to-edge sampler, at most one per shader. The shader declares
++  // no binding N for it: it declares "uniform sampler s[]" at set 1 binding 0 and
++  // a push constant block whose first uint holds the index into s (low 16 bits).
++  NVGX_BIND_SAMPLER_LINEAR = 4,
+ };
+ 
+ #define NVGX_MAX_BINDINGS 8u
+-- 
+2.54.0.windows.1
+

@@ -341,6 +341,35 @@ bool ShadowManager::EnsureLodTarget() {
 }
 
 /*
+* LodOnDemand: true on a frame that should draw the LOD cascade (SpreadLod: start or continue a four-part build; else one whole draw).
+* Between builds the cascade keeps its picture and the sampled matrix follows the camera. A build starts when the stepped sun moved,
+* the camera moved more than LodRedrawMove of Distance, the player's cell changed (and once more 2 s later, while cells attach),
+* LodRedrawSeconds passed, or lodStale was set (SpreadLod switched, atlas not warm, ...). The cycle is never restarted half-way.
+*/
+bool ShadowManager::LodDemandDue(bool spread, const D3DXVECTOR3& sun, ShadowsExteriorEffect* Shadows) {
+	if (spread && lodCycleActive) return true;
+	const auto& sm = Shadows->Settings.ShadowMaps;
+	const DWORD tick = GetTickCount();
+	const D3DXVECTOR3 camera = WorldSceneGraph->camera->m_worldTransform.pos.toD3DXVEC3();
+	TESObjectCELL* cell = Player->parentCell;
+	int why = -1;
+	if (lodStale) why = 0;
+	else {
+		const D3DXVECTOR3 ds = sun - lodBuiltSun, dc = camera - lodBuiltCam;
+		if (D3DXVec3LengthSq(&ds) > 1e-8f) why = 1;
+		else if (D3DXVec3Length(&dc) > sm.LodRedrawMove * sm.Distance) why = 2;
+		else if (cell != lodBuiltCell) { why = 3; lodRecheckTick = (tick + 2000) | 1; }
+		else if (lodRecheckTick && (int)(tick - lodRecheckTick) >= 0) { why = 4; lodRecheckTick = 0; }
+		else if (tick - lodBuiltTick >= (DWORD)((lodMovingForms ? (std::min)(sm.LodRedrawSeconds, sm.LodMovingSeconds) : sm.LodRedrawSeconds) * 1000.0f)) why = 5;
+	}
+	if (why < 0) return false;
+	lodBuiltSun = sun; lodBuiltCam = camera; lodBuiltTick = tick; lodBuiltCell = cell; lodStale = false;
+	if (spread) { lodCycleActive = true; lodCyclePart = 0; }
+	lodBuilds[why]++;
+	return true;
+}
+
+/*
 * SpreadLod: one frame of the LOD cascade's four-frame cycle. Part 0 sets up the light view-projection and culling planes
 * for the cycle; each part draws a quarter of the objects (by pointer hash) into the LOD buffer with that fixed light
 * matrix, moved by the camera's movement since part 0. Part 3 finishes the buffer: its matrix becomes the sampled one.
@@ -358,10 +387,11 @@ bool ShadowManager::RenderSpreadLodPart(ShadowsExteriorEffect* Shadows, ShadowsE
 	ShadowMap->ShadowCameraToLight = translation * ShadowMap->ShadowCameraToLight;
 	ShadowMap->CameraTranslation = camera;
 
-	const int part = FrameCounter % 4;
+	const int part = lodDemand ? lodCyclePart : FrameCounter % 4;
 	if (part == 0) lodBuildValid = true;
 	else if (!lodBuildValid || part != lodLastPart + 1) lodBuildValid = false;
 	if (!lodBuildValid) {
+		if (lodDemand) { lodCycleActive = false; lodStale = true; }	// a broken cycle: build again
 		Shadows->Constants.ShadowBlur.y = Shadows->ShadowAtlasSurfaceMSAA ? 1.0f : 0.0f;
 		return false;
 	}
@@ -406,8 +436,10 @@ bool ShadowManager::RenderSpreadLodPart(ShadowsExteriorEffect* Shadows, ShadowsE
 
 	if (part == 3) {
 		ShadowMap->CameraTranslation = camera;	// ShadowCameraToLight is the cycle's matrix moved to this camera
+		lodCycleActive = false;
 		return true;
 	}
+	if (lodDemand) lodCyclePart = part + 1;
 	ShadowMap->ShadowCameraToLight = sampledMatrix;
 	Shadows->Constants.ShadowBlur.y = Shadows->ShadowAtlasSurfaceMSAA ? 1.0f : 0.0f;
 	return false;
@@ -480,7 +512,27 @@ void ShadowManager::RenderShadowMap(ShadowsExteriorEffect::ShadowMapSettings* Sh
 			ClearShadowCascade(&ShadowMap->ShadowMapViewPort, &ShadowMap->ClearColor);
 	}
 
+	// Thin casters: world size of one texel of this cascade and the light-space axes, from the orthographic ViewProj
+	// (row vectors: clip x = dot(p, column 0)).
+	const D3DXVECTOR3 axisX((*ViewProj)._11, (*ViewProj)._21, (*ViewProj)._31);
+	const D3DXVECTOR3 axisY((*ViewProj)._12, (*ViewProj)._22, (*ViewProj)._32);
+	const float lenX = D3DXVec3Length(&axisX);
+	const float lenY = D3DXVec3Length(&axisY);
+	const float thinTexels = Shadows->Settings.ShadowMaps.ThinCasterTexels;
+	if (thinTexels > 0.0f && lenX > 0.0f && lenY > 0.0f && ShadowMap->ShadowMapViewPort.Width > 0) {
+		RenderPass::ThinTexel = 2.0f / (lenX * (float)ShadowMap->ShadowMapViewPort.Width);
+		RenderPass::ThinTexels = thinTexels;
+		RenderPass::ThinWidth = Shadows->Settings.ShadowMaps.ThinCasterWidth;
+		RenderPass::ThinDebug = Shadows->Settings.ShadowMaps.ThinCasterDebug;
+		RenderPass::ThinRight = axisX / lenX;
+		RenderPass::ThinUp = axisY / lenY;
+	}
+	RenderPass::ThinDraws = 0;
+
 	RenderAccums();
+	RenderPass::ThinTexel = 0.0f;
+	RenderPass::ThinDebug = 0;
+	if (CountName) GpuProfiler::AddCount("ShadowThinOutlines", RenderPass::ThinDraws);
 	RenderPass::LandDrop = 0.0f;
 	RenderPass::LandSet.clear();
 }
@@ -510,9 +562,9 @@ void ShadowManager::AccumExteriorCell(TESObjectCELL* Cell, ShadowsExteriorEffect
 }
 
 
-void ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightIndex) {
+bool ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightIndex) {
 	NiSpotLight* pNiLight = Lights[LightIndex];
-	if (pNiLight == NULL || !pNiLight->CastShadows) return;
+	if (!pNiLight || !pNiLight->CastShadows || pNiLight->Spec.r <= 0.1f) return false;
 
 	ShadowsExteriorEffect* Shadows = TheShaderManager->Effects.ShadowsExteriors;
 	ShadowsExteriorEffect::InteriorsStruct* Settings = &Shadows->Settings.Interiors;
@@ -529,7 +581,6 @@ void ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightInde
 		Radius = 256.0f;
 #endif
 
-	D3DXVECTOR3 Up = D3DXVECTOR3(0, 0, 1);
 	D3DXVECTOR3 Eye = LightPos->toD3DXVEC3();
 	Eye.x -= TheRenderManager->CameraPosition.x;
 	Eye.y -= TheRenderManager->CameraPosition.y;
@@ -547,8 +598,16 @@ void ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightInde
 	RenderState->SetRenderState(D3DRS_ALPHABLENDENABLE, 0, RenderStateArgs);
 
 	D3DXVECTOR3 CameraDirection = D3DXVECTOR3(pNiLight->m_worldTransform.rot.data[0][0], pNiLight->m_worldTransform.rot.data[1][0], pNiLight->m_worldTransform.rot.data[2][0]);
+	const D3DXVECTOR3 Up = fabsf(CameraDirection.z) < 0.99f ? D3DXVECTOR3(0, 0, 1) : D3DXVECTOR3(0, 1, 0);
 	D3DXVECTOR3 At = Eye + CameraDirection;
 
+	IDirect3DSurface9* surface = Shadows->Textures.ShadowSpotlightSurface[LightIndex];
+	if (!surface || !Shadows->Textures.ShadowCubeMapDepthSurface ||
+		FAILED(Device->SetRenderTarget(0, surface)) ||
+		FAILED(Device->SetDepthStencilSurface(Shadows->Textures.ShadowCubeMapDepthSurface)) ||
+		FAILED(Device->SetViewport(&ShadowCubeMapViewPort)) ||
+		FAILED(Device->Clear(0L, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DXCOLOR(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, 0L)))
+		return false;
 	TList<TESObjectREFR>::Entry* Entry = &Player->parentCell->objectList.First;
 	while (Entry) {
 		NiNode* RefNode = GetRefNode(Entry->item, &Settings->Forms);
@@ -574,13 +633,8 @@ void ShadowManager::RenderShadowSpotlight(NiSpotLight** Lights, UInt32 LightInde
 	Shadows->Constants.ShadowViewProj = View * Proj;
 	TheShaderManager->SpotLightWorldToLightMatrix[LightIndex] = (Shadows->Constants.ShadowViewProj);
 
-	Device->SetRenderTarget(0, Shadows->Textures.ShadowSpotlightSurface[LightIndex]);
-	Device->SetDepthStencilSurface(Shadows->Textures.ShadowCubeMapDepthSurface);
-
-	Device->SetViewport(&ShadowCubeMapViewPort);
-	Device->Clear(0L, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DXCOLOR(1.0f, 1.0f, 1.0f, 1.0f), 1.0f, 0L);
-
-	RenderAccums();
+		RenderAccums();
+	return true;
 }
 
 
@@ -841,7 +895,7 @@ void ShadowManager::RenderShadowMaps() {
 	bool InteriorEnabled = !isExterior && TheShaderManager->Effects.ShadowsInteriors->Enabled;
 
 	// early out in case shadow rendering is not required
-	if (!ExteriorEnabled && !InteriorEnabled && !TheShaderManager->orthoRequired || !ShadowShadersLoaded) {
+	if ((!ExteriorEnabled && !InteriorEnabled && !TheShaderManager->orthoRequired && !TheShaderManager->Effects.Flashlight->WantsProjectedShadow()) || !ShadowShadersLoaded) {
 		return;
 	}
 	if (!Player->parentCell) return;
@@ -910,6 +964,15 @@ void ShadowManager::RenderShadowMaps() {
 	// Quantize sun direction angle to reduce shimmer by a large factor.
 	D3DXVECTOR3 SunDir = Shadows->CalculateSmoothedSunDir();
 	SunLandDropScale = (std::min)(1.0f, 2.0f * (std::max)(SunDir.z, 0.0f));
+#ifdef NVR_DEV
+	static DWORD lastSunLog = 0;
+	if (GetTickCount() - lastSunLog > 10000) {
+		lastSunLog = GetTickCount();
+		Logger::Log("[Sun] hour %.2f, elevation %.1f deg, heading %.0f deg, day light %.2f, fade %.2f (1 = no shadows)", TheShaderManager->ShaderConst.GameTime.y,
+			D3DXToDegree(asinf(SunDir.z)), D3DXToDegree(atan2f(SunDir.x, SunDir.y)), TheShaderManager->GameState.dayLight, Shadows->Constants.ShadowFade.x);
+		if (lodDemand) Logger::Log("[LOD] builds so far: forced %u, sun %u, move %u, cell %u, cell+2s %u, timer %u", lodBuilds[0], lodBuilds[1], lodBuilds[2], lodBuilds[3], lodBuilds[4], lodBuilds[5]);
+	}
+#endif
 	// LOD cascade: redrawn only one frame in four with LimitFrequency, so it takes the stepped sun instead of the glide
 	// (each redraw at a new glide angle made distant shadow edges flicker). Every frame without LimitFrequency: no change.
 	D3DXVECTOR3 LodSunDir = Shadows->Settings.ShadowMaps.LimitFrequency ? Shadows->SteppedSunDir : SunDir;
@@ -980,15 +1043,42 @@ void ShadowManager::RenderShadowMaps() {
 			if (!spreadMode) lodBuildValid = false;
 			// When SpreadLod starts or stops, or the atlas can't be trusted, draw the whole LOD cascade once so its quadrant is valid.
 			const bool forceLod = (spreadWanted && !spreadMode) || (lodSpreadWasActive && !spreadWanted);
+			// LodOnDemand: only with LimitFrequency, and only while the LOD cascade holds static forms (a moving caster would freeze).
+			{
+				const auto& lf = Shadows->ShadowMaps[MapLod].Forms;
+				const bool movingForms = lf.Actors > 0 || lf.Activators > 0 || lf.Furniture > 0 || lf.Containers > 0;
+				lodMovingForms = movingForms;	// actors etc. in the LOD cascade (the default): rebuilt at least every LodMovingSeconds instead of LodRedrawSeconds
+				const bool want = Shadows->Settings.ShadowMaps.LimitFrequency && Shadows->Settings.ShadowMaps.LodOnDemand;
+				static int loggedDemand = -1;
+				const int state = want ? (movingForms ? 2 : 1) : 0;
+				if (state != loggedDemand) {
+					loggedDemand = state;
+					Logger::Log("[LOD] LodOnDemand %s (move %.0f units, safety net %.0f s)", state == 1 ? "ON" : state == 2 ? "ON, the LOD cascade holds moving forms: rebuilt at least every LodMovingSeconds" : "off",
+						Shadows->Settings.ShadowMaps.LodRedrawMove * Shadows->Settings.ShadowMaps.Distance, Shadows->Settings.ShadowMaps.LodRedrawSeconds);
+				}
+				if (want != lodDemand || (!spreadMode && lodCycleActive)) { lodStale = true; lodCycleActive = false; }
+				lodDemand = want;
+				if (forceLod) lodStale = true;
+			}
 
 			for (int i = MapNear; i < MapOrtho; i++) {
 				ShadowsExteriorEffect::ShadowMapSettings* ShadowMap = &Shadows->ShadowMaps[i];
 
 				if (i == MapLod && spreadMode) {
-					lodSwap = RenderSpreadLodPart(Shadows, ShadowMap, &LodSunDir);
+					if (lodDemand && !LodDemandDue(true, LodSunDir, Shadows)) {
+						// kept picture: the sampled matrix just follows the camera (as RenderSpreadLodPart does before it draws)
+						D3DXVECTOR3 newCameraTranslation = WorldSceneGraph->camera->m_worldTransform.pos.toD3DXVEC3();
+						D3DXVECTOR3 difference = newCameraTranslation - ShadowMap->CameraTranslation;
+						D3DXMATRIX translationMatrix;
+						D3DXMatrixTranslation(&translationMatrix, difference.x, difference.y, difference.z);
+						ShadowMap->ShadowCameraToLight = translationMatrix * ShadowMap->ShadowCameraToLight;
+						ShadowMap->CameraTranslation = newCameraTranslation;
+						Shadows->Constants.ShadowBlur.y = Shadows->ShadowAtlasSurfaceMSAA ? 1.0f : 0.0f;
+					}
+					else lodSwap = RenderSpreadLodPart(Shadows, ShadowMap, &LodSunDir);
 				}
 				else if (!(staggerOn && ((i == MapMiddle && (staggerCounter % 4) != 1) || (i == MapFar && (staggerCounter % 8) != 3))) &&
-					(!Shadows->Settings.ShadowMaps.LimitFrequency || i != MapLod || !(FrameCounter % 4) || forceLod)) {
+					(!Shadows->Settings.ShadowMaps.LimitFrequency || i != MapLod || (lodDemand ? LodDemandDue(false, LodSunDir, Shadows) : !(FrameCounter % 4)) || forceLod)) {
 					static const char* const scopeNames[] = { "Sun: near", "Sun: middle", "Sun: far", "Sun: lod" };
 					static const char* const walkNames[] = { "Sun walk: near", "Sun walk: middle", "Sun walk: far", "Sun walk: lod" };
 					static const char* const countNames[] = { "Sun objects: near", "Sun objects: middle", "Sun objects: far", "Sun objects: lod" };
@@ -1146,7 +1236,21 @@ void ShadowManager::RenderShadowMaps() {
 		LampShadowSplit::BeginFrame();
 		const int cubeMapsDrawn = TheSettingManager->SettingsMain.Main.SkipUnusedCubeMap ?
 			min(ShadowsInteriors->LightPoints, (int)ShadowCubeMapsSampled) : ShadowsInteriors->LightPoints;
+		static unsigned lampFrame = 0;
+		static ShadowSceneLight* lastLamp[16] = {};
+		static unsigned lastLampDrawn[16] = {};
+		lampFrame++;
 		for (int i = 0; i < cubeMapsDrawn; i++) {
+
+			// LampShadowFarEveryOther: a lamp farther than LampShadowNearDistance that was drawn last frame keeps its cube this frame.
+			if (TheSettingManager->SettingsMain.Main.LampShadowFarEveryOther && i < 16 && ShadowLights[i] && ShadowLights[i]->sourceLight) {
+				const NiPoint3* p = &ShadowLights[i]->sourceLight->m_worldTransform.pos;
+				const float dx = p->x - TheRenderManager->CameraPosition.x, dy = p->y - TheRenderManager->CameraPosition.y, dz = p->z - TheRenderManager->CameraPosition.z;
+				const float nearLimit = (float)TheSettingManager->SettingsMain.Main.LampShadowNearDistance;
+				if (dx * dx + dy * dy + dz * dz > nearLimit * nearLimit && lastLamp[i] == ShadowLights[i] && lastLampDrawn[i] == lampFrame - 1) continue;
+				lastLamp[i] = ShadowLights[i];
+				lastLampDrawn[i] = lampFrame;
+			}
 
 			// Render targets set in function due to rendering multiple faces.
 			RenderShadowCubeMap(ShadowLights, i);
@@ -1164,7 +1268,11 @@ void ShadowManager::RenderShadowMaps() {
 			if (!SpotLights[i] || SpotLights[i]->Spec.r == 0) continue; //bypass lights with no radius
 
 			// Render targets set in function.
-			RenderShadowSpotlight(SpotLights, i);
+			if (RenderShadowSpotlight(SpotLights, i) && i == 0) {
+				auto* flashlight = TheShaderManager->Effects.Flashlight;
+				flashlight->ProjectedParams.z = ShadowCubeMapViewPort.Width ? 1.0f / ShadowCubeMapViewPort.Width : 0.0f;
+				flashlight->shadowMapTime = TheFrameRateManager->Time;
+			}
 
 			std::string message = "ShadowManager::RenderShadowSpotLight";
 			message += std::to_string(i);

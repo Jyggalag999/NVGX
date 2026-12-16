@@ -208,6 +208,12 @@ Grass lighting (GrassTemplate.hlsl): the thin-sheet split of the surface colour 
 Mid cloud layer (VolumetricClouds.fx.hlsl): the idea of breaking an altocumulus layer into rows follows the Physical Sky
 MidCloudBands option; the maths is our own.
 
+Horizon clouds (HorizonClouds.fx.hlsl): the method follows "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn" (Andrew Schneider and
+Nathan Vos, SIGGRAPH 2015: weather map, shell layer, shape and detail noise, cone of light samples, 1/16 march buffer). A method only: no code from the
+talk or from Guerrilla Games; the shader, the noise generator (tools/CloudNoise) and the weather library are our own.
+The second pass also draws on Andrew Schneider's later talks (SIGGRAPH 2017 and 2022 on the Nubis cloud system): the 16 km weather tile, the split between
+connected cloud sheets and isolated cells, the anvil bias, and the 2D alto and cirrus layers. Methods only; no code from them.
+
 ================================================================================
 Cloud maps - NASA satellite imagery
 ================================================================================
@@ -280,3 +286,22 @@ Lightning bolt textures (Lightning effect, Data/Lightning/Bolt_NN.dds) - Resourc
 The bolt shapes (Bolt_NN.dds, converted to distance-field textures by Source Code/tools/Bolts/make_bolts.py) come from "Lightning Bolt Textures"
 by Resource Boy - https://www.resourceboy.com/ . Resource Boy's licence allows use and modification inside a work and asks for no credit;
 it is given anyway. The original PNG files are not included in this repository or in the mod.
+================================================================================
+Hi-Z screen-space reflection march (WetWorld.fx.hlsl, TraceHiZ) - AMD FidelityFX SSSR
+================================================================================
+Adapted (rewritten for Direct3D 9 pixel shader 3.0) from the hierarchical raymarch of
+https://github.com/GPUOpen-Effects/FidelityFX-SSSR
+
+Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -1,0 +1,16 @@
+// NVGX DXVK extension self-test, pass 1: constants, a storage image and a storage buffer.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants { uint Add; };
+layout(set = 0, binding = 1, r32f) uniform image2D Result;
+layout(set = 0, binding = 2, std430) buffer Args { uint Groups[3]; };
+
+void main() {
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	imageStore(Result, p, vec4(float(uint(p.x) + uint(p.y) * 64u + Add)));
+	if (p == ivec2(0)) { // the next pass' indirect arguments
+		Groups[0] = 8u;
+		Groups[1] = 8u;
+		Groups[2] = 1u;
+	}
+}

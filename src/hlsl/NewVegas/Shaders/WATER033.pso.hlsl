@@ -51,9 +51,24 @@ sampler2D TESR_samplerWater : register(s5) < string ResourceName = "Water\water_
 //
 
 #include "Includes/Helpers.hlsl"
+float4 TESR_WaterFlow : register(c27); // xy: current (units/s), zw: where the wind blows to
+float4 TESR_WaterSwell : register(c28); // x: swell strength, y: swell size, z: caustics from above
+float4 TESR_WaterOcean : register(c29); // x: FFT ocean strength, y: foam, zw: drift
+
+#define WATER_FLOW
 #include "Includes/Water.hlsl"
 #include "Includes/SkyDome.hlsl"
 #include "Includes/WaterIce.hlsl"
+#ifdef SSPR_MODE
+sampler2D TESR_RenderedBuffer : register(s11) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
+#endif
+#define SSPR_SCENE(uv) tex2Dlod(TESR_RenderedBuffer, float4(uv, 0, 0))
+#include "Includes/WaterSSPR.hlsl"
+#if defined(SSPR_MODE)
+#define ICE_REFLECTION ((TESR_WaterSSPR.x > 0.5) ? reflection.rgb : getIceReflection(ReflectionMap, reflectionPos, ice))
+#else
+#define ICE_REFLECTION getIceReflection(ReflectionMap, reflectionPos, ice)
+#endif
 
 PS_OUTPUT main(PS_INPUT IN) {
     PS_OUTPUT OUT;
@@ -85,15 +100,19 @@ PS_OUTPUT main(PS_INPUT IN) {
     float refractionCoeff = ((saturate(distance * 0.002) * (-4 + VarAmounts.w)) + 4);
     float4 reflectionPos = getReflectionSamplePosition(IN, surfaceNormal, refractionCoeff);
     float4 reflection = addSkyDome(linearize(tex2Dproj(ReflectionMap, reflectionPos)), surfaceNormal, eyeDirection);
+#ifdef SSPR_MODE
+    [branch] if (TESR_WaterSSPR.x > 0.5) reflection = addSkyDome(getScreenReflection(IN.LTEXCOORD_0.xyz - EyePos.xyz, surfaceNormal, eyeDirection), surfaceNormal, eyeDirection);
+#endif
 
     float4 color = linShallowColor * sunLuma;
     // color = getDiffuse(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, distance, linHorizonColor, color);
     color = getFresnel(surfaceNormal, eyeDirection, reflection, TESR_WaveParams.w, color);
     color = getSpecular(surfaceNormal, TESR_SunDirection.xyz, eyeDirection, linSunColor.rgb, color);
     if (ice.amount > 0)
-        color.rgb = getIceColor(ice, color.rgb, color.rgb, getIceReflection(ReflectionMap, reflectionPos, ice), eyeDirection, TESR_SunDirection.xyz, linSunColor.rgb, isDayTime, iceDepth);
+        color.rgb = getIceColor(ice, color.rgb, color.rgb, ICE_REFLECTION, eyeDirection, TESR_SunDirection.xyz, linSunColor.rgb, isDayTime, iceDepth);
     color.a = 1;
 
+    color.rgb = addOceanFoam(color.rgb, linSunColor.rgb, linearize(TESR_HorizonColor).rgb, smoothstep(0, 0.5, TESR_SunAmount.x), ice.amount);
     color = delinearize(color); //delinearise
     
     // Standard fog.

@@ -1,0 +1,12 @@
+// NVGX DXVK extension self-test, pass 2 (indirect): reads pass 1 and a D3D9 render target.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2D Source;
+layout(set = 0, binding = 1, r32f) uniform image2D Result;
+layout(set = 0, binding = 2) uniform texture2D Target;	// D3D9 render target cleared to red = 1
+
+void main() {
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	imageStore(Result, p, vec4(texelFetch(Source, p, 0).r + texelFetch(Target, ivec2(0), 0).r));
+}

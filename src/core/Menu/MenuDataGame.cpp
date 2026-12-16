@@ -4,7 +4,10 @@
 #include "../Occlusion/Occlusion.h"
 #include "../Locations/LocationApply.h"
 #include "../GameMenuManager.h"
+#include "../DxvkKind.h"
+#include "../DxvkExt.h"
 #include "../SkyColors.h"
+#include "../../effects/HorizonClouds.h"
 #include <algorithm>
 
 // The game headers define min/max macros.
@@ -175,6 +178,9 @@ namespace {
 		}
 
 		std::string OcclusionStatus() override { return Occlusion::StatusText(); }
+		std::string DxvkStatus() override { return DxvkStatusText(); }
+		bool DxvkCompute() override { return DxvkExt::Get() != NULL; }
+		std::string DxvkPath(const char* key) override { return DxvkExt::PathText(key); }
 
 		void ForceWeather(const std::string& name) override {
 			TESWeather* weather = (TESWeather*)DataHandler->GetFormByName(name.c_str(), TESForm::FormType::kFormType_Weather);
@@ -219,6 +225,70 @@ namespace {
 			out.loaded = s.loaded; out.enabled = s.enabled; out.a = s.a; out.b = s.b; out.forced = s.forced; out.t = s.t; out.names = s.names;
 		}
 		void CloudLooksNext() override { if (TheShaderManager->Effects.VolumetricClouds) TheShaderManager->Effects.VolumetricClouds->RequestNextLook(); }
+		void CloudPresets(MenuCloudPresetInfo& out) override {
+			HorizonCloudsEffect* c = TheShaderManager->Effects.HorizonClouds;
+			if (!c) return;
+			out.names = HorizonCloudsEffect::PresetNames();
+			out.active = c->ActivePreset();
+			out.folder = HorizonCloudsEffect::PresetFolder();
+			out.source = "settings";
+			const Locations::Resolution& r = TheLocationManager->GetStatus().Features[Locations::FeatureNVR];
+			if (r.valid) for (const Locations::ResolvedValue& v : r.values)
+				if (!_stricmp(v.key.c_str(), "CloudPreset") && !_stricmp(v.section.c_str(), "Shaders.HorizonClouds.Main") && !v.value.empty()) {
+					const bool weather = !_strnicmp(v.source.c_str(), "Weather_", 8);
+					out.source = std::string(weather ? "weather preset " : !_stricmp(v.source.c_str(), r.defaultPreset.c_str()) ? "default preset " : "location preset ") + v.source;
+				}
+			HorizonCloudsEffect::PresetFile file;
+			if (!out.active.empty() && HorizonCloudsEffect::LoadPresetFile(out.active, file)) for (const auto& row : file.rows) out.rows.push_back({ row.section, row.key, row.value });
+			for (const std::string& id : HorizonCloudsEffect::LookKeys()) {
+				const size_t bar = id.find('|');
+				const std::string section = id.substr(0, bar), key = id.substr(bar + 1);
+				char text[64];
+				if (key == "AltoTexture") snprintf(text, sizeof(text), "%s", c->EffectiveText(section.c_str(), key.c_str()).c_str());
+				else snprintf(text, sizeof(text), "%g", c->Effective(section.c_str(), key.c_str()));
+				out.look.push_back({ section, key, text });
+			}
+		}
+		bool SaveCloudPreset(const std::string& name, const std::vector<MenuCloudPresetRow>& rows, std::string& message) override {
+			std::vector<HorizonCloudsEffect::PresetRow> out;
+			for (const auto& r : rows) out.push_back({ r.section, r.key, r.value });
+			if (!HorizonCloudsEffect::SavePresetFile(name, out, message)) return false;
+			if (TheShaderManager->Effects.HorizonClouds) { TheShaderManager->Effects.HorizonClouds->ReloadPreset(); TheSettingManager->SettingsChanged = true; }
+			return true;
+		}
+		bool CloudPresetValue(const char* section, const char* key, std::string& value, std::string& preset) override {
+			HorizonCloudsEffect* c = TheShaderManager->Effects.HorizonClouds;
+			if (!c || !c->LiveValue(section, key, value)) return false;
+			if (value.size() >= 2 && value.front() == '"' && value.back() == '"') value = value.substr(1, value.size() - 2);
+			preset = c->ActivePreset();
+			return true;
+		}
+		bool SetCloudPresetValue(const char* section, const char* key, const char* value) override {
+			HorizonCloudsEffect* c = TheShaderManager->Effects.HorizonClouds;
+			return c && c->SetPresetValue(section, key, value);
+		}
+		bool CloudLookValue(const char* section, const char* key, std::string& value, std::string& look) override {
+			HorizonCloudsEffect* c = TheShaderManager->Effects.HorizonClouds;
+			const char* v = c ? HorizonCloudsEffect::LookValue(c->ActiveLook(), section, key) : nullptr;
+			if (!v) return false;
+			value = v;
+			look = HorizonCloudsEffect::LookName(c->ActiveLook());
+			return true;
+		}
+		std::string CloudLookName(int look) override { return HorizonCloudsEffect::LookName(look); }
+		std::string CloudLookText(int look) override { return HorizonCloudsEffect::LookText(look); }
+		void CloudsInfo(MenuCloudsInfo& out) override {
+			HorizonCloudsEffect* c = TheShaderManager->Effects.HorizonClouds;
+			if (!c) return;
+			out.available = true;
+			out.weather = c->Current.weather; out.map = c->Current.map; out.cls = c->Current.cls; out.poolSize = c->Current.poolSize; out.variant = c->Current.variant;
+			out.clearing = c->Current.clearing; out.forcedClass = c->Current.forcedClass; out.forcedVariant = c->Current.forcedMap;
+			out.hold = c->HoldStatus();
+			out.on = c->Enabled;
+			out.maps = HorizonCloudsEffect::MapFiles();
+			out.altoMaps = HorizonCloudsEffect::MapFiles("High");
+			for (int i = 0; i < 5; i++) out.pool[i] = c->Classes[i].maps;
+		}
 		bool SkyColorsActive() override { return SkyColors::Active(); }
 		bool SkyColorsCopyWeather(std::string& message) override { return SkyColors::CopyFromWeather(message); }
 		bool SkyColorsCopyCurrent(int time, std::string& message) override { return SkyColors::CopyCurrent(time, message); }

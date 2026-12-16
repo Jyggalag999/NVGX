@@ -2,6 +2,8 @@
 
 #include "Bloom.h"
 #include "../core/GpuProfiler.h"
+#include "../core/DxvkExt.h"
+#include "../core/Compute/Bloom.spv.h"
 
 void BloomEffect::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_BloomData", &Constants.Data);
@@ -16,6 +18,7 @@ void BloomEffect::RegisterTextures() {
 	int width = TheRenderManager->width;
 	int height = TheRenderManager->height;
 	int multiple = 1;
+	storageTextures = DxvkExt::HasSampler();	// whatever BloomCompute says now, so it can be switched in game
 	for (int i = 0; i < MaxPasses; i++) {
 		std::string name = (i>0?bufferName + std::to_string(multiple):bufferName);
 		multiple *= 2;
@@ -31,7 +34,14 @@ void BloomEffect::RegisterTextures() {
 			1.0f / (float)(height)
 		);
 
-		TheTextureManager->InitTexture(name.c_str(), &Textures.BloomTexture[i], &Textures.BloomSurface[i], Settings.Resolution[i].x, Settings.Resolution[i].y, D3DFMT_A16B16G16R16F);
+		if (storageTextures && SUCCEEDED(DxvkExt::Get()->CreateStorageTexture(width, height, 1, D3DFMT_A16B16G16R16F, &Textures.BloomTexture[i]))) {
+			Textures.BloomTexture[i]->GetSurfaceLevel(0, &Textures.BloomSurface[i]);
+			TheTextureManager->RegisterTexture(name.c_str(), (IDirect3DBaseTexture9**)&Textures.BloomTexture[i]);
+		}
+		else {
+			storageTextures = false;
+			TheTextureManager->InitTexture(name.c_str(), &Textures.BloomTexture[i], &Textures.BloomSurface[i], Settings.Resolution[i].x, Settings.Resolution[i].y, D3DFMT_A16B16G16R16F);
+		}
 		TheShaderManager->CreateFrameVertex(width, height, &Textures.BloomVertexBuffer[i]);
 	}
 };
@@ -55,6 +65,7 @@ void BloomEffect::UpdateSettings() {
 	}
 	Settings.GlowLightLevel = TheSettingManager->GetSettingF("Shaders.Bloom.Main", "GlowLightLevel");
 	Settings.GlowLightLevel = Settings.GlowLightLevel > 0.0f ? std::clamp(Settings.GlowLightLevel, 0.25f, 50.0f) : 1.5f;
+	Settings.Compute = TheSettingManager->GetSettingI("Shaders.Bloom.Main", "BloomCompute") != 0;
 	Settings.LinearLight = TheSettingManager->GetSettingI("Shaders.Bloom.Main", "LinearLight") != 0;
 	Settings.AntiFlicker = TheSettingManager->GetSettingI("Shaders.Bloom.Main", "AntiFlicker") != 0;
 	if (!OurFeatures::Active(OurFeatures::BloomLook)) {	// stock NVR or the BloomLook switch: stock bloom
@@ -156,6 +167,14 @@ void BloomEffect::RenderBloomBuffer(IDirect3DSurface9* RenderTarget) {
 
 	const int passes = std::clamp((int) TheShaderManager->GetTransitionValue(Settings.Main.Passes, Settings.Night.Passes, Settings.Interiors.Passes), 2, 8);
 
+	const bool bloomComputed = Settings.Compute && DispatchBloom(passes);
+	if (Settings.Compute && DxvkExt::Get())
+		DxvkExt::ReportPath("BloomCompute", "Bloom", bloomComputed ? DxvkExt::Path::Compute : DxvkExt::Path::Pixel, bloomComputed ? nullptr : "the compute chain did not run this frame");
+	if (bloomComputed) {
+		renderTime = timer.LogTime("EffectRecord::Render Bloom");
+		return;
+	}
+
 	int passNumber = 0;
 
 	//progressively blur & downsample
@@ -188,4 +207,47 @@ void BloomEffect::RenderBloomBuffer(IDirect3DSurface9* RenderTarget) {
 	Device->SetRenderTarget(0, RenderTarget);  // Reset render target for other effects.
 
 	renderTime = timer.LogTime("EffectRecord::Render Bloom");
+}
+
+/*
+* The same chain as RenderBloomBuffer, one compute dispatch per level (Compute/Bloom.comp). False: draw it instead.
+*/
+bool BloomEffect::DispatchBloom(int passes) {
+	if (!storageTextures || computeFailed) return false;
+	INvgxDxvkExt* ext = DxvkExt::Get();
+	if (!ComputeShader) {
+		const NvgxBindingType bindings[] = { NVGX_BIND_CONSTANTS, NVGX_BIND_SAMPLED, NVGX_BIND_STORAGE, NVGX_BIND_SAMPLER_LINEAR };
+		if (FAILED(ext->CreateComputeShader(SpvBloom, sizeof(SpvBloom), bindings, 4, 48, &ComputeShader))) {
+			Logger::Log("[ERROR] : Bloom could not create its compute shader, drawing the passes");
+			computeFailed = true;
+			return false;
+		}
+		Logger::Log("Bloom: chain built in compute, %i levels", passes);
+	}
+
+	float radius[2] = { Constants.Data.x, Constants.Data.y };
+	auto level = [&](int mode, IDirect3DTexture9* source, int dest) {
+		const struct { D3DXVECTOR4 glow, glowExtra; float radius[2], blend; int mode; } constants =
+			{ Constants.Glow, Constants.GlowExtra, { radius[0], radius[1] }, Constants.Data.z, mode };
+		static_assert(sizeof(constants) == 48, "Bloom.comp constants");
+		const NvgxResource resources[] = { {}, { source, NULL, NVGX_ALL_MIPS }, { Textures.BloomTexture[dest], NULL, 0 }, {} };
+		return SUCCEEDED(ext->Dispatch(ComputeShader, resources, 4, &constants, sizeof(constants),
+			((UINT)Settings.Resolution[dest].x + 7) / 8, ((UINT)Settings.Resolution[dest].y + 7) / 8, 1));
+	};
+
+	bool done = true;
+	for (int i = 0; done && i < passes; i++)
+		done = level(i ? 1 : 0, i ? Textures.BloomTexture[i - 1] : TheTextureManager->RenderedTexture, i);
+	for (int i = passes - 2; done && i >= 0; i--) {
+		if (Constants.Data.z > 0.0f) {
+			radius[0] = Settings.Resolution[i + 1].z;
+			radius[1] = Settings.Resolution[i + 1].w;
+		}
+		done = level(i ? 2 : 3, Textures.BloomTexture[i + 1], i);
+	}
+	if (!done) {
+		Logger::Log("[ERROR] : Bloom dispatch failed, drawing the passes");
+		computeFailed = true;
+	}
+	return done;
 }

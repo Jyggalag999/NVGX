@@ -50,7 +50,9 @@ namespace {
 		bool		inPreset = false;	// preset editor: the INI sets this key (else the row shows the value in the game now)
 		std::string	live;			// preset editor: the value in the game now
 		std::string	def;
-		char		text[80] = {};	// edit buffer for string settings
+		std::string	cloud;			// Clouds page: the cloud preset this value comes from ("" = the setting itself)
+		bool				look = false;	// cloud holds the name of the Look that owns this value
+		char		text[512] = {};	// edit buffer for string settings (long enough for a comma list)
 	};
 
 	// One table = sections that share the same keys, shown as one column per section.
@@ -182,8 +184,34 @@ namespace {
 		return t;
 	}
 
-	// Writes a new value into the settings (preset editor: into the INI). LoadSettings runs once per frame afterwards (gNeedLoad).
+	bool gCloudPresetEdited = false;	// a table wrote into the active cloud preset: its value list reads the file again
+
+	// A cloud preset's keys override the settings, so the cell shows the preset's value while one does (and the setting again when it stops).
+	void SyncCloudPreset(Cell& c) {
+		if (gPreset || c.preset || !c.present || strncmp(c.node.Section, "Shaders.HorizonClouds.", 22)) return;
+		std::string value, name;
+		c.look = Data().CloudLookValue(c.node.Section, c.node.Key, value, name);
+		if (c.look || Data().CloudPresetValue(c.node.Section, c.node.Key, value, name)) {
+			if (c.node.Type == NodeType::Boolean) value = ParseBool(value) ? "1" : "0";
+			c.cloud = name;
+		}
+		else {
+			if (c.cloud.empty()) return;
+			c.cloud.clear();
+			MenuNode node;
+			if (!Data().FillNode(node, c.node.Section, c.node.Key)) return;
+			value = node.Value;
+		}
+		if (value == c.node.Value) return;
+		strncpy(c.node.Value, value.c_str(), sizeof(c.node.Value) - 1);
+		c.node.Value[sizeof(c.node.Value) - 1] = 0;
+		strncpy(c.text, c.node.Value, sizeof(c.text) - 1);
+	}
+
+	// Writes a new value into the settings (preset editor: into the INI; a value of the active cloud preset: into its file). LoadSettings
+	// runs once per frame afterwards (gNeedLoad).
 	void Commit(Cell& c, const std::string& value) {
+		if (c.look) return;	// set by the cloud look: pick Custom to change it
 		ConfigNode n = c.node;
 		strncpy(n.Value, value.c_str(), sizeof(n.Value) - 1);
 		n.Value[sizeof(n.Value) - 1] = 0;
@@ -192,6 +220,12 @@ namespace {
 			c.inPreset = true;
 			strcpy(c.node.Value, n.Value);
 			strncpy(c.text, n.Value, sizeof(c.text) - 1);
+			return;
+		}
+		if (!c.cloud.empty() && Data().SetCloudPresetValue(n.Section, n.Key, n.Value)) {
+			strcpy(c.node.Value, n.Value);
+			strncpy(c.text, n.Value, sizeof(c.text) - 1);
+			gCloudPresetEdited = true;
 			return;
 		}
 		bool live = false;	// a drag writes every tick: most numbers need no full reload
@@ -217,10 +251,17 @@ namespace {
 
 	// The features we added are forced off by Compat.OriginalBehaviour: their switches show that instead of looking on.
 	bool IsStockForced(const std::string& name) {
-		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither", "Aurora", "FantasySky", "SunGlare", "MeshBlend" };
+		static const char* const names[] = { "AmbientLight", "VolumetricLight", "HeatHaze", "VolumetricClouds", "HorizonClouds", "Sandstorm", "SnowLens", "Lightning", "BloodStains", "HandBlood", "ActorWetness", "Skin", "GrassLighting", "TAA", "SkyDither", "Aurora", "FantasySky", "SunGlare", "MeshBlend" };
 		if (!gStockNow) return false;
 		for (const char* n : names) if (name == n) return true;
 		return false;
+	}
+
+	// What the sidebar and the page title call an effect (the toml names stay, so presets keep working).
+	std::string DisplayName(const std::string& name) {
+		if (name == "HorizonClouds") return "Clouds";
+		if (name == "VolumetricClouds") return "Clouds (classic)";
+		return name;
 	}
 
 	void RefreshShaderCache() {
@@ -332,6 +373,50 @@ namespace {
 		m.tables = std::move(split);
 	}
 
+	// Clouds page: Main split into the groups General, Shape, Lighting, High layers, Weather & variants, Performance; the four weather
+	// classes sit side by side in one table; Extras (shadows, water reflection, lightning glow) come from the classic clouds' section,
+	// which they share.
+	void SplitCloudsTable(Model& m) {
+		struct Group { const char* title; std::vector<const char*> keys; };
+		static const Group groups[] = {
+			{ "General", { "Look", "Density", "Brightness", "WindSpeed", "Evolution", "HoldUntilLoad", "ChangeMinutes", "GameTime" } },
+			{ "Shape", { "CloudBase", "CloudTop", "ShapeSize", "SharpBias", "DetailSize", "Erosion", "EdgeSharpness", "EdgeDefinition", "StrayClouds", "CurlSize", "CurlStrength", "TopSkew", "AnvilBias", "CoverageChannel" } },
+			{ "Lighting", { "SunStrength", "AmbientStrength", "AmbientTint", "GroundBounce", "ShadowFloor", "TintStrength", "TintR", "TintG", "TintB", "ShadeTintR", "ShadeTintG", "ShadeTintB", "Absorption", "RainAbsorption", "ForwardScattering", "BackScatter", "ScatterOctaves", "OctaveAttenuation", "OctavePhase", "Powder", "ConeRadius", "HazeDistance" } },
+			{ "High layers", { "Layers", "MidCoverage", "MidDensity", "MidBase", "MidTop", "AltoStrength", "AltoCoverage", "AltoTexture", "AltoPatchSize", "AltoAltitude", "AltoSize", "AltoDrift", "CirrusStrength", "CirrusCoverage", "CirrusAltitude", "CirrusSize", "CirrusStretch", "CirrusDrift" } },
+			{ "Weather and variants (the class tables are below)", { "CloudPreset", "ForceClass", "ForceVariant", "WeatherMap", "WeatherSize", "RegionSize", "CoverageScale", "CoverageBias", "CoverageFloor", "Breaks", "BreakSize", "CoverageSwing", "SwingHours", "AirDrift", "TypeBias", "Precipitation" } },
+			{ "Performance", { "RenderScale", "StepsUp", "StepsHorizon", "MaxStep", "EmptyRun", "MaxDistance", "HorizonStart", "HistoryPad", "SkipHidden", "SkipClearSky", "LightWeatherReuse", "DeepLightSamples", "SkipFarDetail", "EarlyRayEnd" } },
+		};
+		if (m.tables.empty() || m.tables[0].cols.size() != 1) return;
+		const Table main = m.tables[0];
+		std::vector<bool> used(main.keys.size(), false);
+		if (!gPreset) for (size_t k = 0; k < main.keys.size(); k++) if (main.keys[k] == "Look") used[k] = true;	// its slider is at the top (DrawCloudsTools)
+		std::vector<Table> split;
+		auto start = [&](const char* title) { Table t; t.title = title; t.cols = main.cols; t.anyPreset = main.anyPreset; return t; };
+		for (const Group& g : groups) {
+			Table t = start(g.title);
+			for (const char* key : g.keys)
+				for (size_t k = 0; k < main.keys.size(); k++) if (!used[k] && main.keys[k] == key) { t.keys.push_back(main.keys[k]); t.rows.push_back(main.rows[k]); used[k] = true; }
+			if (!t.keys.empty()) split.push_back(std::move(t));
+		}
+		Table rest = start("Other");
+		for (size_t k = 0; k < main.keys.size(); k++) if (!used[k]) { rest.keys.push_back(main.keys[k]); rest.rows.push_back(main.rows[k]); }
+		if (!rest.keys.empty()) split.push_back(std::move(rest));
+		for (size_t i = 1; i < m.tables.size(); i++) {	// the class tables: Pleasant, Cloudy, Rain, Snow in one
+			if (m.tables[i].title.empty()) m.tables[i].title = "Weather classes: the look of each (Maps = the variants it picks from)";
+			split.push_back(std::move(m.tables[i]));
+		}
+		Table extras = start("Extras: cloud shadows, water reflection, lightning glow (shared with Clouds (classic))");
+		extras.cols = { "Main" };
+		for (const char* key : { "Shadows", "ShadowRange", "WaterReflections", "GlowCap" }) {
+			MenuNode node;
+			if (!Data().FillNode(node, "Shaders.VolumetricClouds.Main", key)) continue;
+			extras.keys.push_back(key);
+			extras.rows.push_back({ MakeCell(node) });
+		}
+		if (!extras.keys.empty()) { FillDefaults(extras); for (const auto& row : extras.rows) for (const Cell& c : row) extras.anyPreset = extras.anyPreset || c.preset; split.push_back(std::move(extras)); }
+		m.tables = std::move(split);
+	}
+
 	// The switches of features that have no section of their own, on the page of the effect they belong to.
 	void AddToggleTable(Model& m, const std::string& path) {
 		Table t;
@@ -367,6 +452,7 @@ namespace {
 		}
 		AddTables(gModel, secs);
 		if (path == "Shaders.Sandstorm") SplitSandstormTable(gModel);
+		if (path == "Shaders.HorizonClouds") SplitCloudsTable(gModel);
 		AddToggleTable(gModel, path);
 
 		if (IsShaderPath(path)) {
@@ -379,7 +465,7 @@ namespace {
 	void BuildPerformanceModel() {
 		gModel = Model();
 		gModel.path = kPerformance;
-		AddTables(gModel, { { "Switches", "Main.Main.Performance" }, { "Occlusion culling", "Main.Main.Occlusion" }, { "Profiler and benchmark", "Main.Main.Profiler" } });
+		AddTables(gModel, { { "Switches", "Main.Main.Performance" }, { "Occlusion culling", "Main.Main.Occlusion" }, { "Profiler and benchmark", "Main.Main.Profiler" }, { "Debug", "Main.Develop.Main" } });
 		gModelDirty = false;
 	}
 
@@ -541,6 +627,12 @@ namespace {
 		return changed;
 	}
 
+	// Settings that only do something through our DXVK build's compute extension: greyed out without it.
+	bool NeedsDxvkCompute(const char* key) {
+		return !strcmp(key, "HiZCompute") || !strcmp(key, "SsrCompute") || !strcmp(key, "ContactCompute")
+			|| !strcmp(key, "BloomCompute") || !strcmp(key, "BlurCompute") || !strcmp(key, "GICompute") || !strcmp(key, "OceanFFT");
+	}
+
 	void DrawCell(Cell& c, const std::string& id, bool readOnly, bool badgeSlot) {
 		ImGui::PushID(id.c_str());
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -557,7 +649,8 @@ namespace {
 			ImGui::SameLine();
 		}
 
-		const bool locked = readOnly || (gPreset && c.preset);	// presets cannot change what the Performance preset sets
+		const bool locked = readOnly || c.look || (gPreset && c.preset)	// presets cannot change what the Performance preset sets
+			|| (NeedsDxvkCompute(c.node.Key) && !Data().DxvkCompute());
 		const bool faded = gPreset && !c.inPreset;
 		if (faded) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
 		ImGui::BeginDisabled(locked);
@@ -605,7 +698,7 @@ namespace {
 		// same x in every row and nothing jumps when a row changes.
 		ImGui::SameLine();
 		ImGui::SetCursorPosX(x0 + availW - resetW);	// not SameLine(x): inside a table that adds the column offset twice
-		if (!readOnly && IsChanged(c)) {
+		if (!readOnly && c.cloud.empty() && IsChanged(c)) {	// no Reset on a preset's value: it would write the default into the preset file
 			if (MenuWidgets::Button("Reset", ImVec2(resetW, 0))) {
 				if (c.preset) {
 					// Back to the preset's own value: drop the user's override instead of storing the default.
@@ -638,6 +731,12 @@ namespace {
 
 	void DrawTable(Table& t, int tableIndex, bool readOnly) {
 		if (!t.title.empty()) ImGui::SeparatorText(t.title.c_str());
+		size_t fromCloud = 0;	// rows with a second label line
+		for (auto& row : t.rows) {
+			bool any = false;
+			for (Cell& c : row) { SyncCloudPreset(c); any = any || !c.cloud.empty(); }
+			fromCloud += any;
+		}
 
 		const float s = MenuBackend::Scale();
 		const ImGuiStyle& style = ImGui::GetStyle();
@@ -667,7 +766,8 @@ namespace {
 		ImVec2 outer(0.0f, 0.0f);
 		if (flags & ImGuiTableFlags_ScrollX) {
 			const float rowH = ImGui::GetFrameHeight() + style.CellPadding.y * 2.0f;
-			outer.y = (ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f) + rowH * (float)t.keys.size() + style.ScrollbarSize + 3.0f;
+			outer.y = (ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f) + rowH * (float)t.keys.size() + style.ScrollbarSize + 3.0f
+				+ ImGui::GetTextLineHeightWithSpacing() * (float)fromCloud;
 		}
 		if (!ImGui::BeginTable(tid.c_str(), 1 + ncol, flags, outer)) return;
 
@@ -708,6 +808,47 @@ namespace {
 				ImGui::SameLine();
 				MenuWidgets::Badge("restart", true);
 				Tip("Changing this needs a restart of the game.");
+			}
+			{	// which value comes from the cloud preset (and in which column)
+				std::string preset, cols;
+				bool byLook = false;
+				for (int c = 0; c < ncol; c++) if (!t.rows[k][c].cloud.empty()) { preset = t.rows[k][c].cloud; byLook = t.rows[k][c].look; cols += (cols.empty() ? "" : ", ") + t.cols[c]; }
+				if (byLook) {
+					const std::string note = "(set by the look " + preset + ")";
+					ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+					MenuWidgets::Ellipsized(note, ImGui::GetContentRegionAvail().x);
+					ImGui::PopStyleColor();
+					Tip(note + "\n\nThe Look slider at the top of this page sets this value and wins over presets and settings. Look = Custom hands it back.");
+				}
+				else if (!preset.empty()) {
+					const std::string note = "(from preset " + preset + (multi ? ": " + cols : std::string()) + ")";
+					ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+					const bool noteCut = MenuWidgets::Ellipsized(note, ImGui::GetContentRegionAvail().x);
+					ImGui::PopStyleColor();
+					Tip((noteCut ? note + "\n\n" : std::string()) + "The cloud preset " + preset + " sets this value and wins over the settings. A change here is written into " + preset + ".ini at once.");
+				}
+			}
+			for (const Cell& c : t.rows[k]) if (c.present && NeedsDxvkCompute(c.node.Key) && !Data().DxvkCompute()) {
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+				ImGui::TextWrapped("needs the NVGX DXVK build");
+				ImGui::PopStyleColor();
+				break;
+			}
+			// X1: what ran in the last moments (the switch says what was asked, this says what happened)
+			for (const Cell& c : t.rows[k]) if (c.present && NeedsDxvkCompute(c.node.Key) && Data().DxvkCompute()) {
+				const std::string path = Data().DxvkPath(c.node.Key);
+				const bool asked = atoi(c.node.Value) != 0;
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+				ImGui::TextWrapped("%s", path.empty() ? (asked ? "now: idle (nothing is using it right now)" : "now: off") : ("now: " + path).c_str());
+				ImGui::PopStyleColor();
+				break;
+			}
+			// what this setting did this session: it depends on the d3d9.dll that is running
+			for (const Cell& c : t.rows[k]) if (c.present && !strcmp(c.node.Key, "DisableTMSAAWithDXVK")) {
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+				ImGui::TextWrapped("%s", Data().DxvkStatus().c_str());
+				ImGui::PopStyleColor();
+				break;
 			}
 			ImGui::Unindent(dot);
 
@@ -830,6 +971,181 @@ namespace {
 		ImGui::Spacing();
 	}
 
+	Cell* FindCell(const char* section, const char* key) {
+		for (Table& t : gModel.tables)
+			for (size_t k = 0; k < t.keys.size(); k++)
+				if (t.keys[k] == key)
+					for (Cell& c : t.rows[k]) if (c.present && !strcmp(c.node.Section, section)) return &c;
+		return nullptr;
+	}
+
+	// Clouds page: cloud presets (named looks, one file each) and where they are used.
+	void DrawCloudPresets() {
+		MenuCloudPresetInfo ci;
+		Data().CloudPresets(ci);
+		ImGui::SeparatorText("Cloud presets");
+		Cell* cp = FindCell("Shaders.HorizonClouds.Main", "CloudPreset");
+		ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+		ImGui::Text("In use: %s  (from %s)", ci.active.empty() ? "none" : ci.active.c_str(), ci.source.c_str());
+		ImGui::PopStyleColor();
+		Tip("A cloud preset is a named look (heavy cumulus, overcast, storm...). A location or weather preset can name one with CloudPreset; keys that preset sets itself win over the cloud preset.");
+		if (cp) {
+			static std::string chosen;	// the name picked in the list (so Assign knows what to write)
+			if (chosen.empty()) chosen = ci.active.empty() ? "none" : ci.active;
+			ImGui::SetNextItemWidth(220.0f * MenuBackend::Scale());
+			if (ImGui::BeginCombo("Preview preset", chosen.c_str())) {
+				if (ImGui::Selectable("none", chosen == "none")) { chosen = "none"; Commit(*cp, "none"); }
+				for (const std::string& n : ci.names)
+					if (ImGui::Selectable(n.c_str(), n == chosen)) { chosen = n; Commit(*cp, n); }
+				ImGui::EndCombo();
+			}
+			Tip("Shows this preset now (it fades in over 8 seconds). Not saved until you press Save or Assign.");
+			ImGui::SameLine();
+			if (MenuWidgets::Button("Assign to this location")) { Commit(*cp, chosen); MenuUI::Save(); }
+			Tip("Writes CloudPreset = this preset into this location's most specific preset (the same place Save puts any other effect setting), and saves any other changes too. With no location preset here it goes to the settings file.");
+		}
+		// save the current look under a name
+		static char newName[64] = {};
+		static std::string message;
+		ImGui::SetNextItemWidth(220.0f * MenuBackend::Scale());
+		ImGui::InputTextWithHint("##newcp", "name for a new preset", newName, sizeof(newName));
+		ImGui::SameLine();
+		if (MenuWidgets::Button("Save current as") && newName[0]) {
+			std::vector<MenuCloudPresetRow> rows;
+			for (const MenuCloudPresetRow& r : ci.look) rows.push_back(r);
+			if (Data().SaveCloudPreset(newName, rows, message)) newName[0] = 0;
+		}
+		Tip("Writes the cloud values now in use (cover, heights, high layers, rain cover) to a new file in " + ci.folder + ". Pick it afterwards in the list.");
+		if (!message.empty()) { ImGui::SameLine(); ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted()); ImGui::TextUnformatted(message.c_str()); ImGui::PopStyleColor(); }
+		// edit the active preset's values: they save back to its own file
+		if (!ci.active.empty()) {
+			static std::string editing;
+			static std::vector<MenuCloudPresetRow> rows;
+			if (editing != ci.active || gCloudPresetEdited) { editing = ci.active; rows = ci.rows; gCloudPresetEdited = false; }
+			if (ImGui::TreeNode("##cpvalues", "Values in %s.ini  (Save preset writes %s%s.ini)", ci.active.c_str(), ci.folder.c_str(), ci.active.c_str())) {
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+				ImGui::TextUnformatted("These values belong to the cloud preset. The tables below mark them (from preset ...) and write them here too.");
+				ImGui::PopStyleColor();
+				for (size_t i = 0; i < rows.size(); i++) {
+					ImGui::PushID((int)i);
+					char buf[48];
+					strncpy(buf, rows[i].value.c_str(), sizeof(buf) - 1); buf[sizeof(buf) - 1] = 0;
+					ImGui::SetNextItemWidth(120.0f * MenuBackend::Scale());
+					if (ImGui::InputText("##v", buf, sizeof(buf), ImGuiInputTextFlags_CharsScientific)) rows[i].value = buf;
+					ImGui::SameLine();
+					ImGui::TextUnformatted((rows[i].section.substr(rows[i].section.rfind('.') + 1) + "  " + rows[i].key).c_str());
+					ImGui::PopID();
+				}
+				ImGui::SetNextItemWidth(220.0f * MenuBackend::Scale());
+				if (ImGui::BeginCombo("##addkey", "Add a value...")) {
+					for (const MenuCloudPresetRow& l : ci.look) {
+						bool have = false;
+						for (const MenuCloudPresetRow& r : rows) have = have || (!_stricmp(r.section.c_str(), l.section.c_str()) && !_stricmp(r.key.c_str(), l.key.c_str()));
+						if (!have && ImGui::Selectable((l.section.substr(l.section.rfind('.') + 1) + "  " + l.key).c_str())) rows.push_back(l);
+					}
+					ImGui::EndCombo();
+				}
+				ImGui::SameLine();
+				if (MenuWidgets::Button("Save preset")) { Data().SaveCloudPreset(ci.active, rows, message); editing.clear(); }
+				ImGui::TreePop();
+			}
+		}
+		ImGui::Spacing();
+	}
+
+	// Clouds page: the renderer, what the weather maps to right now, and the pickers that force a class, a variant or a map.
+	void DrawCloudsTools() {
+		MenuCloudsInfo info;
+		Data().CloudsInfo(info);
+		DrawCloudPresets();
+		static const char* const kClasses[] = { "Pleasant", "Cloudy", "Rain", "Snow", "Clearing" };
+		ImGui::SeparatorText("Renderer and weather");
+		const bool newOn = IsShaderEnabledCached("HorizonClouds"), classicOn = IsShaderEnabledCached("VolumetricClouds");
+		const char* now = newOn ? "Clouds" : classicOn ? "Clouds (classic)" : "(off)";
+		ImGui::SetNextItemWidth(200.0f * MenuBackend::Scale());
+		if (ImGui::BeginCombo("Renderer", now)) {
+			if (ImGui::Selectable("Clouds", newOn) && !newOn) SwitchShader("HorizonClouds");
+			if (ImGui::Selectable("Clouds (classic)", !newOn && classicOn)) { if (newOn) SwitchShader("HorizonClouds"); if (!IsShaderEnabledCached("VolumetricClouds")) SwitchShader("VolumetricClouds"); }
+			ImGui::EndCombo();
+		}
+		Tip("Clouds is the new weather-driven renderer; Clouds (classic) is the older one. Only one draws at a time.");
+		if (!info.available) return;
+		MenuNode lookNode;
+		if (Data().FillNode(lookNode, "Shaders.HorizonClouds.Main", "Look")) {
+			Cell lc = MakeCell(lookNode);
+			SyncCloudPreset(lc);	// a cloud preset can name the look
+			int look = (std::clamp)((int)floor(atof(lc.node.Value) + 0.5), 0, 2);
+			ImGui::SetNextItemWidth(200.0f * MenuBackend::Scale());
+			const std::string name = Data().CloudLookName(look);
+			if (ImGui::SliderInt("Look", &look, 0, 2, name.c_str())) Commit(lc, std::to_string(look));
+			ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+			ImGui::TextWrapped("%s", Data().CloudLookText(look).c_str());
+			ImGui::PopStyleColor();
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+		if (info.weather.empty()) ImGui::TextUnformatted("No exterior weather right now.");
+		else {
+			char clear[32] = "";
+			if (info.clearing > 0.0f) snprintf(clear, sizeof(clear), ", clearing %d%%", (int)floorf(info.clearing * 100.0f + 0.5f));
+			ImGui::Text("Weather %s: %s%s%s, map %s (variant %d of %d)", info.weather.c_str(), kClasses[(std::clamp)(info.cls, 0, 4)], info.forcedClass ? " (forced)" : "", clear, info.map.c_str(), info.variant + 1, (std::max)(info.poolSize, 1));
+		}
+		if (!info.hold.empty()) ImGui::TextWrapped("%s", info.hold.c_str());
+		ImGui::PopStyleColor();
+		Cell* fc = FindCell("Shaders.HorizonClouds.Main", "ForceClass");
+		Cell* fv = FindCell("Shaders.HorizonClouds.Main", "ForceVariant");
+		Cell* wm = FindCell("Shaders.HorizonClouds.Main", "WeatherMap");
+		Cell* at = FindCell("Shaders.HorizonClouds.Main", "AltoTexture");
+		for (Cell* c : { fc, fv, wm, at }) if (c) SyncCloudPreset(*c);
+		if (fc) {
+			std::string cur = fc->node.Value;
+			if (cur.empty() || cur[0] == '"') cur = "auto";
+			ImGui::SetNextItemWidth(200.0f * MenuBackend::Scale());
+			if (ImGui::BeginCombo("Force class", cur.c_str())) {
+				for (const char* n : { "auto", "pleasant", "cloudy", "rain", "snow", "clearing" })
+					if (ImGui::Selectable(n, cur == n)) Commit(*fc, n);
+				ImGui::EndCombo();
+			}
+			Tip(fc->node.Description);
+		}
+		if (fv) {
+			int v = (int)floor(atof(fv->node.Value) + 0.5);
+			ImGui::SameLine();
+			if (MenuWidgets::Button("<") && v > -1) Commit(*fv, std::to_string(v - 1));
+			ImGui::SameLine();
+			if (v < 0) ImGui::TextUnformatted("variant: auto"); else ImGui::Text("variant %d: %s", v + 1, info.map.c_str());
+			ImGui::SameLine();
+			if (MenuWidgets::Button(">") && v < 64) Commit(*fv, std::to_string(v + 1));
+			Tip(fv->node.Description);
+		}
+		if (wm) {
+			std::string cur = wm->node.Value;
+			if (cur.empty() || cur[0] == '"') cur = "auto";
+			ImGui::SetNextItemWidth(260.0f * MenuBackend::Scale());
+			if (ImGui::BeginCombo("Weather map", cur.c_str())) {
+				if (ImGui::Selectable("auto", cur == "auto")) Commit(*wm, "auto");
+				for (const std::string& n : info.maps) if (ImGui::Selectable(n.c_str(), n == cur)) Commit(*wm, n);
+				ImGui::EndCombo();
+			}
+			Tip(wm->node.Description);
+		}
+		if (at) {
+			const std::string cur = at->node.Value;
+			ImGui::SetNextItemWidth(260.0f * MenuBackend::Scale());
+			if (ImGui::BeginCombo("Alto texture", cur.c_str())) {
+				for (const std::string& n : info.altoMaps) if (ImGui::Selectable(n.c_str(), n == cur)) Commit(*at, n);
+				ImGui::EndCombo();
+			}
+			Tip(at->node.Description);
+			if (!at->cloud.empty()) {
+				ImGui::SameLine();
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Muted());
+				ImGui::Text("(from preset %s)", at->cloud.c_str());
+				ImGui::PopStyleColor();
+			}
+		}
+		ImGui::Spacing();
+	}
+
 	// one number setting shown as a list of names; label null = the tonemapper's per-column labels
 	void DrawNamedKey(const char* name, const char* const* kModes, int count, const char* title) {
 		for (Table& t : gModel.tables) {
@@ -877,9 +1193,10 @@ namespace {
 
 	// Sky effects: their style and colour set by name. The order is FantasyStyles (FantasySky.cpp) and AuroraSets (Aurora.cpp).
 	void DrawNamedChoices() {
-		static const char* const kStyles[] = { "Nebulae (your two colours)", "Galaxy core", "Violet void", "Ember storm", "Frozen light", "Radiation" };
+		static const char* const kStyles[] = { "Nebulae (your two colours)", "Galaxy core", "Violet void", "Ember storm", "Frozen light", "Radiation",
+			"Mojave Milky Way (real)", "Pillars", "Cosmic cliffs", "Emission nebula", "Neighbour galaxy", "Galactic heart" };
 		static const char* const kColors[] = { "Custom (your colours)", "Classic green", "Red storm", "Violet", "Ice blue", "Radioactive", "Shifting" };
-		if (gSelected == "Shaders.FantasySky") DrawNamedKey("Style", kStyles, 6, "Sky style");
+		if (gSelected == "Shaders.FantasySky") DrawNamedKey("Style", kStyles, 12, "Sky style");
 		if (gSelected == "Shaders.Aurora") DrawNamedKey("Colors", kColors, 7, "Colours");
 	}
 
@@ -896,7 +1213,7 @@ namespace {
 			if (MenuWidgets::Button(label.c_str())) { const std::string back = gWeatherReturn; Select(back); return; }
 			Tip("Back to the Weather page, to save these values to the weather's preset.");
 		}
-		DrawPageTitle(name.c_str());
+		DrawPageTitle(DisplayName(name).c_str());
 		if (NeedsRestart((gSelected + ".Status").c_str(), "Enabled")) {
 			ImGui::SameLine();
 			MenuWidgets::Badge("restart", true);
@@ -933,10 +1250,20 @@ namespace {
 			ImGui::PopTextWrapPos();
 			ImGui::PopStyleColor();
 		}
+		if (gSelected == "Shaders.VolumetricClouds") {
+			MenuCloudsInfo horizon;
+			Data().CloudsInfo(horizon);
+			if (horizon.on) {
+				ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Warning());
+				ImGui::TextWrapped("Off while Horizon Clouds is on: nothing here is drawn. The shadow and water reflection settings still apply to Horizon Clouds.");
+				ImGui::PopStyleColor();
+			}
+		}
 		if (gSelected == "Shaders.VolumetricClouds" && VolumetricCloudsSkyTexConflict())
 			ImGui::TextColored(MenuTheme::Warning(), "Another mod's SKYTEX shader wins (it has no TESR_CloudsHide), so the game's flat clouds are hidden by culling their layers. Remove that file in MO2 or put NVR above it.");
 		if (!gPreset) {	// these act on the game now, not on a file
 			if (gSelected == "Shaders.Lut") DrawLutTools();
+			if (gSelected == "Shaders.HorizonClouds") DrawCloudsTools();
 			if (gSelected == "Shaders.VolumetricClouds") DrawCloudLooks();
 			if (gSelected == "Shaders.Lightning") DrawLightningTools();
 		}
@@ -1903,7 +2230,7 @@ namespace {
 		ImGui::AlignTextToFramePadding();
 		const float textW = rowW - pad - 4.0f - (showSwitch ? switchW + ImGui::GetStyle().ItemSpacing.x : 0.0f);
 		if (used) ImGui::PushStyleColor(ImGuiCol_Text, MenuTheme::Accent());
-		const std::string label = used ? item.name + "  (" + std::to_string(used) + ")" : item.name;
+		const std::string label = used ? DisplayName(item.name) + "  (" + std::to_string(used) + ")" : DisplayName(item.name);
 		if (MenuWidgets::Ellipsized(label, textW)) Tip(label);
 		if (used) ImGui::PopStyleColor();
 
@@ -1935,7 +2262,7 @@ namespace {
 	void DrawSidebar() {
 		const ImGuiStyle& style = ImGui::GetStyle();
 		// The general pages stay in a footer so they never scroll away.
-		const float footerRows = gPreset ? 1.0f : 6.0f;
+		const float footerRows = gPreset ? 1.0f : 7.0f;
 		const float footerH = ImGui::GetFrameHeight() * footerRows + style.ItemSpacing.y * (footerRows + 1.0f) + 2.0f;
 		ImGui::BeginChild("##list", ImVec2(0, -footerH), ImGuiChildFlags_None);
 
@@ -1992,11 +2319,12 @@ namespace {
 			Tip("Every key of the INI as text, also ones no page shows: add or remove any key or section.");
 			return;
 		}
-		static const Item pinned[6] = {
+		static const Item pinned[7] = {
 			{ kPerformance, "Performance", false, false },
 			{ kLocations, "Locations", false, false },
 			{ kSun, "Sun", false, false },
 			{ kWeather, "Weather", false, false },
+			{ "Shaders.HorizonClouds", "Clouds", false, false },
 			{ kKeybinds, "Keybinds", false, false },
 			{ kStyle, "Style", false, false },
 		};

@@ -1,7 +1,7 @@
 float4 TESR_ReciprocalResolution;
 
 sampler2D TESR_DepthBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
-sampler2D TESR_NormalsBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
+sampler2D NVR_NormalsInput : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
 
 static const float dropTreshold = 0.82;
 static const float blurRadius = 0.6;
@@ -157,7 +157,7 @@ float4 ComputeNormals(VSOUT IN) :COLOR0
 float4 BlurNormals(VSOUT IN, uniform float2 OffsetMask) : COLOR0
 {
 	float WeightSum = 0.12f * saturate(1 - dropTreshold);
-	float3 normal = expand(tex2D(TESR_NormalsBuffer, IN.UVCoord).rgb);
+	float3 normal = expand(tex2D(NVR_NormalsInput, IN.UVCoord).rgb);
 	float3 finalNormal = normal * WeightSum;
 	float depth = readDepth(IN.UVCoord);
 	float depthBasedRadius = abs(log(depth/farZ)) * blurRadius;
@@ -165,7 +165,7 @@ float4 BlurNormals(VSOUT IN, uniform float2 OffsetMask) : COLOR0
 
 	for (int i = 0; i < KernelSize; i++) {
 		float2 uvOff = (BlurNormalsOffsets[i] * OffsetMask) * depthBasedRadius;
-		float3 newNormal = expand(tex2D(TESR_NormalsBuffer, IN.UVCoord + uvOff).rgb);
+		float3 newNormal = expand(tex2D(NVR_NormalsInput, IN.UVCoord + uvOff).rgb);
 		float depth2 = readDepth(IN.UVCoord + uvOff);
 		float useForBlur = abs(float(depth - depth2)) <= depthDrop;
 

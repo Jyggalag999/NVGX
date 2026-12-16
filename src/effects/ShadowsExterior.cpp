@@ -20,6 +20,13 @@ static struct FwdExcludeRegister { FwdExcludeRegister() {
 
 void ShadowsExteriorEffect::UpdateConstants() {
 
+	// Contact shadows under TAA: the noise moves every frame and TAA averages it, so the blur can be half as wide.
+	TAAEffect* taa = TheShaderManager->Effects.TAA;
+	const bool temporal = Constants.ContactData.x > 0.0f && taa && taa->Enabled && taa->Settings.Jitter && taa->ShouldRender();
+	Constants.ContactData2.z = temporal ? (float)(taa->FrameIndex() % 8) : 0.0f;
+	ContactTemporal = temporal;
+	Constants.ScreenSpaceData.y = Settings.ScreenSpace.BlurRadius * (temporal ? 0.5f : 1.0f);
+
 	Constants.ShadowFade.x = 0; // Fade 1.0 == no shadows
 	ForwardEnabled = false;
 	Constants.ForwardMark.x = 1.0f;
@@ -91,6 +98,10 @@ bool ShadowsExteriorEffect::UpdateSettingsFromQuality(int quality) {
 		Settings.ShadowMaps.CascadeLambda = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "CascadeLambda"), 0.0f, 1.0f);
 		Settings.ShadowMaps.LimitFrequency = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.ShadowMaps", "LimitFrequency");
 		Settings.ShadowMaps.SpreadLod = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.ShadowMaps", "SpreadLod");
+		Settings.ShadowMaps.LodOnDemand = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.ShadowMaps", "LodOnDemand");
+		Settings.ShadowMaps.LodRedrawMove = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "LodRedrawMove"), 0.01f, 0.5f);
+		Settings.ShadowMaps.LodRedrawSeconds = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "LodRedrawSeconds"), 1.0f, 120.0f);
+		Settings.ShadowMaps.LodMovingSeconds = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "LodMovingSeconds"), 0.1f, 10.0f);
 
 		Settings.ShadowMaps.CascadeResolution = (std::clamp(TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.ShadowMaps", "CascadeResolution"), 0, 2) + 2) * 512;
 
@@ -188,6 +199,10 @@ bool ShadowsExteriorEffect::UpdateSettingsFromQuality(int quality) {
 		Settings.ShadowMaps.CascadeLambda = 0.9f;
 		Settings.ShadowMaps.LimitFrequency = 1;
 		Settings.ShadowMaps.SpreadLod = 0;
+		Settings.ShadowMaps.LodOnDemand = 0;
+		Settings.ShadowMaps.LodRedrawMove = 0.05f;
+		Settings.ShadowMaps.LodRedrawSeconds = 10.0f;
+		Settings.ShadowMaps.LodMovingSeconds = 1.0f;
 		Settings.ShadowMaps.MSAA = 1;
 		Settings.ShadowMaps.Prefilter = 1;
 
@@ -267,6 +282,18 @@ void ShadowsExteriorEffect::UpdateSettings() {
 	Constants.ScreenSpaceData.z = TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ScreenSpace", "RenderDistance");
 	Constants.ScreenSpaceData.w = max(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ScreenSpace", "Intensity"), 0.0f);
 
+	// Contact shadows (Bend Studio's march) in place of the old screen-space march; the old one with OriginalBehaviour.
+	const char* sss = "Shaders.ShadowsExteriors.ScreenSpace";
+	const bool original = TheSettingManager->Original();
+	Settings.ScreenSpace.BlurRadius = Constants.ScreenSpaceData.y;
+	Constants.ContactData.x = !original && TheSettingManager->GetSettingI(sss, "ContactMode") != 0 ? 1.0f : 0.0f;
+	Constants.ContactData.y = (float)std::clamp(TheSettingManager->GetSettingI(sss, "Samples"), 4, 64);
+	Constants.ContactData.z = std::clamp(TheSettingManager->GetSettingF(sss, "RayLength"), 1.0f, 500.0f);
+	Constants.ContactData.w = std::clamp(TheSettingManager->GetSettingF(sss, "SurfaceThickness"), 0.001f, 0.1f);
+	Constants.ContactData2.x = (float)std::clamp(TheSettingManager->GetSettingI(sss, "HardSamples"), 0, 64);
+	Constants.ContactData2.y = (float)std::clamp(TheSettingManager->GetSettingI(sss, "FadeSamples"), 0, 64);
+	Constants.ContactData2.w = original ? 0.0f : (float)std::clamp(TheSettingManager->GetSettingI(sss, "DebugView"), 0, 2);
+
 	// Sun smoothing settings.
 	Settings.SunSmoothing.SmoothSun = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.SunSmoothing", "SmoothSun");
 	Settings.SunSmoothing.QuantizeSun = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.SunSmoothing", "QuantizeSun");
@@ -297,6 +324,11 @@ void ShadowsExteriorEffect::UpdateSettings() {
 	// Shadow maps specific configuration.
 	bool cascadeSettingsChanged = UpdateSettingsFromQuality(Settings.Exteriors.Quality);
 
+	// Thin casters (wires): read for every quality preset.
+	Settings.ShadowMaps.ThinCasterTexels = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "ThinCasterTexels"), 0.0f, 8.0f);
+	Settings.ShadowMaps.ThinCasterWidth = std::clamp(TheSettingManager->GetSettingF("Shaders.ShadowsExteriors.ShadowMaps", "ThinCasterWidth"), 0.0f, 3.0f);
+	Settings.ShadowMaps.ThinCasterDebug = std::clamp(TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.ShadowMaps", "ThinCasterDebug"), 0, 3);
+
 	// Ortho map.
 	bool orthoSettingsChanged = false;
 
@@ -311,7 +343,7 @@ void ShadowsExteriorEffect::UpdateSettings() {
 
 	ShadowMaps[MapOrtho].Forms.AlphaEnabled = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "AlphaEnabled");
 	ShadowMaps[MapOrtho].Forms.Activators = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "Activators");
-	ShadowMaps[MapOrtho].Forms.Actors = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "Actors");
+	ShadowMaps[MapOrtho].Forms.Actors = 0;	// never: a person in the height map is a roof over the ground around them (dry boxes in puddles)
 	ShadowMaps[MapOrtho].Forms.Apparatus = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "Apparatus");
 	ShadowMaps[MapOrtho].Forms.Books = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "Books");
 	ShadowMaps[MapOrtho].Forms.Containers = TheSettingManager->GetSettingI("Shaders.ShadowsExteriors.FormsOrtho", "Containers");
@@ -377,6 +409,8 @@ void ShadowsExteriorEffect::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_ShadowFormatData", &Constants.FormatData);
 	TheShaderManager->RegisterConstant("TESR_ShadowBlur", &Constants.ShadowBlur);
 	TheShaderManager->RegisterConstant("TESR_ShadowScreenSpaceData", &Constants.ScreenSpaceData);
+	TheShaderManager->RegisterConstant("TESR_ContactData", &Constants.ContactData);
+	TheShaderManager->RegisterConstant("TESR_ContactData2", &Constants.ContactData2);
 	TheShaderManager->RegisterConstant("TESR_OrthoData", &Constants.OrthoData);
 	TheShaderManager->RegisterConstant("TESR_ShadowFade", &Constants.ShadowFade);
 	TheShaderManager->RegisterConstant("TESR_ShadowForwardData", &Constants.ForwardData);

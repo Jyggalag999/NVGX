@@ -22,6 +22,20 @@ public:
 	static inline float LandDrop = 0.0f;
 	static inline std::unordered_set<NiGeometry*> LandSet;
 
+	// Thin casters (power-line wires): thinner than a texel they rasterize as dots. Passes with ThinOutline redraw them as
+	// wireframe (lines never break up), plus copies shifted ThinWidth texels along the light-space axes, so the shadow
+	// stays at least ~1-2 texels wide. ThinTexel is set only while a sun cascade is drawn (0 = off).
+	bool ThinOutline = false;
+	static inline float ThinTexel = 0.0f;	// world units per texel of the cascade being drawn
+	static inline float ThinTexels = 0.0f;	// thin = thinner than this many texels
+	static inline float ThinWidth = 0.0f;	// shift of the extra copies, in texels
+	static inline D3DXVECTOR3 ThinRight = { 1.0f, 0.0f, 0.0f };
+	static inline D3DXVECTOR3 ThinUp = { 0.0f, 1.0f, 0.0f };
+	static inline int ThinDebug = 0;		// ShadowMaps.ThinCasterDebug: 1 thin casters only, 2 no shifted copies, 3 no outline
+	static inline UInt32 ThinDraws = 0;		// thin casters outlined since last reset (profiler count)
+	static bool IsThinCaster(NiGeometry* Geo);
+	void DrawThinOutline(NiGeometry* Geo);
+
 	void DrawGeometryBuffer(NiGeometry* Geo, NiGeometryBufferData* GeoData);
 	void DrawSkinnedGeometryBuffer(NiGeometry* Geo, NiGeometryBufferData* GeoData, NiSkinPartition::Partition* Partition);
 	void RenderAccum();

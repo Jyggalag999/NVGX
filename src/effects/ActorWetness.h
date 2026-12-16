@@ -17,7 +17,7 @@ public:
 		float	DryTime = 120.0f;
 		float	Darkening = 0.0f;
 		bool	Droplets = true;
-		float	DropletSize = 0.02f;
+		float	DropletSize = 0.008f;
 	};
 	ActorWetnessSettingsStruct	Settings;
 

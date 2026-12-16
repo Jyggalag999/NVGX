@@ -39,7 +39,6 @@ namespace Occ {
 		bool grassCulling = true;        // grass groups (TallGrassTriStrips under the scene's Grass node) are tested and hidden too
 		float grassMargin = 32.0f;       // added around a grass group's box on every side (blades sway in the wind)
 		float treeMargin = 32.0f;        // added around a tree's bound (plus 20% of its radius) for its leaf cards
-		bool governor = false;           // per location: keep culling only where it lowers the frame time (Governor.h)
 		bool devTools = false;           // log blocks of numbers, timers, debug boxes and the compare key (decided at install)
 	};
 }

@@ -29,8 +29,8 @@ float4 TESR_WetWorldWet; // x: WetLook (0 = wet look off: flat ground only, as b
 float4 TESR_WetWorldTint; // rgb: puddle water tint colour
 float4 TESR_WetWorldLevel; // puddle water level (game units): x: PuddleDepth, y: reach of the "lowest ground nearby" search, z: patch noise size, w: highest rim above that ground
 float4 TESR_WetWorldSteps[16]; // footstep rings in puddles: xy world position, z feet height, w age (0 new - 1 gone)
-float4 TESR_WetWorldStepData; // x: rings in use (0 = none), y: how far a ring spreads, z: normal strength
-float4 TESR_WetWorldRay; // x: screen-space reflection ray length (game units, from Quality / ReflectionDistance), y: half a mask texel in uv
+float4 TESR_WetWorldStepData; // x: rings in use (0 = none), y: how far a ring spreads, z: normal strength, w: height the TAA jitter adds per unit of depth
+float4 TESR_WetWorldRay; // x: screen-space reflection ray length (game units, from Quality / ReflectionDistance), y: half a mask texel in uv, z: Hi-Z march iterations
 float4 TESR_WetWorldData; // x: current rain amount, y: max rain amount, z: puddle amount, w:puddle darkness/intensity
 float4 TESR_SunPosition;
 float4 TESR_SkyData;
@@ -56,6 +56,15 @@ sampler2D TESR_BloodStainMap : register(s10) = sampler_state { ADDRESSU = WRAP; 
 float4 TESR_BloodParams; // x: strength (0 = none), y: 1 / map range, z: 1 while it rains
 float4 TESR_BloodColor;  // rgb: blood colour
 static const float BloodRes = 1024.0f; // must equal BloodStainsEffect::MapRes
+
+// The shading shader (Wet) is at the ps_3_0 constant register limit: what follows is only read by the small passes before it.
+float4 NVR_HiZSource;				// Hi-Z build: xy source size, zw this level's size
+float4 NVR_HistoryU, NVR_HistoryV, NVR_HistoryW;	// dot with (view position, 1): last frame's uv times w, and w
+float NVR_HistoryFar;
+sampler2D NVR_HistoryDepth : register(s12) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+sampler2D NVR_HiZPrevious : register(s14) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+sampler2D NVR_SceneHistory : register(s15) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
+static const int HiZTop = 5;		// last mip of the pyramid (WetWorldEffect::HiZLevels - 1)
 
 
 //------------------------------------------------------
@@ -101,6 +110,105 @@ VSOUT FrameVS(VSIN IN)
 #include "Includes/PBR.hlsl"
 #define WATER_PLANE_MAP_REGISTER s11
 #include "Includes/WaterPlanes.hlsl"
+
+// after WaterPlanes: effect samplers bind by declaration order, and these must be s12 and s13
+// What a reflection ray hit looks like: a copy of the frame as it is now (no shadows or fog yet), or, with ReflectionLit,
+// last frame's finished picture moved to where things are now (technique 3). WetWorldEffect picks the texture.
+sampler2D TESR_ReflectionSource : register(s12) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
+sampler2D TESR_HiZBuffer : register(s13) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = POINT; };
+
+// Hi-Z march (after AMD FidelityFX SSSR's hierarchical raymarch, MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.;
+// rewritten for ps_3_0 and a linear min-depth pyramid). The ray runs in screen space, where 1/viewZ is linear. A cell
+// whose nearest depth lies behind the ray is skipped whole and the next one tried a level coarser; otherwise the march
+// steps a level finer, down to the full-res depth (level -1), where a surface within the thickness is a hit.
+// Returns x: distance along the ray of the hit (-1: none), y: the distance just before it.
+float2 TraceHiZ(float3 origin, float3 rayDir, float rayLen, int iterations, out float2 blockedUV)
+{
+	blockedUV = float2(-1, -1);
+	if (rayDir.z < 0) rayLen = min(rayLen, (nearZ * 2 - origin.z) / rayDir.z); // stop before the near plane
+	float3 end = origin + rayDir * rayLen;
+	float2 p0 = projectPosition(origin).xy, delta = projectPosition(end).xy - p0;
+	float k0 = 1.0 / origin.z, k1 = 1.0 / end.z;
+	float2 fullRes = 1.0 / TESR_ReciprocalResolution.xy;
+	float pixels = length(delta * fullRes);
+	delta = abs(delta) < 1e-6 ? float2(1e-6, 1e-6) : delta;
+	float2 toEdge = (step(0, delta) - p0) / delta; // where the ray leaves the screen
+	float tMax = min(1.0, min(toEdge.x, toEdge.y));
+	float nudge = 0.25 / max(pixels, 1.0);
+	float t = 2.0 / max(pixels, 1.0); // past the ray's own pixel
+	float tBefore = t;
+	float tHit = -1;
+	float level = 0;
+	bool marching = rayLen > 1 && origin.z > nearZ * 2 && pixels >= 2;
+	[loop] for (int i = 0; i < 96; i++) {
+		[branch] if (marching && i < iterations) {
+			if (t >= tMax) marching = false;
+			else {
+				float2 uv = p0 + delta * t;
+				float2 dim = level < 0 ? fullRes : floor(fullRes / exp2(level + 1));
+				float2 side = (floor(uv * dim) + step(0, delta)) / dim;
+				float2 cross = (side - p0) / delta;
+				float tExit = max(min(cross.x, cross.y), t) + nudge;
+				float zIn = 1.0 / lerp(k0, k1, t), zOut = 1.0 / lerp(k0, k1, min(tExit, tMax));
+				float nearest = level < 0 ? readDepthLod(uv) : tex2Dlod(TESR_HiZBuffer, float4(uv, 0, level)).r;
+				[branch] if (max(zIn, zOut) <= nearest) { // in front of everything in the cell
+					tBefore = t;
+					t = tExit;
+					level = min(level + 1, HiZTop);
+				}
+				else if (level >= 0) {
+					if (zIn < nearest && k1 < k0) { // going away: up to where the ray reaches the nearest depth
+						tBefore = t;
+						t = clamp((1.0 / nearest - k0) / (k1 - k0), t, tExit);
+					}
+					level -= 1;
+				}
+				else {
+					bool sky = nearest >= farZ * 0.9961;
+					if (!sky && min(zIn, zOut) < nearest + max(8.0, nearest * 0.05)) { tHit = t; marching = false; }
+					else {
+						if (sky) marching = false; // behind sky only: nothing to hit
+						if (blockedUV.x < 0) blockedUV = uv;
+						tBefore = t;
+						t = tExit;
+						level = 0;
+					}
+				}
+			}
+		}
+	}
+	// screen parameter to distance along the ray (perspective correct)
+	float exit = tHit + nudge * 4;
+	return tHit < 0 ? float2(-1, 0) : rayLen * k1 * float2(exit / lerp(k0, k1, exit), tBefore / lerp(k0, k1, tBefore));
+}
+
+// Hi-Z build: the nearest depth under each texel. vPos is the texel being written, so no half-pixel offsets come into it.
+// base 2 x 2, and a third row or column at the far edge of an odd size.
+float4 HiZFirst(float2 vPos : VPOS) : COLOR0
+{
+	float2 base = floor(vPos) * 2;
+	float2 last = NVR_HiZSource.xy - 1;
+	float nearest = 1e9;
+	[unroll] for (int y = 0; y < 3; y++) [unroll] for (int x = 0; x < 3; x++) {
+		float2 at = min(base + float2(x, y), last);
+		bool used = (x < 2 || base.x + 3 >= NVR_HiZSource.x) && (y < 2 || base.y + 3 >= NVR_HiZSource.y);
+		if (used) nearest = min(nearest, readDepthLod((at + 0.5) / NVR_HiZSource.xy));
+	}
+	return nearest;
+}
+
+float4 HiZDown(float2 vPos : VPOS) : COLOR0
+{
+	float2 base = floor(vPos) * 2;
+	float2 last = NVR_HiZSource.xy - 1;
+	float nearest = 1e9;
+	[unroll] for (int y = 0; y < 3; y++) [unroll] for (int x = 0; x < 3; x++) {
+		float2 at = min(base + float2(x, y), last);
+		bool used = (x < 2 || base.x + 3 >= NVR_HiZSource.x) && (y < 2 || base.y + 3 >= NVR_HiZSource.y);
+		if (used) nearest = min(nearest, tex2Dlod(NVR_HiZPrevious, float4((at + 0.5) / NVR_HiZSource.xy, 0, 0)).r);
+	}
+	return nearest;
+}
 
 
 float3 ComputeRipple(float2 UV, float CurrentTime, float Weight)
@@ -161,24 +269,23 @@ float4 ScreenCoordToTexCoord(float4 coord, float mult){
 
 
 // Puddle water levels, built in ortho map UV space (WetMask target, same size as the ortho map) when the ortho map was redrawn.
-// r: the brim level: how high water can stand here. A dip counts only if it is closed in every direction: along each of four
-//    lines the heights are closed (highest within HOLLOWREACH, then lowest of those), and the lowest of the four is taken. A
-//    pothole is closed all round; a street between two kerbs is open along its length, so it does not fill up like a bath.
-//    Anything more than HOLLOWRIM above the point (walls, poles) is no rim.
+// r: how high the water stands here, -NOGROUND where the ground drains. Filled like real water (technique 6): every place that is
+//    level with, or above, the ground around it drains; from there the lowest way out is followed texel by texel, so a hole has
+//    one level from side to side, its lowest rim. (The level used to be worked out for every texel on its own: half a hole was
+//    wet, the other half dry, and the water followed the bed.) Cars, poles and other things with lower ground on two opposite
+//    sides are taken out of the height map first.
 // g: the local ground level: the average height within about a quarter of PuddleReach, used for the flat puddles. (It was
 //    the lowest ground within the whole reach: one ditch or a gentle fall left every level street around it dry.)
-// b: the lowest ground nearby allowing for a CAPSLOPE slope (min of height + CAPSLOPE x distance): caps the brim, so raised
-//    places (planters) stay dry while a hollow higher up a sloped street still fills.
+// b: the lowest ground nearby allowing for a CAPSLOPE slope (min of height + CAPSLOPE x distance): ground higher above it than
+//    PuddleMaxRise drains, so raised places (planters) stay dry.
 // A pixel is under water when it lies below the level, so water is level, reaches the edges of the hole and follows its shape.
 // Heights are game units (up positive, arbitrary zero). The ortho view is slightly tilted, so the stored depth also changes
 // across the map: depth = a*u + b*v + c*height, with a, b, c taken from the ortho transform.
 static const float NOGROUND = 1e9;
 static const float CAPSLOPE = 0.1; // rise per unit of distance that counts as the lie of the ground, not as "raised"
-static const float HOLLOWSTEP = 40.0; // tap spacing of the brim search, game units
-static const float HOLLOWRIM = 48.0; // a rim is at most this far above the point looked at, game units
+static const float RIMABOVE = 48.0; // heights further than this above a point (walls) say nothing about the ground around it, game units
 static const float GROUNDSTEP = 24.0; // heights further than this from the point are not its ground (walls, roofs, pits)
 static const float SLOPETAP = 48.0; // distance of the slope test, game units
-#define HOLLOWTAPS 6 // taps each way: dips up to about 480 units across are found
 
 float OrthoHeight(float2 uv, float depthValue)
 {
@@ -200,36 +307,36 @@ float2 TexelCentre(float2 uv) { return uv + TESR_WetWorldRay.y; }
 float OrthoUnit() { return 0.5 * length(float2(TESR_ShadowCameraToLightTransformOrtho._11, TESR_ShadowCameraToLightTransformOrtho._21)); }
 float ReachSpacing() { return TESR_WetWorldLevel.y / 20 * OrthoUnit(); }
 
-// the closed height along one line through uv (step: one tap in uv)
-float ClosedAlong(float2 uv, float2 step)
+// The ground under a car, a pole or a crate: with lower ground on two opposite sides the thing itself is not the ground.
+float GroundUnder(float2 uv, float height)
 {
-	float h[4 * HOLLOWTAPS + 1];
-	[unroll] for (int i = 0; i <= 4 * HOLLOWTAPS; i++) {
-		float2 at = uv + step * (i - 2 * HOLLOWTAPS);
-		float d = tex2Dlod(TESR_OrthoMapBuffer, float4(at, 0, 0)).r;
-		h[i] = d < 0.9999 ? OrthoHeight(at, d) : -NOGROUND;
+	static const float2 dirs[4] = { float2(1, 0), float2(0, 1), float2(0.7071, 0.7071), float2(0.7071, -0.7071) };
+	static const float reach[3] = { 50, 90, 140 };
+	float ground = NOGROUND;
+	[unroll] for (int i = 0; i < 4; i++) {
+		float2 low = NOGROUND;
+		[unroll] for (int k = 0; k < 3; k++) {
+			float2 a = uv + dirs[i] * (reach[k] * OrthoUnit()), b = uv - dirs[i] * (reach[k] * OrthoUnit());
+			float da = tex2Dlod(TESR_OrthoMapBuffer, float4(a, 0, 0)).r, db = tex2Dlod(TESR_OrthoMapBuffer, float4(b, 0, 0)).r;
+			low.x = da < 0.9999 ? min(low.x, OrthoHeight(a, da)) : low.x;
+			low.y = db < 0.9999 ? min(low.y, OrthoHeight(b, db)) : low.y;
+		}
+		if (max(low.x, low.y) < height - 30 && abs(low.x - low.y) < GROUNDSTEP) ground = min(ground, max(low.x, low.y));
 	}
-	// walls, poles and cars are not the rim of a puddle: with them every pavement along a house front would count as closed
-	float limit = h[2 * HOLLOWTAPS] + HOLLOWRIM;
-	[unroll] for (int n = 0; n <= 4 * HOLLOWTAPS; n++) h[n] = h[n] <= limit ? h[n] : -NOGROUND;
-	float closed = NOGROUND;
-	[unroll] for (int t = 0; t <= 2 * HOLLOWTAPS; t++) {
-		float top = -NOGROUND;
-		[unroll] for (int k = 0; k <= 2 * HOLLOWTAPS; k++) top = max(top, h[t + k]);
-		closed = min(closed, top);
-	}
-	return closed;
+	return ground < NOGROUND * 0.5 ? ground : height;
 }
 
-// pass 0: from the ortho map, the local ground (g) and the slope-aware lowest (b) along x
+// pass 0: from the ortho map, the height (r) and, along x, the local ground (g), the slope-aware lowest (b) and the average of
+// everything around that is no wall (a)
 float4 LevelFirst(VSOUT IN) : COLOR0
 {
 	float spacing = ReachSpacing();
 	float2 centre = TexelCentre(IN.UVCoord);
 	float own = tex2Dlod(TESR_OrthoMapBuffer, float4(centre, 0, 0)).r;
-	float ownHeight = OrthoHeight(centre, own);
+	float ownHeight = GroundUnder(centre, OrthoHeight(centre, own));
 	float sum = 0, count = 0, base = NOGROUND;
-	[unroll] for (int j = -20; j <= 20; j++) {
+	float2 around = 0;
+	[loop] for (int j = -20; j <= 20; j++) { // unrolled it runs out of temporary registers
 		float2 uv = centre + float2(j * spacing, 0);
 		float d = tex2Dlod(TESR_OrthoMapBuffer, float4(uv, 0, 0)).r;
 		base = d < 0.9999 ? min(base, OrthoHeight(uv, d) + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20) : base;
@@ -239,28 +346,35 @@ float4 LevelFirst(VSOUT IN) : COLOR0
 		float ok = dc < 0.9999 && abs(h - ownHeight) < GROUNDSTEP;
 		sum += ok ? h : 0;
 		count += ok;
+		ok = dc < 0.9999 && h < ownHeight + RIMABOVE;
+		around += float2(ok ? h : 0, ok);
 	}
-	return float4(0, own < 0.9999 && count > 0 ? sum / count : NOGROUND, base, 1);
+	return own < 0.9999 && count > 0 ? float4(ownHeight, sum / count, base, around.x / max(around.y, 1)) : float4(-NOGROUND, NOGROUND, base, -NOGROUND);
 }
 
 // passes 1-3 (TESR_RenderedBuffer is bound to the previous pass by WetWorld.cpp). Pass 1 finishes g and b along y; passes 2
-// and 3 smooth g further and carry b over. last: also the brim level r, from the ortho map.
+// and 3 smooth g further and carry the rest over. last: a becomes the slope test (the pass before it keeps the average for FloodFirst).
 float4 LevelPass(VSOUT IN, uniform float2 axis, uniform bool smoothOnly, uniform bool last) : COLOR0
 {
 	float spacing = ReachSpacing();
 	float2 centre = TexelCentre(IN.UVCoord);
-	float2 own = tex2Dlod(TESR_RenderedBuffer, float4(centre, 0, 0)).gb;
+	float4 here = tex2Dlod(TESR_RenderedBuffer, float4(centre, 0, 0));
+	float2 own = here.gb;
 	float sum = 0, count = 0, base = NOGROUND;
-	[unroll] for (int j = -20; j <= 20; j++) {
-		float low = tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing * 0.25), 0, 0)).g;
+	float2 around = 0;
+	[loop] for (int j = -20; j <= 20; j++) { // as above
+		float4 at = tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing * 0.25), 0, 0));
+		float low = at.g;
 		float ok = abs(low - own.x) < GROUNDSTEP;
 		sum += ok ? low : 0;
 		count += ok;
+		ok = at.a > -NOGROUND * 0.5 && at.a < here.r + RIMABOVE;
+		around += float2(ok ? at.a : 0, ok);
 		if (!smoothOnly) base = min(base, tex2Dlod(TESR_RenderedBuffer, float4(centre + axis * (j * spacing), 0, 0)).b + CAPSLOPE * abs(j) * TESR_WetWorldLevel.y / 20);
 	}
 	float ground = own.x < NOGROUND * 0.5 && count > 0 ? sum / count : NOGROUND;
 	if (smoothOnly) base = own.y;
-	float brim = 0, sloped = 1;
+	float sloped = smoothOnly ? here.a : around.x / max(around.y, 1);
 	if (last) {
 		// the lie of the ground: from the local ground level around, the flatter side each way (a wall or ledge on one side
 		// is not a slope). Water does not stand on slopes.
@@ -270,28 +384,73 @@ float4 LevelPass(VSOUT IN, uniform float2 axis, uniform bool smoothOnly, uniform
 		float north = min(abs(tex2Dlod(TESR_RenderedBuffer, float4(centre + float2(0, tap), 0, 0)).g - own.x),
 			abs(tex2Dlod(TESR_RenderedBuffer, float4(centre - float2(0, tap), 0, 0)).g - own.x));
 		sloped = smoothstep(0.025, 0.07, length(float2(east, north)) / SLOPETAP);
-		float t = HOLLOWSTEP * OrthoUnit(), d = t * 0.7071;
-		brim = min(min(ClosedAlong(centre, float2(t, 0)), ClosedAlong(centre, float2(0, t))),
-			min(ClosedAlong(centre, float2(d, d)), ClosedAlong(centre, float2(d, -d))));
 	}
-	return float4(brim, ground, base, sloped);
+	return float4(here.r, ground, base, sloped);
 }
 
-// The brim level at uv: blended between the four mask texels around it, but none counts for more than BRIMSPREAD above the
-// lowest of them. A texel on a wall holds the wall's own (roof high) level, and a plain blend poured that onto the pavement
-// beside it.
-static const float BRIMSPREAD = 2.0;
+// The fill (WetWorldEffect::FloodMask), at half the mask's size; TESR_RenderedBuffer is the picture before, point sampled, and
+// TESR_WetWorldRay.y is half a texel of the fill here. x: ground height, y: water level.
+// First: ground that drains holds no water (level = ground), everything else starts without a limit.
+float4 FloodFirst(VSOUT IN) : COLOR0
+{
+	float2 centre = TexelCentre(IN.UVCoord);
+	float quarter = TESR_WetWorldRay.y * 0.5; // the four mask texels under this one
+	float4 here = 0;
+	float lowest = NOGROUND;
+	[unroll] for (int k = 0; k < 4; k++) {
+		float4 at = tex2Dlod(TESR_RenderedBuffer, float4(centre + quarter * float2(k % 2 * 2 - 1, k / 2 * 2 - 1), 0, 0));
+		here += at * 0.25;
+		lowest = min(lowest, at.r);
+	}
+	if (lowest < -NOGROUND * 0.5) return float4(-NOGROUND, -NOGROUND, 0, 1); // nothing in the map: an open drain
+	bool drains = here.r > here.a - 1.5 || here.r > here.b + TESR_WetWorldLevel.w || any(abs(centre - 0.5) > 0.498);
+	return float4(here.r, drains ? here.r : NOGROUND, 0, 1);
+}
+
+// One step: water runs off to whichever side lets it out lowest, never below the ground. Two texels each way: the further one
+// counts for at least the ground between.
+float4 FloodStep(VSOUT IN) : COLOR0
+{
+	float2 centre = TexelCentre(IN.UVCoord);
+	float texel = 2 * TESR_WetWorldRay.y;
+	float2 here = tex2Dlod(TESR_RenderedBuffer, float4(centre, 0, 0)).rg;
+	float level = here.g;
+	[unroll] for (int k = 0; k < 4; k++) {
+		float2 way = (k < 2 ? float2(texel, 0) : float2(0, texel)) * (k % 2 * 2 - 1);
+		float2 next = tex2Dlod(TESR_RenderedBuffer, float4(centre + way, 0, 0)).rg;
+		float beyond = tex2Dlod(TESR_RenderedBuffer, float4(centre + way * 2, 0, 0)).g;
+		level = min(level, min(next.g, max(next.r, beyond)));
+	}
+	return float4(here.r, max(here.r, level), 0, 1);
+}
+
+// The levels for the mask's red channel (drawn at the mask's size, red only): only where water stands, and one texel up the rim,
+// so the real ground (much finer than the map) decides where the waterline runs.
+float4 FloodLast(VSOUT IN) : COLOR0
+{
+	float2 centre = IN.UVCoord + TESR_WetWorldRay.y * 0.5;
+	float texel = 2 * TESR_WetWorldRay.y;
+	float own = -NOGROUND, beside = NOGROUND;
+	[unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {
+		float2 at = tex2Dlod(TESR_RenderedBuffer, float4(centre + float2(x, y) * texel, 0, 0)).rg;
+		bool wet = at.g > at.r + 0.5 && at.g < NOGROUND * 0.5;
+		if (wet && x == 0 && y == 0) own = at.g;
+		if (wet) beside = min(beside, at.g);
+	}
+	return own > -NOGROUND * 0.5 ? own : beside < NOGROUND * 0.5 ? beside : -NOGROUND;
+}
+
+// The water level at uv from the four mask texels around it: the lowest of those with water (one hole has one level), or
+// -NOGROUND without any.
 float BrimAt(float2 uv)
 {
 	float texel = 2 * TESR_WetWorldRay.y;
-	float2 at = uv / texel - 0.5, f = frac(at);
-	float2 corner = (floor(at) + 0.5) * texel;
+	float2 corner = (floor(uv / texel - 0.5) + 0.5) * texel;
 	float4 q = float4(tex2Dlod(TESR_WetMaskBuffer, float4(corner, 0, 0)).r, tex2Dlod(TESR_WetMaskBuffer, float4(corner + float2(texel, 0), 0, 0)).r,
 		tex2Dlod(TESR_WetMaskBuffer, float4(corner + float2(0, texel), 0, 0)).r, tex2Dlod(TESR_WetMaskBuffer, float4(corner + texel, 0, 0)).r);
-	float4 known = abs(q) < NOGROUND * 0.5 ? q : NOGROUND;
-	float low = min(min(known.x, known.y), min(known.z, known.w));
-	q = min(known, low + BRIMSPREAD);
-	return lerp(lerp(q.x, q.y, f.x), lerp(q.z, q.w, f.x), f.y);
+	q = q > -NOGROUND * 0.5 ? q : NOGROUND;
+	float low = min(min(q.x, q.y), min(q.z, q.w));
+	return low < NOGROUND * 0.5 ? low : -NOGROUND;
 }
 
 float PuddleHash(float2 p)
@@ -310,10 +469,12 @@ float PuddleNoise(float2 p)
 // blood in the water at a world position: the strongest of a few taps around it, so it spreads wider than on land
 float BloodInWater(float3 world)
 {
-	const float2 offs[9] = { float2(0, 0), float2(14, 0), float2(-14, 0), float2(0, 14), float2(0, -14), float2(20, 20), float2(-20, 20), float2(20, -20), float2(-20, -20) };
 	float found = 0.0f;
 	[loop] for (int i = 0; i < 9; i++) {
-		float2 texel = floor((world.xy + offs[i]) * TESR_BloodParams.y * BloodRes);
+		// the place itself, four taps 14 units out, four more on the diagonals 28 out (worked out: a table costs nine registers)
+		float2 at;
+		sincos(PI * 0.5 * i + (i < 5 ? 0 : PI * 0.25), at.y, at.x);
+		float2 texel = floor((world.xy + at * (i == 0 ? 0 : i < 5 ? 14 : 28)) * TESR_BloodParams.y * BloodRes);
 		float4 v = tex2Dlod(TESR_BloodStainMap, float4((texel + 0.5f) / BloodRes, 0.0f, 0.0f));
 		float2 k = floor((texel + 0.5f) / BloodRes);
 		float share = i == 0 ? 1.0f : i < 5 ? 0.7f : 0.45f;
@@ -323,7 +484,31 @@ float BloodInWater(float3 world)
 }
 
 
-float4 Wet( VSOUT IN ) : COLOR0
+// ReflectionLit: for every pixel, the point it shows now as last frame's finished picture had it. Off screen (or behind the
+// weapon) the frame as it is now stands in. viewPos is in the space of mul(camera_vector, TESR_ViewTransform), as in Wet.
+float4 LitSource(VSOUT IN) : COLOR0
+{
+	float2 uv = IN.UVCoord + TESR_ReciprocalResolution.xy * 0.5; // the half-res target's texel centre
+	float depth = readDepthLod(uv);
+	float3 viewPos = float3((uv.x * 2 - 1) / TESR_ProjectionTransform[0][0], (1 - uv.y * 2) / TESR_ProjectionTransform[1][1], 1) * depth;
+	float4 at = float4(viewPos, 1.0);
+	float w = dot(at, NVR_HistoryW);
+	float2 last = float2(dot(at, NVR_HistoryU), dot(at, NVR_HistoryV)) / max(w, 0.001);
+	float viewmodel = tex2Dlod(TESR_DepthBufferViewModel, float4(uv, 0, 0)).x;
+	bool hidden = (TESR_DepthConstants.z == 0 && viewmodel < 0.9) || (TESR_DepthConstants.z > 0 && viewmodel > 0.01);
+	if (!hidden && w > 0 && all(last > 0) && all(last < 1)) {
+		float previousDepth = tex2Dlod(NVR_HistoryDepth, float4(last, 0, 0)).x * NVR_HistoryFar;
+		if (abs(previousDepth - w) <= max(2.0, w * 0.01))
+			return tex2Dlod(NVR_SceneHistory, float4(last, 0, 0));
+	}
+	return tex2Dlod(TESR_RenderedBuffer, float4(uv, 0, 0));
+}
+
+
+// trace: how the reflected ray finds its hit. 0 = fixed steps here, 1 = marched through the depth pyramid here (Hi-Z),
+// 2 = already traced in compute (our DXVK build: core/Compute/Ssr*.comp). Three shaders, because the marches and the
+// debug views do not fit in one; the debug views are only in the fixed-step one.
+float4 Wet( VSOUT IN, uniform int trace ) : COLOR0
 {
 	float4 baseColor = tex2D(TESR_SourceBuffer, IN.UVCoord);
 
@@ -356,7 +541,9 @@ float4 Wet( VSOUT IN ) : COLOR0
 	float aboveGround = ortho_pos.z < ortho + thickness;
 
 	// Under a roof: something is well above this pixel. Generous, because one ortho texel covers a whole pothole or kerb.
-	float height = OrthoHeight(ortho_pos.xy, ortho_pos.z);
+	// The depth buffer is drawn with the TAA jitter and the matrices here are without it: every frame the ground came out a little
+	// higher or lower (half a unit at 1000 units away, more further out), and the waterline flickered.
+	float height = OrthoHeight(ortho_pos.xy, ortho_pos.z) + depth * TESR_WetWorldStepData.w;
 
 	// No puddles on water. Water planes are not in the height map: a surface that is in the map at the pixel's own height is
 	// solid ground; it is only water when the map's surface lies well below (the bed) or the map does not reach here.
@@ -366,45 +553,56 @@ float4 Wet( VSOUT IN ) : COLOR0
 	}
 	float openSky = max(aboveGround, 1 - smoothstep(40, 90, OrthoHeight(ortho_pos.xy, ortho) - height));
 
-	// Water depth here. Hollows: below the brim (rim of the hole, but never more than w above the lowest ground nearby, so a
-	// planter or a raised bed stays dry); the water rises with the puddle amount, deepest places first. Flat low ground: shallow
+	// Water depth here. Hollows: below the hole's water level; the water rises with the puddle amount, deepest places first. Flat low ground: shallow
 	// patches that appear in the second half of the fill and join into wider puddles.
 	float4 levels = tex2D(TESR_WetMaskBuffer, ortho_pos.xy);
 	levels.r = BrimAt(ortho_pos.xy);
+	// Where the eye's ray meets that surface there must be the same water. It keeps a hole's level off the far side of its rim: the
+	// face of a wall or kerb below a puddle shares the puddle's texels.
+	float2 toSurfaceXY = camera_vector.xy * (clamp(levels.r - height, 0, 100) / min(camera_vector.z, -4));
+	levels.r = min(levels.r, BrimAt(ortho_pos.xy + mul(toSurfaceXY, (float2x2)TESR_ShadowCameraToLightTransformOrtho) * float2(0.5, -0.5)));
 	float fill = saturate(TESR_WetWorldData.z);
+	float nz = dot(normal, up);
 	float noise = PuddleNoise(worldPos.xy / max(TESR_WetWorldLevel.z, 1.0)) * 0.7 + PuddleNoise(worldPos.xy / max(TESR_WetWorldLevel.z * 0.35, 1.0) + 17.3) * 0.3;
-	float brimDepth = min(levels.r, levels.b + TESR_WetWorldLevel.w) - 0.7 - height - (1 - fill) * TESR_WetWorldLevel.w;
-	float flatDepth = levels.g + TESR_WetWorldLevel.x * (noise * 3 - 1.7 - (1 - saturate(fill * 2 - 1)) * 2) - height - levels.a * 20 // a: too sloped (mask pass)
-		- (levels.g - height > 6) * 100; // a "ground level" well above the pixel is a roof or wall leaking into the average at its edge
+	float brimDepth = levels.r - 0.7 - height - (1 - fill) * TESR_WetWorldLevel.w;
+	float flatDepth = levels.g + TESR_WetWorldLevel.x * (noise * 3 - 1.7 - (1 - saturate(fill * 2 - 1)) * 2) - height - levels.a * 20; // a: too sloped (mask pass)
+	// Both of these thin the water out instead of lowering its level: the screen normal is noisy, and a level that follows it
+	// moved the waterline by whole units from frame to frame. A "ground level" well above the pixel is a roof or wall leaking into
+	// the average at its edge; shallow water does not lie on a slope (the skirt of a road slab): none from 20 degrees.
+	flatDepth *= saturate((6 - levels.g + height) * 0.5) * saturate(nz * 40 - 37.6);
 
 	// debug 6: red = too sloped for a flat puddle, green = at or below the local ground level, blue = depth of a closed hollow
-	if (TESR_WetWorldTint.w > 5.5)
+	if (trace == 0 && TESR_WetWorldTint.w > 5.5)
 		return float4(levels.a, saturate(1 + (levels.g - height) / 4), saturate((levels.r - height) / 12), 1);
 	float waterDepth = max(brimDepth, flatDepth);
 	float inMap = all(abs(ortho_pos.xy - 0.5) < 0.49);
-	float valid = inMap * openSky * saturate(fill * 8) * all(abs(levels) < NOGROUND * 0.5) * (waterDepth < 100);
+	// Under a roof it stays dry, but water runs in under a car (there the ground level in the map is already the one below it).
+	float covered = saturate((OrthoHeight(ortho_pos.xy, ortho) - levels.g) * 0.1 - 3);
+	float valid = inMap * max(openSky, covered) * saturate(fill * 8) * all(abs(levels.gb) < NOGROUND * 0.5) * (waterDepth < 100);
 
 	// debug 5: puddle map: red = under water, green = under a roof, blue = water depth (white-ish = deep); olive = a hollow that
 	// stays dry (PuddleMaxRise cap, or not filled that far yet)
-	if (TESR_WetWorldTint.w > 4.5) {
+	if (trace == 0 && TESR_WetWorldTint.w > 4.5) {
 		float dryHollow = (levels.r - height > 3) * !(valid * (waterDepth > 0) > 0);
 		return float4(max(valid * (waterDepth > 0), dryHollow * 0.25), max(1 - openSky, dryHollow * 0.25), valid * saturate(waterDepth / 12), 1);
 	}
 
-	float edge = smoothstep(0.0, 1.0, waterDepth) * valid;
+	// the waterline gets softer with distance (by distance alone: the depth differences between pixels are themselves noisy)
+	float edge = smoothstep(0.0, clamp(depth * 0.001, 1.0, 6.0), waterDepth) * valid;
 	float puddlemask = saturate(waterDepth / 6) * valid; // the deeper part of the puddle
 	float waterMask = lerp(puddlemask, edge, TESR_WetWorldLook.x); // "is water" (PuddleWater 0 = only the deeper part goes flat)
 	float depthT = saturate(waterDepth / 14) * valid; // puddle depth 0 (rim) - 1 (deepest)
 	isFlat = max(isFlat, waterMask); // water lies level, whatever the ground under it does
+	// where the eye's ray enters the water: waves and rain rings lie on the surface, not on the bed (they bent over every slope of it)
+	float2 surfaceXY = worldPos.xy + camera_vector.xy * (clamp(waterDepth, 0, 100) * valid / min(camera_vector.z, -4));
 
 	// Wetness of this pixel: rain (or puddles still drying) x open to the sky (ortho map: roofed ground stays dry) x slope
 	// (flat full, vertical about 0.3, facing down none). Drives the darker, more saturated, shinier look of every wet surface.
-	float nz = dot(normal, up);
 	float slopeWet = smoothstep(-0.2, 0.15, nz) * lerp(0.3, 1.0, smoothstep(0.3, 0.95, nz));
 	float wetness = saturate(max(TESR_WetWorldData.x, TESR_WetWorldData.z)) * openSky * slopeWet * LODfade * wetLook;
 
 	// sample and combine rain ripples
-	float2 rippleUV = worldPos.xy / rippleScale;
+	float2 rippleUV = surfaceXY / rippleScale;
 	float4 Weights = float4(1, 0.75, 0.5, 0.25) * TESR_WetWorldData.x;
 	Weights = saturate(Weights * 4);
 	float3 Ripple1 = ComputeRipple(rippleUV + float2( 0.25f,0.0f), time1, Weights.x);
@@ -421,7 +619,7 @@ float4 Wet( VSOUT IN ) : COLOR0
 	combinedNormals = normalize(lerp(blue.xyz, combinedNormals, max(aboveGround, waterMask) * isFlat * LODfade));
 	// the game's calm water normal map, puddle sized and drifting with time, two layers so it does not tile visibly (inside the pool only)
 	{ // no [branch]: the texture lookups need gradients
-		float2 waveUV = worldPos.xy / max(TESR_WetWorldLook.z, 1.0);
+		float2 waveUV = surfaceXY / max(TESR_WetWorldLook.z, 1.0);
 		float t = TESR_GameTime.z;
 		float2 wave = expand(tex2D(TESR_WaterNormalSampler, waveUV + float2(0.012, 0.005) * t).xy) + expand(tex2D(TESR_WaterNormalSampler, waveUV * 1.7 - float2(0.008, 0.011) * t + 0.37).xy);
 		combinedNormals = normalize(float3(combinedNormals.xy + wave * 0.5 * TESR_WetWorldLook.w * TESR_WetWorldLook.x * waterMask * LODfade, combinedNormals.z)); // (waterMask is 0 outside puddles)
@@ -434,7 +632,7 @@ float4 Wet( VSOUT IN ) : COLOR0
 		int rings = (int)TESR_WetWorldStepData.x;
 		[loop] for (int s = 0; s < rings; s++) {
 			float4 ring = TESR_WetWorldSteps[s];
-			float2 away = worldPos.xy - ring.xy;
+			float2 away = surfaceXY - ring.xy;
 			float dist = length(away);
 			float x = (dist - 6 - ring.w * TESR_WetWorldStepData.y) / 12; // across the ring front: -1 .. 1
 			float amp = saturate(1 - abs(x)) * (1 - ring.w) * (1 - ring.w) * (abs(worldPos.z - ring.z) < 40);
@@ -446,7 +644,8 @@ float4 Wet( VSOUT IN ) : COLOR0
 	}
 
 	// refract image through ripple normals
-	float2 refractionUV = expand(projectPosition(combinedNormals)).xy * TESR_ReciprocalResolution.xy * (refractionScale);
+	// only under water: on merely damp ground the rain rings bent the picture too, and concrete looked melted
+	float2 refractionUV = expand(projectPosition(combinedNormals)).xy * TESR_ReciprocalResolution.xy * (refractionScale * waterMask);
 	float4 rippleColor = linearize(tex2D(TESR_SourceBuffer, refractionUV + IN.UVCoord)); 
 	// wet surfaces: pores fill with water, so the colour gets darker (bright dusty ground more than dark asphalt) and more saturated
 	{
@@ -550,10 +749,10 @@ float4 Wet( VSOUT IN ) : COLOR0
 				float3 viewPos = mul(float4(camera_vector * toSurface, 0.0), TESR_ViewTransform).xyz; // same transform as reflView, so both live in one space
 			float3 rayDir = normalize(reflView);
 
-			if (TESR_WetWorldTint.w > 2.5) rayDir = normalize(viewPos); // debug 3: march straight through the surface: must hit everywhere (checks the depth compare)
+			if (trace == 0 && TESR_WetWorldTint.w > 2.5) rayDir = normalize(viewPos); // debug 3: march straight through the surface: must hit everywhere (checks the depth compare)
 			float rayLen = min(TESR_WetWorldRay.x > 0 ? TESR_WetWorldRay.x : 15000.0, farZ * 0.5); // High = about 200 m: the street, buildings and the near hills
-			int steps = TESR_WetWorldTint.w > 3.5 ? 0 : (int)clamp(TESR_WetWorldCoeffs.w, 4, 32);
-			[branch] if (TESR_WetWorldTint.w > 3.5) { // debug 4: does viewPos project back onto its own pixel, and is viewPos.z the depth? black = yes
+			int steps = trace == 0 && TESR_WetWorldTint.w > 3.5 ? 0 : (int)clamp(TESR_WetWorldCoeffs.w, 4, 32);
+			[branch] if (trace == 0 && TESR_WetWorldTint.w > 3.5) { // debug 4: does viewPos project back onto its own pixel, and is viewPos.z the depth? black = yes
 				float2 puv = projectPosition(viewPos).xy;
 				skyReflection = float3(abs(puv - IN.UVCoord) * 30, abs(viewPos.z - depth) / depth * 30);
 			}
@@ -562,22 +761,37 @@ float4 Wet( VSOUT IN ) : COLOR0
 			float reason = 0; // debug: 1 ray start behind the near plane, 2 left the screen, 3 passed behind sky, 0 ran out of steps
 			// No break statements: the old D3DX9 compiler used for the effects gets loops with breaks wrong, so a flag stops the march.
 			bool marching = true;
-			[loop] for (int i = 1; i <= 32; i++) {
-				[branch] if (marching && i <= steps) {
-					float f = i / (float)steps;
-					float t = rayLen * f * f; // small steps near the surface, long ones far away
-					float3 sp = viewPos + rayDir * t;
-					float2 suv = projectPosition(sp).xy;
-					if (sp.z < nearZ) { reason = 1; marching = false; }
-					else if (suv.x < 0 || suv.x > 1 || suv.y < 0 || suv.y > 1) { reason = 2; marching = false; }
-					else {
-						float sceneZ = readDepthLod(suv);
-						float behind = sp.z - sceneZ;
-						if (behind > 0 && behind < max(8.0, sceneZ * 0.05) + (t - tPrev) * 0.5) { tHit = t; marching = false; }
-						else if (sceneZ >= farZ * 0.9961 && behind > 0) { reason = 3; marching = false; } // behind sky only: nothing to hit
+			if (trace == 2) {
+				// the compute result of this pixel's half-res texel (bound in place of the pyramid): distances along the
+				// flat water ray, taken along this pixel's rippled ray
+				float2 full = 1.0 / TESR_ReciprocalResolution.xy;
+				float2 at = (floor(floor(IN.UVCoord * full) * 0.5) + 0.5) / floor((full + 1.5) * 0.5);
+				float4 traced = tex2Dlod(TESR_HiZBuffer, float4(at, 0, 0));
+				tHit = traced.x; tPrev = traced.y;
+				if (traced.z > 0) blockedUV = projectPosition(viewPos + rayDir * traced.z).xy;
+			}
+			else if (trace == 1) {
+				float2 found = TraceHiZ(viewPos, rayDir, rayLen, (int)TESR_WetWorldRay.z, blockedUV);
+				tHit = found.x; tPrev = found.y;
+			}
+			else {
+				[loop] for (int i = 1; i <= 32; i++) {
+					[branch] if (marching && i <= steps) {
+						float f = i / (float)steps;
+						float t = rayLen * f * f; // small steps near the surface, long ones far away
+						float3 sp = viewPos + rayDir * t;
+						float2 suv = projectPosition(sp).xy;
+						if (sp.z < nearZ) { reason = 1; marching = false; }
+						else if (suv.x < 0 || suv.x > 1 || suv.y < 0 || suv.y > 1) { reason = 2; marching = false; }
 						else {
-							if (behind > 0 && blockedUV.x < 0) blockedUV = suv;
-							tPrev = t;
+							float sceneZ = readDepthLod(suv);
+							float behind = sp.z - sceneZ;
+							if (behind > 0 && behind < max(8.0, sceneZ * 0.05) + (t - tPrev) * 0.5) { tHit = t; marching = false; }
+							else if (sceneZ >= farZ * 0.9961 && behind > 0) { reason = 3; marching = false; } // behind sky only: nothing to hit
+							else {
+								if (behind > 0 && blockedUV.x < 0) blockedUV = suv;
+								tPrev = t;
+							}
 						}
 					}
 				}
@@ -588,7 +802,7 @@ float4 Wet( VSOUT IN ) : COLOR0
 				float2 bedge = saturate(min(blockedUV, 1 - blockedUV) * 10);
 				float viewmodelAtBlock = tex2Dlod(TESR_DepthBufferViewModel, float4(blockedUV, 0, 0)).x;
 				float blockedFade = bedge.x * bedge.y * !((TESR_DepthConstants.z == 0 && viewmodelAtBlock < 0.9) || (TESR_DepthConstants.z > 0 && viewmodelAtBlock > 0.01));
-				skyReflection = lerp(skyReflection, linearize(tex2Dlod(TESR_SourceBuffer, float4(blockedUV, 0, 0)).rgb), blockedFade);
+				skyReflection = lerp(skyReflection, linearize(tex2Dlod(TESR_ReflectionSource, float4(blockedUV, 0, 0)).rgb), blockedFade);
 			}
 			[branch] if (tHit > 0) {
 				// refine the hit between tPrev and tHit
@@ -610,11 +824,11 @@ float4 Wet( VSOUT IN ) : COLOR0
 				// a real hit ends ON the surface. A ray that only passed behind a nearer object (a pole, a kerb edge) is still far
 				// from it after refining: taking that colour drew blocky ghost images next to foreground things.
 				hitFade *= 1 - smoothstep(1.0, 2.0, abs((viewPos + rayDir * hi).z - hz) / (max(8.0, hz * 0.02) + (tHit - tPrev) * 0.125));
-				float3 hitColor = linearize(tex2Dlod(TESR_SourceBuffer, float4(huv, 0, 0)).rgb);
+				float3 hitColor = linearize(tex2Dlod(TESR_ReflectionSource, float4(huv, 0, 0)).rgb);
 				skyReflection = lerp(skyReflection, hitColor, hitFade);
-				if (TESR_WetWorldTint.w > 1.5) skyReflection = float3(1, 0, 1) * 0.5; // debug: ray hit
+				if (trace == 0 && TESR_WetWorldTint.w > 1.5) skyReflection = float3(1, 0, 1) * 0.5; // debug: ray hit
 			}
-			else if (TESR_WetWorldTint.w > 1.5 && TESR_WetWorldTint.w < 3.5) skyReflection = reason == 1 ? float3(0, 0, 1) : reason == 2 ? float3(1, 0, 0) : reason == 3 ? float3(1, 1, 0) : float3(0, 0.5, 0); // debug: miss (blue near plane, red off screen, yellow behind sky, green ran out of steps)
+			else if (trace == 0 && TESR_WetWorldTint.w > 1.5 && TESR_WetWorldTint.w < 3.5) skyReflection = reason == 1 ? float3(0, 0, 1) : reason == 2 ? float3(1, 0, 0) : reason == 3 ? float3(1, 1, 0) : float3(0, 0.5, 0); // debug: miss (blue near plane, red off screen, yellow behind sky, green ran out of steps)
 		}
 	}
 	float reflectStrength = TESR_WetWorldCoeffs.z > 0 ? TESR_WetWorldCoeffs.z : 1.0;
@@ -669,6 +883,78 @@ technique WetTechnique
 	pass
 	{
 		VertexShader = compile vs_3_0 FrameVS();
-		PixelShader = compile ps_3_0 Wet();
+		PixelShader = compile ps_3_0 Wet(0);
+	}
+}
+
+// technique 2: the Hi-Z pyramid (WetWorldEffect::BuildHiZ)
+technique HiZTechnique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 HiZFirst();
+	}
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 HiZDown();
+	}
+}
+
+// technique 3: the reflection source for ReflectionLit
+technique LitSourceTechnique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 LitSource();
+	}
+}
+
+// technique 4: the shading of technique 1 with the Hi-Z march (ReflectionTrace 1)
+technique WetHiZTechnique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Wet(1);
+	}
+}
+
+// technique 5: the shading of technique 1 with the ray already traced in compute (SsrCompute, our DXVK build)
+technique WetTracedTechnique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Wet(2);
+	}
+}
+
+// technique 6: the water levels of the hollows (WetWorldEffect::FloodMask, after technique 0)
+technique FloodTechnique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 FloodFirst();
+		MinFilter[0] = POINT;
+		MagFilter[0] = POINT;
+	}
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 FloodStep();
+		MinFilter[0] = POINT;
+		MagFilter[0] = POINT;
+	}
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 FloodLast();
+		ColorWriteEnable = RED;
+		MinFilter[0] = POINT;
+		MagFilter[0] = POINT;
 	}
 }

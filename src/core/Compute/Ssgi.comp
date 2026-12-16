@@ -1,0 +1,122 @@
+// AmbientLight's bounced light with a visibility bitmask (SSILVB, Therrien et al. 2023), half resolution. Each slice of the
+// hemisphere is 32 sectors; a surface blocks only the sectors between its front and its front pushed Thickness away from the
+// eye, so light also passes behind thin things. Only the bounce is made here: the occlusion (a) is copied from the pixel
+// shader's estimate. Projection, packing, slices and falloff follow AmbientLight.fx.hlsl: change them together.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	mat4 SceneReproject;	// view space -> clip space of the frame in Scene (D3DX memory order: M * v)
+	vec4 Projection;		// x P00, y P11, z Radius, w DrawDistance
+	vec4 Guard;				// x dim light floor (linear), y thickness in world units
+};
+layout(set = 0, binding = 1) uniform texture2D Prep;		// r view depth, g packed normal
+layout(set = 0, binding = 2) uniform texture2D Estimate;	// a occlusion
+layout(set = 0, binding = 3) uniform texture2D Scene;		// last frame's lit picture
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D Dest;
+
+const int SLICES = 2;	// 6 steps: 8 cost more and came no closer to a ray traced reference
+const int STEPS = 6;
+const float NearFade = 40.0;
+const float MaxScreenRadius = 0.08;
+const float PI = 3.14159265;
+
+vec3 PositionFromViewZ(vec2 uv, float z) {
+	return vec3((uv.x * 2.0 - 1.0) / Projection.x, (1.0 - uv.y * 2.0) / Projection.y, 1.0) * z;
+}
+vec3 Normal(float p) {
+	float high = floor(p / 4096.0);
+	vec2 e = vec2(high, p - high * 4096.0) / 4095.0 * 2.0 - 1.0;
+	vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+	float t = clamp(-n.z, 0.0, 1.0);
+	n.x += n.x >= 0.0 ? -t : t;
+	n.y += n.y >= 0.0 ? -t : t;
+	return normalize(n);
+}
+vec3 Linearize(vec3 c) {
+	return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+uint Below(int sector) { return sector >= 32 ? 0xffffffffu : (1u << sector) - 1u; }
+float Noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+void main() {
+	ivec2 size = imageSize(Dest);
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, size))) return;
+	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+	float occlusion = texelFetch(Estimate, pixel, 0).a;
+	vec2 center = texelFetch(Prep, pixel, 0).rg;
+	vec3 origin = PositionFromViewZ(uv, center.x);
+	float radius = Projection.z, draw = Projection.w;
+	float fade = smoothstep(NearFade, NearFade * 2.0, origin.z) * (1.0 - smoothstep(draw * 0.7, draw, origin.z));
+	if (!(fade > 0.0)) { imageStore(Dest, pixel, vec4(0.0, 0.0, 0.0, occlusion)); return; }
+
+	vec3 normal = Normal(center.y);
+	vec3 viewVec = normalize(-origin);
+	// the noise stays put between frames, like the pixel shader's
+	vec2 noise = vec2(Noise(vec2(pixel)), Noise(vec2(pixel.yx) + 17.0));
+	vec2 screenRadius = radius * Projection.xy / (2.0 * origin.z);
+	screenRadius *= min(1.0, MaxScreenRadius / screenRadius.x);
+	float falloffStart = 0.4 * radius;
+	vec4 clip = SceneReproject * vec4(origin, 1.0);
+	float cw = max(clip.w, 0.001);
+	vec2 sceneOffset = vec2(clip.x / cw * 0.5 + 0.5, 0.5 - clip.y / cw * 0.5) - uv;
+	ivec2 sceneSize = textureSize(Scene, 0);
+
+	vec3 bounce = vec3(0.0);
+	float weightSum = 0.0;
+	for (int slice = 0; slice < SLICES; slice++) {
+		float phi = (float(slice) + noise.x) * (PI / float(SLICES));
+		vec2 omega = vec2(cos(phi), -sin(phi));
+		vec3 direction = vec3(cos(phi), sin(phi), 0.0);
+		vec3 orthoDirection = direction - dot(direction, viewVec) * viewVec;
+		vec3 axis = normalize(cross(orthoDirection, viewVec));
+		vec3 projectedNormal = normal - axis * dot(normal, axis);
+		float projectedLength = length(projectedNormal) + 1e-5;
+		float signNormal = dot(orthoDirection, projectedNormal) >= 0.0 ? 1.0 : -1.0;
+		float n = signNormal * acos(clamp(dot(projectedNormal, viewVec) / projectedLength, 0.0, 1.0));
+		uint occluded = 0u;
+		vec3 light = vec3(0.0);
+		for (int k = 0; k < STEPS; k++) {
+			float s = (float(k) + fract(noise.y + float(k) * 0.618034)) / float(STEPS);
+			s *= s;
+			// at least 1.42 texels out: a tap that rounds back onto this pixel has only rounding noise for a direction, and
+			// lights and blocks the pixel in whole rows
+			vec2 offset = omega * screenRadius * max(s, 1.42 / (screenRadius.x * float(size.x)));
+			for (int side = 0; side < 2; side++) {
+				float direct = side == 0 ? 1.0 : -1.0;
+				vec2 sampleUV = uv + offset * direct;
+				if (any(lessThan(sampleUV, vec2(0.0))) || any(greaterThan(sampleUV, vec2(1.0)))) continue;
+				ivec2 texelPos = min(ivec2(sampleUV * vec2(size)), size - 1);
+				sampleUV = (vec2(texelPos) + 0.5) / vec2(size);
+				vec2 texel = texelFetch(Prep, texelPos, 0).rg;
+				vec3 delta = PositionFromViewZ(sampleUV, texel.x) - origin;
+				float dist = length(delta) + 1e-4;
+				float weight = clamp((radius - dist) / (radius - falloffStart), 0.0, 1.0);
+				if (!(weight > 0.0) || origin.z + delta.z < NearFade) continue;
+				vec3 dir = delta / dist;
+				// the back face: pushed along the eye's ray through the sample
+				vec3 back = normalize(delta + normalize(origin + delta) * Guard.y);
+				vec2 angles = direct * acos(clamp(vec2(dot(dir, viewVec), dot(back, viewVec)), -1.0, 1.0));
+				vec2 u = clamp((angles - n) / PI + 0.5, 0.0, 1.0);
+				int lo = int(min(u.x, u.y) * 32.0 + 0.5), hi = int(max(u.x, u.y) * 32.0 + 0.5);
+				uint sectors = Below(hi) & ~Below(lo);
+				uint fresh = sectors & ~occluded;
+				if (fresh == 0u) continue;
+				occluded |= sectors;
+				float facing = clamp(dot(Normal(texel.y), -dir) * 4.0, 0.0, 1.0);	// its lit side must face us
+				vec2 sceneUV = sampleUV + sceneOffset;
+				if (!(facing > 0.0) || any(lessThan(sceneUV, vec2(0.0))) || any(greaterThan(sceneUV, vec2(1.0)))) continue;
+				vec3 lit = min(Linearize(texelFetch(Scene, min(ivec2(sceneUV * vec2(sceneSize)), sceneSize - 1), 0).rgb), vec3(4.0));
+				// night guard: surfaces only dimly lit (moonlight, dark corners) give nothing back
+				lit *= smoothstep(Guard.x * 0.5, Guard.x * 1.5, dot(lit, vec3(0.2126, 0.7152, 0.0722)));
+				float angle = (float(lo + hi) / 64.0 - 0.5) * PI;	// of the new sectors' middle, from the projected normal
+				light += lit * (float(bitCount(fresh)) / 32.0 * max(cos(angle), 0.0) * facing * weight);
+			}
+		}
+		bounce += light * (projectedLength * PI * 0.5);		// all 32 sectors lit evenly by L give L
+		weightSum += projectedLength;
+	}
+	bounce *= fade / max(weightSum, 1e-4);
+	imageStore(Dest, pixel, vec4(bounce, occlusion));
+}

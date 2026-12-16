@@ -22,6 +22,7 @@ public:
 		float			GlowLightLevel;
 		bool			LinearLight;
 		bool			AntiFlicker;
+		bool			Compute;		// BloomCompute: the chain in compute on our DXVK build
 	};
 	BloomSettingsStruct Settings;
 
@@ -49,4 +50,9 @@ public:
 
 	void    RenderPass(IDirect3DDevice9* Device, UINT techniqueIndex, bool ClearRenderTarget);
 	void	RenderBloomBuffer(IDirect3DSurface9* RenderTarget);
+	bool	DispatchBloom(int passes);
+
+	IUnknown*	ComputeShader = nullptr;	// Compute/Bloom.comp
+	bool		storageTextures = false;	// the chain was created so compute can write it
+	bool		computeFailed = false;
 };

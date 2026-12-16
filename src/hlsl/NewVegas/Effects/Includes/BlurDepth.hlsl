@@ -5,6 +5,7 @@
 */
 
 // perform depth aware 12 taps blur along the direction of the offsetmask
+// Core/Compute/Blur.comp repeats DepthBlur: change both together.
 float4 DepthBlur(VSOUT IN, uniform sampler2D buffer, uniform float2 OffsetMask, uniform float blurRadius,uniform float depthDrop,uniform float endFade) : COLOR0
 {
 	float WeightSum = 0.114725602f;

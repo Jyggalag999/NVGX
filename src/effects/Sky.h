@@ -32,6 +32,9 @@ public:
 	PhysicalInputs lastPhysical = {};
 	bool lastPhysicalValid = false;
 	void	UpdatePhysical();
+	// The physical sky's light straight up and round the horizon (linear, tinted and scaled as SKY.pso draws it), for the
+	// clouds' ambient. top.w: the share of the physical sky now. False when it is not on screen (off, interior, night).
+	bool	PhysicalLight(D3DXVECTOR4& top, D3DXVECTOR4& horizon);
 	bool useSunDiskColor;
 	bool sunDiskForce = false;
 	D3DXVECTOR3 sunDiskForceColor = D3DXVECTOR3(1, 1, 1);	// 0-1

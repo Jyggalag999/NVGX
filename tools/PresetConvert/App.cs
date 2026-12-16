@@ -15,8 +15,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("NVGX Preset Converter")]
 [assembly: AssemblyProduct("NVGX Preset Converter")]
 [assembly: AssemblyDescription("Converts New Vegas Reloaded presets to NVGX")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyFileVersion("4.0.0.0")]
 
 namespace PresetConvert
 {

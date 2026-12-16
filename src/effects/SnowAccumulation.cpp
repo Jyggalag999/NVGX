@@ -4,6 +4,7 @@
 #include "SnowAccumulation.h"
 #include "../core/GpuProfiler.h"
 #include "../core/OurFeatures.h"
+#include "../core/DxvkExt.h"
 
 bool SnowAccumulationEffect::DepthActive() {
 	return Depth.Enabled && DepthSurface[0] && DepthSurface[1] && !TheSettingManager->Original();
@@ -276,6 +277,7 @@ void SnowAccumulationEffect::UpdateSettings(){
 	increaseRate = TheSettingManager->GetSettingF("Shaders.SnowAccumulation.Main", "Increase");
 	decreaseRate = TheSettingManager->GetSettingF("Shaders.SnowAccumulation.Main", "Decrease");
 
+	BlurSetting = !TheSettingManager->Original() && TheSettingManager->GetSettingI("Shaders.SnowAccumulation.Main", "BlurCompute") != 0;
 	Constants.Data.x = TheSettingManager->GetSettingF("Shaders.SnowAccumulation.Main", "BlurNormDropThreshhold");
 	Constants.Data.y = TheSettingManager->GetSettingF("Shaders.SnowAccumulation.Main", "BlurRadiusMultiplier");
 	Constants.Data.z = TheSettingManager->GetSettingF("Shaders.SnowAccumulation.Main", "SunPower");
@@ -382,8 +384,59 @@ void SnowAccumulationEffect::RegisterTextures() {
 	TheTextureManager->InitTexture("NVR_SnowPrint1", &PrintTexture[1], &PrintSurface[1], PrintRes, PrintRes, D3DFMT_G32R32F);
 	PrintReadTexture = PrintTexture[0];
 	TheTextureManager->RegisterTexture("TESR_SnowPrintMap", (IDirect3DBaseTexture9**)&PrintReadTexture);
+	TheTextureManager->RegisterTexture("TESR_SnowBlurred", (IDirect3DBaseTexture9**)&Blurred);
 	if (!PrintSurface[0] || !PrintSurface[1]) Logger::Log("[ERROR] SnowAccumulation: the footprint map (G32R32F %u x %u) could not be created; footprints stay off", PrintRes, PrintRes);
 	if (!DepthSurface[0] || !DepthSurface[1]) Logger::Log("[ERROR] SnowAccumulation: the snow depth map (A32B32G32R32F %u x %u) could not be created; depth stays off", DepthRes, DepthRes);
+}
+
+void SnowAccumulationEffect::ReleaseBlur() {
+	if (BlurTemp) { BlurTemp->Release(); BlurTemp = nullptr; }
+	if (Blurred) { Blurred->Release(); Blurred = nullptr; }
+	blurWidth = blurHeight = 0;
+}
+
+bool SnowAccumulationEffect::PrepareBlur() {
+	ComputeBlur = false;
+	INvgxDxvkExt* ext = DxvkExt::Get();
+	if (!BlurSetting || !ext || blurFailed || Constants.Data.y < 0.0f || Constants.Data.y > DxvkExt::MaxDepthBlurRadius ||
+		!Effect->GetTechnique(3)) {
+		if (BlurSetting && ext) DxvkExt::ReportPath("BlurCompute", "SnowAccumulation", blurFailed ? DxvkExt::Path::Failed : DxvkExt::Path::Pixel);
+		return false;
+	}
+
+	const UInt32 width = TheRenderManager->width, height = TheRenderManager->height;
+	if (!Blurred || blurWidth != width || blurHeight != height) {
+		ReleaseBlur();
+		if (!DxvkExt::CreateDepthBlur() ||
+			FAILED(ext->CreateStorageTexture(width, height, 1, D3DFMT_A16B16G16R16F, &BlurTemp)) ||
+			FAILED(ext->CreateStorageTexture(width, height, 1, D3DFMT_A16B16G16R16F, &Blurred))) {
+			Logger::Log("[ERROR] : SnowAccumulation could not set up the compute blur, using the pixel shader");
+			ReleaseBlur();
+			blurFailed = true;
+			return false;
+		}
+		blurWidth = width;
+		blurHeight = height;
+		Logger::Log("SnowAccumulation: blurred in compute, %u x %u", width, height);
+	}
+	ComputeBlur = true;
+	return true;
+}
+
+// Between technique 3's upscale and last pass: the upscaled mask is the last pass's result (TESR_RenderedBuffer, in the frame
+// chain and outside it), the last pass reads Blurred. The map update techniques have one pass, so they never get here.
+void SnowAccumulationEffect::BeforePass(IDirect3DDevice9* Device, UINT Pass) {
+	if (!ComputeBlur || Pass != 2) return;
+	GpuScope scope(Device, "SnowAccumulation.Blur");
+	// depth drop 3500 and end fade TESR_OrthoData.x as SnowAccumulation.fx passes them to DepthBlur
+	if (!DxvkExt::DepthBlur(TheTextureManager->RenderedTexture, TheShaderManager->Effects.CombineDepth->Textures.CombinedDepthTexture,
+		BlurTemp, Blurred, blurWidth, blurHeight, Constants.Data.y, 3500.0f,
+		TheShaderManager->Effects.ShadowsExteriors->Constants.OrthoData.x, TheRenderManager->CameraData.y)) {
+		Logger::Log("[ERROR] : SnowAccumulation compute blur failed, using the pixel shader");
+		blurFailed = true;
+		DxvkExt::ReportPath("BlurCompute", "SnowAccumulation", DxvkExt::Path::Failed);
+	}
+	else DxvkExt::ReportPath("BlurCompute", "SnowAccumulation", DxvkExt::Path::Compute);
 }
 
 bool SnowAccumulationEffect::ShouldRender() {
@@ -439,5 +492,5 @@ void SnowAccumulationEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9*
 		}
 #endif
 	}
-	EffectRecord::Render(Device, RenderTarget, RenderedSurface, 0, ClearRenderTarget, SourceBuffer);
+	EffectRecord::Render(Device, RenderTarget, RenderedSurface, PrepareBlur() ? 3 : 0, ClearRenderTarget, SourceBuffer);
 }

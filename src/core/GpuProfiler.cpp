@@ -1,4 +1,5 @@
 #include "GpuProfiler.h"
+#include "DxvkExt.h"
 #include <algorithm>
 #include <intrin.h>
 #include "Occlusion/Occlusion.h"
@@ -88,6 +89,7 @@ namespace {
 	bool		gBenchOrig = false;		// the user's own PerformancePreset value, put back when the benchmark stops
 	bool		gBenchState = false;	// preset state of the current window
 	LONGLONG	gBenchSettleUntil = 0;
+	std::string	gRenderer = "d3d9";	// "d3d9" or "dxvk <version> (compute ext)", filled once by FillHw
 	std::string	gHw;					// "gpu","resolution","renderer" CSV fields, filled once
 	std::string	gBenchSpot;				// cell/worldspace when the window started
 
@@ -301,6 +303,21 @@ namespace {
 				if (p.find("\\windows\\") == std::string::npos) rend = "wrapper (DXVK?)";
 			}
 		}
+		// renderer=d3d9|dxvk <version>: a d3d9.dll outside Windows\ is DXVK; its version is the "DXVK: <version>" line of FalloutNV_d3d9.log
+		gRenderer = "d3d9";
+		if (rend != "native D3D9") {
+			std::string ver = "?";
+			if (FILE* lf = fopen("FalloutNV_d3d9.log", "rb")) {
+				char line[512];
+				for (int i = 0; i < 40 && fgets(line, sizeof(line), lf); i++) {
+					const char* v = strstr(line, "DXVK: ");
+					if (v) { std::string t = v + 6; while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back(); ver = t; break; }
+				}
+				fclose(lf);
+			}
+			gRenderer = "dxvk " + ver + (DxvkExt::Get() ? " (compute ext)" : " (no compute ext)");
+			rend = gRenderer;
+		}
 		gHw = "\""+gpu+"\"" + "," + res + "," + "\""+rend+"\"";
 	}
 
@@ -427,6 +444,13 @@ namespace {
 		Logger::Log("[GPU]%s %.1f s, %.1f FPS (%.2f ms per frame). %u frames measured, %u skipped.",
 			gTag, aSeconds, fps, fps > 0.0 ? 1000.0 / fps : 0.0, gResolvedFrames, gDroppedFrames);
 		gCsvRows.clear();
+		{	// renderer, and which version of each compute effect ran in this window (cs = compute, ps = D3D9 pixel passes)
+			const std::string paths = DxvkExt::PathSummary();
+			Logger::Log("[GPU]   renderer=%s", gRenderer.c_str());
+			Logger::Log("[GPU]   paths: %s", paths.empty() ? "none reported (no compute effect drawing, or native D3D9)" : paths.c_str());
+			CsvAdd("summary", "renderer", -1, -1, -1, gRenderer.c_str());
+			CsvAdd("summary", "paths", -1, -1, -1, paths.c_str());
+		}
 		CsvAdd("summary", "fps", -1, -1, fps);
 		CsvAdd("summary", "frame_ms_avg", -1, fps > 0.0 ? 1000.0 / fps : 0.0);
 		CsvAdd("summary", "seconds", -1, -1, aSeconds);
@@ -836,9 +860,10 @@ namespace GpuProfiler {
 			cur.open = false;
 			cur.pending = true;
 		}
+		double frameRenderMs = 0.0;	// this frame's render span (world render start to here), for the [Stall] split
 		if (gRenderStart) {
 			const double ms = QpcMs(Now() - gRenderStart);
-			if (ms < kMaxFrameMs) { gRenderCpuMs += ms; gRenderFrames++; }
+			if (ms < kMaxFrameMs) { gRenderCpuMs += ms; gRenderFrames++; frameRenderMs = ms; }
 			gRenderStart = 0;
 		}
 		gCpuFrames++;
@@ -848,7 +873,35 @@ namespace GpuProfiler {
 			if (dt > 100.0) gHitch[2]++;
 			if (dt > 250.0) gHitch[3]++;
 			if (dt > gWorstAllMs) gWorstAllMs = dt;
-			if (dt < kMaxFrameMs && gFrameDt.size() < 20000) gFrameDt.push_back((float)dt); } gLastFrameEnd = t; }
+			if (dt < kMaxFrameMs && gFrameDt.size() < 20000) gFrameDt.push_back((float)dt);
+#ifdef NVR_DEV
+			{	// stall hunt (PERF_37_OPT_PLAN item 11): a frame more than twice the recent average and over 20 ms gets one line with the tick count, so the period of a regular stall can be read off the log
+				// Split of the frame: render = world render start to end of frame (NVGX passes, engine draws, present wait),
+				// nvgx = NVGX's top-level passes inside it, settings = the effects' settings re-read pass, game = the rest
+				// (engine update before the render: AI, scripts, Havok, other plugins). Averages beside each, to see which grows.
+				static double ema = 0.0, emaRender = 0.0, emaNvgx = 0.0, emaSet = 0.0; static int lines = 0;
+				static double prevNvgx = 0.0, prevSet = 0.0;
+				const double nvgxMs = gNvrCpuMs >= prevNvgx ? gNvrCpuMs - prevNvgx : gNvrCpuMs;	// ResetStats zeroes it each interval
+				prevNvgx = gNvrCpuMs;
+				const double setTotal = TheSettingManager ? TheSettingManager->UpdateMsTotal : 0.0;
+				const double setMs = setTotal >= prevSet ? setTotal - prevSet : 0.0;
+				prevSet = setTotal;
+				const double gameMs = (std::max)(0.0, dt - frameRenderMs);
+				if (ema > 0.0 && dt > 20.0 && dt > 2.0 * ema && dt < kMaxFrameMs && lines < 5000) {
+					lines++;
+					Logger::Log("[Stall] tick %u frame %.1f ms (recent average %.1f ms) | game %.1f (avg %.1f) render %.1f (avg %.1f) nvgx %.1f (avg %.1f) settings %.1f (avg %.2f)",
+						(unsigned)GetTickCount(), dt, ema, gameMs, ema - emaRender, frameRenderMs, emaRender, nvgxMs, emaNvgx, setMs, emaSet);
+				}
+				if (dt < 100.0) {
+					const bool first = ema <= 0.0;
+					ema = first ? dt : ema * 0.95 + dt * 0.05;
+					emaRender = first ? frameRenderMs : emaRender * 0.95 + frameRenderMs * 0.05;
+					emaNvgx = first ? nvgxMs : emaNvgx * 0.95 + nvgxMs * 0.05;
+					emaSet = first ? setMs : emaSet * 0.95 + setMs * 0.05;
+				}
+			}
+#endif
+		} gLastFrameEnd = t; }
 
 		gCurrent = (gCurrent + 1) % kFrames;
 		Frame& f = gFrames[gCurrent];

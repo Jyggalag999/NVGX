@@ -17,4 +17,11 @@ public:
 
 	void	UpdateConstants() {};
 	void	RegisterTextures();
+	void	RenderMeter(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
+
+private:
+	IDirect3DTexture9* nextTexture = nullptr;
+	IDirect3DSurface9* nextSurface = nullptr;
+	double lastSample = -1.0;
+	bool wasExterior = false;
 };

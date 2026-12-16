@@ -14,6 +14,7 @@ public:
 		float		ConeAngle;
 		float		Distance;
 		bool		renderShadows;
+		bool		projectedBeam;
 		NiPoint3	Offset;
 		bool		attachToWeapon;
 	};
@@ -30,6 +31,10 @@ public:
 	NiSpotLight* SpotLight;
 	bool	spotLightActive;
 	int		selectedPass;
+	D3DXVECTOR4 ProjectedParams = {}; // gain, diffuse floor, shadow texel size, 1 map valid + 2 outdoors
+	double shadowMapTime = -1.0;
+	int		CurrentTechnique();
+	bool	WantsProjectedShadow() const;
 
 	void	UpdateConstants();
 	void	RegisterConstants();

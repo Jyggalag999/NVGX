@@ -1,0 +1,712 @@
+From 6fcad4779203a6562bf2a884d720cbc3fbaa8ed2 Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Mon, 14 Dec 2026 07:24:27 -0500
+Subject: [PATCH 4/8] d3d9: NVGX compute extension (INvgxDxvkExt): compute
+ shaders, storage textures and buffers, dispatch and indirect dispatch (NVGX)
+
+---
+ src/d3d9/d3d9_common_texture.cpp |   6 +
+ src/d3d9/d3d9_device.cpp         |   7 +
+ src/d3d9/d3d9_device.h           |   3 +
+ src/d3d9/d3d9_nvgx_ext.cpp       | 454 +++++++++++++++++++++++++++++++
+ src/d3d9/d3d9_nvgx_ext.h         |  60 ++++
+ src/d3d9/meson.build             |   1 +
+ src/d3d9/nvgx_dxvk_ext.h         |  76 ++++++
+ 7 files changed, 607 insertions(+)
+ create mode 100644 src/d3d9/d3d9_nvgx_ext.cpp
+ create mode 100644 src/d3d9/d3d9_nvgx_ext.h
+ create mode 100644 src/d3d9/nvgx_dxvk_ext.h
+
+diff --git a/src/d3d9/d3d9_common_texture.cpp b/src/d3d9/d3d9_common_texture.cpp
+index bfaaa222..b2b32ed5 100644
+--- a/src/d3d9/d3d9_common_texture.cpp
++++ b/src/d3d9/d3d9_common_texture.cpp
+@@ -461,6 +461,12 @@ namespace dxvk {
+       imageInfo.shared = true;
+     }
+ 
++    // NVGX: storage textures made for compute need compute write access
++    if (m_desc.ImageUsage & VK_IMAGE_USAGE_STORAGE_BIT) {
++      imageInfo.stages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
++      imageInfo.access |= VK_ACCESS_SHADER_WRITE_BIT;
++    }
++
+     DecodeMultiSampleType(m_desc.MultiSample, m_desc.MultisampleQuality, &imageInfo.sampleCount);
+ 
+     // The image must be marked as mutable if it can be reinterpreted
+diff --git a/src/d3d9/d3d9_device.cpp b/src/d3d9/d3d9_device.cpp
+index 6873c8ec..c0e78817 100644
+--- a/src/d3d9/d3d9_device.cpp
++++ b/src/d3d9/d3d9_device.cpp
+@@ -59,6 +59,7 @@ namespace dxvk {
+     , m_submissionFence    ( new sync::Fence() )
+     , m_flushTracker       ( GetMaxFlushType() )
+     , m_d3d9Interop        ( this )
++    , m_nvgxExt            ( this )
+     , m_d3d9On12Args       ( pAdapter->Get9On12Args() )
+     , m_d3d9On12           ( this )
+     , m_legacyD3DBridge    ( this )
+@@ -200,6 +201,12 @@ namespace dxvk {
+       return S_OK;
+     }
+ 
++    // NVGX: our compute extension
++    if (std::memcmp(&riid, &IID_INvgxDxvkExt, sizeof(riid)) == 0) {
++      *ppvObject = ref(&m_nvgxExt);
++      return S_OK;
++    }
++
+     if (riid == __uuidof(IDirect3DDevice9On12)) {
+       if (m_d3d9On12Args.Enable9On12) {
+         *ppvObject = ref(&m_d3d9On12);
+diff --git a/src/d3d9/d3d9_device.h b/src/d3d9/d3d9_device.h
+index ce621835..a78c6efb 100644
+--- a/src/d3d9/d3d9_device.h
++++ b/src/d3d9/d3d9_device.h
+@@ -20,6 +20,7 @@
+ #include "d3d9_swvp_emu.h"
+ 
+ #include "d3d9_interop.h"
++#include "d3d9_nvgx_ext.h"
+ #include "d3d9_on_12.h"
+ 
+ #include <cstdint>
+@@ -227,6 +228,7 @@ namespace dxvk {
+     friend class D3D9UserDefinedAnnotation;
+     friend class DxvkLegacyD3DDeviceBridge;
+     friend D3D9VkInteropDevice;
++    friend class D3D9NvgxExt;
+ 
+     using CbvIndex = D3D9ShaderResourceMapping::CbvIndex;
+   public:
+@@ -1692,6 +1694,7 @@ namespace dxvk {
+     D3D9SpecData                    m_specData = {};
+ 
+     D3D9VkInteropDevice             m_d3d9Interop;
++    D3D9NvgxExt                     m_nvgxExt;
+     D3D9ON12_ARGS                   m_d3d9On12Args = { };
+     D3D9On12                        m_d3d9On12;
+ 
+diff --git a/src/d3d9/d3d9_nvgx_ext.cpp b/src/d3d9/d3d9_nvgx_ext.cpp
+new file mode 100644
+index 00000000..082904a0
+--- /dev/null
++++ b/src/d3d9/d3d9_nvgx_ext.cpp
+@@ -0,0 +1,454 @@
++// NVGX: compute for the NVGX plugin. Work is recorded into DXVK's own command
++// stream, so it is ordered with the D3D9 calls around it and DxvkContext does
++// the barriers and layout changes. Nothing here touches D3D9 state: D3D9 never
++// binds compute shaders, the slots used below are far above the ones it uses,
++// and parameters go through a uniform buffer, not push data.
++
++#include <array>
++#include <cstring>
++
++#include "d3d9_nvgx_ext.h"
++#include "d3d9_device.h"
++#include "d3d9_texture.h"
++
++#include "../dxvk/dxvk_shader_spirv.h"
++#include "../spirv/spirv_code_buffer.h"
++#include "../util/com/com_object.h"
++
++namespace dxvk {
++
++  namespace {
++
++    constexpr uint32_t NvgxResourceSlot = 960u;
++    constexpr uint32_t NvgxUniformSlot  = 120u;
++
++    struct NvgxShader : public ComObjectClamp<IUnknown> {
++      Rc<DxvkShader>  shader;
++      Rc<DxvkBuffer>  constants;
++      std::array<NvgxBindingType, NVGX_MAX_BINDINGS> types = { };
++      uint32_t        bindingCount = 0u;
++      uint32_t        constantSize = 0u;
++
++      HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) {
++        if (ppvObject == nullptr)
++          return E_POINTER;
++        *ppvObject = nullptr;
++        if (riid != __uuidof(IUnknown))
++          return E_NOINTERFACE;
++        *ppvObject = ref(this);
++        return S_OK;
++      }
++    };
++
++    struct NvgxBuffer : public ComObjectClamp<IUnknown> {
++      Rc<DxvkBuffer> buffer;
++
++      HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) {
++        if (ppvObject == nullptr)
++          return E_POINTER;
++        *ppvObject = nullptr;
++        if (riid != __uuidof(IUnknown))
++          return E_NOINTERFACE;
++        *ppvObject = ref(this);
++        return S_OK;
++      }
++    };
++
++    struct NvgxBound {
++      NvgxBindingType   type = NVGX_BIND_CONSTANTS;
++      Rc<DxvkImageView> view;
++      DxvkBufferSlice   buffer;
++    };
++
++  }
++
++
++  ULONG STDMETHODCALLTYPE D3D9NvgxExt::AddRef() {
++    return m_device->AddRef();
++  }
++
++
++  ULONG STDMETHODCALLTYPE D3D9NvgxExt::Release() {
++    return m_device->Release();
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::QueryInterface(REFIID riid, void** ppvObject) {
++    return m_device->QueryInterface(riid, ppvObject);
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::GetInfo(NvgxDxvkExtInfo* pInfo) {
++    if (pInfo == nullptr)
++      return D3DERR_INVALIDCALL;
++
++    const auto& props = m_device->GetDXVKDevice()->properties();
++
++    *pInfo = NvgxDxvkExtInfo();
++    pInfo->version         = NVGX_DXVK_EXT_VERSION;
++    pInfo->caps            = NVGX_DXVK_CAP_COMPUTE;
++    pInfo->subgroupSize    = props.vk11.subgroupSize;
++    pInfo->maxSharedMemory = props.core.properties.limits.maxComputeSharedMemorySize;
++    std::strncpy(pInfo->deviceName, props.core.properties.deviceName, sizeof(pInfo->deviceName) - 1u);
++    return D3D_OK;
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::CreateComputeShader(
++    const uint32_t* pSpirv, uint32_t SizeInBytes,
++    const NvgxBindingType* pBindings, uint32_t BindingCount,
++    uint32_t ConstantSize, IUnknown** ppShader) {
++    if (ppShader == nullptr)
++      return D3DERR_INVALIDCALL;
++    *ppShader = nullptr;
++
++    if (pSpirv == nullptr || SizeInBytes < 20u || (SizeInBytes & 3u) || pSpirv[0] != 0x07230203u
++     || BindingCount > NVGX_MAX_BINDINGS || (BindingCount && pBindings == nullptr)
++     || ConstantSize > NVGX_MAX_CONSTANTS)
++      return D3DERR_INVALIDCALL;
++
++    D3D9DeviceLock lock = m_device->LockDevice();
++
++    std::array<DxvkBindingInfo, NVGX_MAX_BINDINGS> infos = { };
++    uint32_t constantBindings = 0u;
++
++    for (uint32_t i = 0u; i < BindingCount; i++) {
++      auto& info = infos[i];
++      info.set = 0u;
++      info.binding = i;
++      info.resourceIndex = NvgxResourceSlot + i;
++      info.viewType = VK_IMAGE_VIEW_TYPE_2D;
++
++      switch (pBindings[i]) {
++        case NVGX_BIND_CONSTANTS:
++          info.resourceIndex = NvgxUniformSlot;
++          info.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
++          info.viewType = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
++          info.access = VK_ACCESS_UNIFORM_READ_BIT;
++          info.flags.set(DxvkDescriptorFlag::UniformBuffer);
++          constantBindings++;
++          break;
++
++        case NVGX_BIND_SAMPLED:
++          info.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
++          info.access = VK_ACCESS_SHADER_READ_BIT;
++          break;
++
++        case NVGX_BIND_STORAGE:
++          info.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
++          info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
++          break;
++
++        case NVGX_BIND_BUFFER:
++          // Buffers live next to the uniform buffers, one slot per binding
++          info.resourceIndex = NvgxUniformSlot - 1u - i;
++          info.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
++          info.viewType = VK_IMAGE_VIEW_TYPE_MAX_ENUM;
++          info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
++          info.flags.set(DxvkDescriptorFlag::UniformBuffer);
++          break;
++
++        default:
++          return D3DERR_INVALIDCALL;
++      }
++    }
++
++    if (constantBindings != (ConstantSize ? 1u : 0u))
++      return D3DERR_INVALIDCALL;
++
++    try {
++      Com<NvgxShader> result = new NvgxShader();
++      result->bindingCount = BindingCount;
++      result->constantSize = ConstantSize;
++
++      for (uint32_t i = 0u; i < BindingCount; i++)
++        result->types[i] = pBindings[i];
++
++      DxvkSpirvShaderCreateInfo createInfo;
++      createInfo.bindingCount = BindingCount;
++      createInfo.bindings = infos.data();
++      createInfo.debugName = "NVGX compute";
++
++      result->shader = new DxvkSpirvShader(createInfo,
++        SpirvCodeBuffer(SizeInBytes / 4u, pSpirv));
++
++      if (ConstantSize) {
++        DxvkBufferCreateInfo bufferInfo;
++        bufferInfo.size   = align(ConstantSize, 256u);
++        bufferInfo.usage  = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
++        bufferInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
++        bufferInfo.access = VK_ACCESS_UNIFORM_READ_BIT;
++        bufferInfo.debugName = "NVGX constants";
++
++        result->constants = m_device->GetDXVKDevice()->createBuffer(bufferInfo,
++          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++      }
++
++      // Compile the pipeline at load: an empty dispatch builds it
++      m_device->EmitCs([cShader = result->shader] (DxvkContext* ctx) {
++        ctx->bindShader<VK_SHADER_STAGE_COMPUTE_BIT>(Rc<DxvkShader>(cShader));
++        ctx->dispatch(0u, 0u, 0u);
++        ctx->bindShader<VK_SHADER_STAGE_COMPUTE_BIT>(nullptr);
++      });
++
++      *ppShader = result.ref();
++    } catch (const DxvkError& e) {
++      Logger::err(str::format("NVGX: CreateComputeShader: ", e.message()));
++      return D3DERR_INVALIDCALL;
++    }
++
++    return D3D_OK;
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::CreateStorageTexture(
++    UINT Width, UINT Height, UINT Levels, D3DFORMAT Format,
++    IDirect3DTexture9** ppTexture) {
++    if (ppTexture == nullptr)
++      return D3DERR_INVALIDCALL;
++    *ppTexture = nullptr;
++
++    D3D9VkExtImageDesc desc = { };
++    desc.Type        = D3DRTYPE_TEXTURE;
++    desc.Width       = Width;
++    desc.Height      = Height;
++    desc.Depth       = 1u;
++    desc.MipLevels   = Levels;
++    desc.Usage       = D3DUSAGE_RENDERTARGET;
++    desc.Format      = Format;
++    desc.Pool        = D3DPOOL_DEFAULT;
++    desc.MultiSample = D3DMULTISAMPLE_NONE;
++    desc.ImageUsage  = VK_IMAGE_USAGE_STORAGE_BIT;
++
++    IDirect3DResource9* resource = nullptr;
++    HRESULT hr = m_device->m_d3d9Interop.CreateImage(&desc, &resource);
++
++    if (SUCCEEDED(hr))
++      *ppTexture = static_cast<IDirect3DTexture9*>(resource);
++
++    return hr;
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::CreateBuffer(uint32_t SizeInBytes, IUnknown** ppBuffer) {
++    if (ppBuffer == nullptr)
++      return D3DERR_INVALIDCALL;
++    *ppBuffer = nullptr;
++
++    if (!SizeInBytes)
++      return D3DERR_INVALIDCALL;
++
++    D3D9DeviceLock lock = m_device->LockDevice();
++
++    DxvkBufferCreateInfo bufferInfo;
++    bufferInfo.size   = align(SizeInBytes, 256u);
++    bufferInfo.usage  = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
++                      | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
++    bufferInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
++                      | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
++    bufferInfo.access = VK_ACCESS_SHADER_READ_BIT
++                      | VK_ACCESS_SHADER_WRITE_BIT
++                      | VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
++    bufferInfo.debugName = "NVGX buffer";
++
++    try {
++      Com<NvgxBuffer> result = new NvgxBuffer();
++      result->buffer = m_device->GetDXVKDevice()->createBuffer(bufferInfo,
++        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++      *ppBuffer = result.ref();
++    } catch (const DxvkError& e) {
++      Logger::err(str::format("NVGX: CreateBuffer: ", e.message()));
++      return D3DERR_OUTOFVIDEOMEMORY;
++    }
++
++    return D3D_OK;
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::Dispatch(
++    IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++    const void* pConstants, uint32_t ConstantSize,
++    uint32_t GroupsX, uint32_t GroupsY, uint32_t GroupsZ) {
++    return Record(pShader, pResources, ResourceCount, pConstants, ConstantSize,
++      nullptr, 0u, GroupsX, GroupsY, GroupsZ);
++  }
++
++
++  HRESULT STDMETHODCALLTYPE D3D9NvgxExt::DispatchIndirect(
++    IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++    const void* pConstants, uint32_t ConstantSize,
++    IUnknown* pArgs, uint32_t Offset) {
++    if (pArgs == nullptr || (Offset & 3u))
++      return D3DERR_INVALIDCALL;
++
++    return Record(pShader, pResources, ResourceCount, pConstants, ConstantSize,
++      pArgs, Offset, 0u, 0u, 0u);
++  }
++
++
++  HRESULT D3D9NvgxExt::Record(
++    IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++    const void* pConstants, uint32_t ConstantSize,
++    IUnknown* pArgs, uint32_t Offset,
++    uint32_t GroupsX, uint32_t GroupsY, uint32_t GroupsZ) {
++    auto shader = static_cast<NvgxShader*>(pShader);
++
++    if (shader == nullptr || ResourceCount != shader->bindingCount
++     || (ResourceCount && pResources == nullptr)
++     || ConstantSize > shader->constantSize || (ConstantSize && pConstants == nullptr))
++      return D3DERR_INVALIDCALL;
++
++    D3D9DeviceLock lock = m_device->LockDevice();
++
++    std::array<NvgxBound, NVGX_MAX_BINDINGS> bound;
++
++    for (uint32_t i = 0u; i < ResourceCount; i++) {
++      const NvgxResource& res = pResources[i];
++      NvgxBound& out = bound[i];
++      out.type = shader->types[i];
++
++      if (out.type == NVGX_BIND_CONSTANTS)
++        continue;
++
++      if (out.type == NVGX_BIND_BUFFER) {
++        if (res.buffer == nullptr)
++          return D3DERR_INVALIDCALL;
++        out.buffer = DxvkBufferSlice(static_cast<NvgxBuffer*>(res.buffer)->buffer);
++        continue;
++      }
++
++      if (res.texture == nullptr)
++        return D3DERR_INVALIDCALL;
++
++      D3D9CommonTexture* texture = GetCommonTexture(static_cast<IDirect3DBaseTexture9*>(res.texture));
++
++      if (texture->IsManaged() && texture->NeedsAnyUpload()) {
++        m_device->UploadManagedTexture(texture);
++        m_device->MarkTextureUploaded(texture);
++      }
++
++      const Rc<DxvkImage>& image = texture->GetImage();
++
++      if (image == nullptr)
++        return D3DERR_INVALIDCALL;
++
++      const bool storage = out.type == NVGX_BIND_STORAGE;
++
++      if (storage && !(image->info().usage & VK_IMAGE_USAGE_STORAGE_BIT))
++        return D3DERR_INVALIDCALL;
++
++      if (!storage && res.mip == NVGX_ALL_MIPS) {
++        out.view = texture->GetSampleView(false);
++      } else {
++        if (res.mip >= image->info().mipLevels)
++          return D3DERR_INVALIDCALL;
++
++        Rc<DxvkImageView> sample = storage ? nullptr : texture->GetSampleView(false);
++
++        DxvkImageViewKey key;
++        if (sample != nullptr) {
++          key = sample->info();
++        } else {
++          key.viewType   = VK_IMAGE_VIEW_TYPE_2D;
++          key.format     = image->info().format;
++          key.aspects    = VK_IMAGE_ASPECT_COLOR_BIT;
++          key.layerIndex = 0u;
++          key.layerCount = 1u;
++        }
++        key.usage    = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT;
++        key.layout   = storage ? VK_IMAGE_LAYOUT_GENERAL : key.layout;
++        key.mipIndex = res.mip;
++        key.mipCount = 1u;
++        out.view = image->createView(key);
++      }
++
++      if (out.view == nullptr)
++        return D3DERR_INVALIDCALL;
++    }
++
++    DxvkBufferSlice args;
++
++    if (pArgs != nullptr)
++      args = DxvkBufferSlice(static_cast<NvgxBuffer*>(pArgs)->buffer);
++
++    // Fresh constant memory per dispatch, like D3D9's discarded constant buffers
++    Rc<DxvkResourceAllocation> constants;
++
++    if (shader->constantSize) {
++      constants = shader->constants->allocateStorage();
++      std::memset(constants->mapPtr(), 0, shader->constantSize);
++      std::memcpy(constants->mapPtr(), pConstants, ConstantSize);
++    }
++
++    m_device->EmitCs([
++      cShader    = shader->shader,
++      cBuffer    = shader->constants,
++      cStorage   = std::move(constants),
++      cBound     = std::move(bound),
++      cCount     = ResourceCount,
++      cArgs      = std::move(args),
++      cOffset    = Offset,
++      cX         = GroupsX,
++      cY         = GroupsY,
++      cZ         = GroupsZ
++    ] (DxvkContext* ctx) mutable {
++      ctx->bindShader<VK_SHADER_STAGE_COMPUTE_BIT>(Rc<DxvkShader>(cShader));
++
++      for (uint32_t i = 0u; i < cCount; i++) {
++        switch (cBound[i].type) {
++          case NVGX_BIND_CONSTANTS:
++            ctx->invalidateBuffer(cBuffer, std::move(cStorage));
++            ctx->bindUniformBuffer(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxUniformSlot, DxvkBufferSlice(cBuffer));
++            break;
++
++          case NVGX_BIND_BUFFER:
++            ctx->bindUniformBuffer(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxUniformSlot - 1u - i, DxvkBufferSlice(cBound[i].buffer));
++            break;
++
++          default:
++            ctx->bindResourceImageView(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxResourceSlot + i, Rc<DxvkImageView>(cBound[i].view));
++            break;
++        }
++      }
++
++      if (cArgs.defined()) {
++        ctx->bindDrawBuffers(DxvkBufferSlice(cArgs), DxvkBufferSlice());
++        ctx->dispatchIndirect(cOffset);
++        ctx->bindDrawBuffers(DxvkBufferSlice(), DxvkBufferSlice());
++      } else {
++        ctx->dispatch(cX, cY, cZ);
++      }
++
++      // Unbind so nothing keeps our resources alive or looks hazardous later
++      for (uint32_t i = 0u; i < cCount; i++) {
++        switch (cBound[i].type) {
++          case NVGX_BIND_CONSTANTS:
++            ctx->bindUniformBuffer(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxUniformSlot, DxvkBufferSlice());
++            break;
++
++          case NVGX_BIND_BUFFER:
++            ctx->bindUniformBuffer(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxUniformSlot - 1u - i, DxvkBufferSlice());
++            break;
++
++          default:
++            ctx->bindResourceImageView(VK_SHADER_STAGE_COMPUTE_BIT,
++              NvgxResourceSlot + i, nullptr);
++            break;
++        }
++      }
++
++      ctx->bindShader<VK_SHADER_STAGE_COMPUTE_BIT>(nullptr);
++    });
++
++    m_device->ConsiderFlush(GpuFlushType::ImplicitWeakHint);
++    return D3D_OK;
++  }
++
++}
+diff --git a/src/d3d9/d3d9_nvgx_ext.h b/src/d3d9/d3d9_nvgx_ext.h
+new file mode 100644
+index 00000000..a61d9fc5
+--- /dev/null
++++ b/src/d3d9/d3d9_nvgx_ext.h
+@@ -0,0 +1,60 @@
++#pragma once
++
++#include "nvgx_dxvk_ext.h"
++
++#include "../dxvk/dxvk_buffer.h"
++#include "../dxvk/dxvk_shader.h"
++
++namespace dxvk {
++
++  class D3D9DeviceEx;
++
++  class D3D9NvgxExt final : public INvgxDxvkExt {
++
++  public:
++
++    D3D9NvgxExt(D3D9DeviceEx* pDevice)
++    : m_device(pDevice) { }
++
++    ULONG STDMETHODCALLTYPE AddRef();
++
++    ULONG STDMETHODCALLTYPE Release();
++
++    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject);
++
++    HRESULT STDMETHODCALLTYPE GetInfo(NvgxDxvkExtInfo* pInfo);
++
++    HRESULT STDMETHODCALLTYPE CreateComputeShader(
++      const uint32_t* pSpirv, uint32_t SizeInBytes,
++      const NvgxBindingType* pBindings, uint32_t BindingCount,
++      uint32_t ConstantSize, IUnknown** ppShader);
++
++    HRESULT STDMETHODCALLTYPE CreateStorageTexture(
++      UINT Width, UINT Height, UINT Levels, D3DFORMAT Format,
++      IDirect3DTexture9** ppTexture);
++
++    HRESULT STDMETHODCALLTYPE CreateBuffer(uint32_t SizeInBytes, IUnknown** ppBuffer);
++
++    HRESULT STDMETHODCALLTYPE Dispatch(
++      IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++      const void* pConstants, uint32_t ConstantSize,
++      uint32_t GroupsX, uint32_t GroupsY, uint32_t GroupsZ);
++
++    HRESULT STDMETHODCALLTYPE DispatchIndirect(
++      IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++      const void* pConstants, uint32_t ConstantSize,
++      IUnknown* pArgs, uint32_t Offset);
++
++  private:
++
++    HRESULT Record(
++      IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++      const void* pConstants, uint32_t ConstantSize,
++      IUnknown* pArgs, uint32_t Offset,
++      uint32_t GroupsX, uint32_t GroupsY, uint32_t GroupsZ);
++
++    D3D9DeviceEx* m_device;
++
++  };
++
++}
+diff --git a/src/d3d9/meson.build b/src/d3d9/meson.build
+index 3215e6e1..a8866436 100644
+--- a/src/d3d9/meson.build
++++ b/src/d3d9/meson.build
+@@ -47,6 +47,7 @@ d3d9_src = [
+   'd3d9_annotation.cpp',
+   'd3d9_window.cpp',
+   'd3d9_interop.cpp',
++  'd3d9_nvgx_ext.cpp',
+   'd3d9_on_12.cpp',
+   'd3d9_bridge.cpp',
+   'd3d9_shader_analysis.cpp',
+diff --git a/src/d3d9/nvgx_dxvk_ext.h b/src/d3d9/nvgx_dxvk_ext.h
+new file mode 100644
+index 00000000..9eb40543
+--- /dev/null
++++ b/src/d3d9/nvgx_dxvk_ext.h
+@@ -0,0 +1,76 @@
++#pragma once
++
++// NVGX compute extension of our DXVK build. The same file is used by the DXVK
++// fork (src/d3d9) and by NVGX (Source Code/src/core): keep both copies equal.
++//
++// Get it with device->QueryInterface(__uuidof(INvgxDxvkExt), ...) or
++// IID_INvgxDxvkExt. Any other d3d9.dll returns E_NOINTERFACE.
++// Call everything from the thread that renders with the device.
++
++#include <d3d9.h>
++#include <stdint.h>
++
++#define NVGX_DXVK_EXT_VERSION 1u
++
++#define NVGX_DXVK_CAP_COMPUTE 1u
++
++// What sits at binding N of set 0. Binding numbers are the array index
++// given to CreateComputeShader.
++enum NvgxBindingType : uint32_t {
++  NVGX_BIND_CONSTANTS = 0, // uniform block, filled from Dispatch's constants
++  NVGX_BIND_SAMPLED   = 1, // sampled image read with texelFetch (no sampler)
++  NVGX_BIND_STORAGE   = 2, // storage image of a CreateStorageTexture texture
++  NVGX_BIND_BUFFER    = 3, // storage buffer made by CreateBuffer
++};
++
++#define NVGX_MAX_BINDINGS 8u
++#define NVGX_MAX_CONSTANTS 4096u
++#define NVGX_ALL_MIPS 0xffffffffu
++
++// One entry per binding. The CONSTANTS entry is ignored.
++struct NvgxResource {
++  IDirect3DTexture9* texture; // SAMPLED, STORAGE
++  IUnknown*          buffer;  // BUFFER
++  uint32_t           mip;     // SAMPLED: one level, or NVGX_ALL_MIPS. STORAGE: the level written
++};
++
++struct NvgxDxvkExtInfo {
++  uint32_t version;
++  uint32_t caps;
++  uint32_t subgroupSize;
++  uint32_t maxSharedMemory;
++  char     deviceName[256];
++};
++
++static const GUID IID_INvgxDxvkExt =
++  { 0x7c1f0a52, 0x6b0e, 0x4d8a, { 0x9a, 0x35, 0x41, 0x72, 0x5e, 0x0c, 0xd9, 0x83 } };
++
++struct INvgxDxvkExt : public IUnknown {
++  virtual HRESULT STDMETHODCALLTYPE GetInfo(NvgxDxvkExtInfo* pInfo) = 0;
++
++  // spirv: a compute shader with entry point "main". The pipeline is compiled now.
++  virtual HRESULT STDMETHODCALLTYPE CreateComputeShader(
++    const uint32_t* pSpirv, uint32_t SizeInBytes,
++    const NvgxBindingType* pBindings, uint32_t BindingCount,
++    uint32_t ConstantSize, IUnknown** ppShader) = 0;
++
++  // A default-pool render target texture that compute shaders can also write.
++  // Release it before a device reset, like any default-pool resource.
++  virtual HRESULT STDMETHODCALLTYPE CreateStorageTexture(
++    UINT Width, UINT Height, UINT Levels, D3DFORMAT Format,
++    IDirect3DTexture9** ppTexture) = 0;
++
++  // GPU storage buffer, usable as indirect dispatch arguments.
++  virtual HRESULT STDMETHODCALLTYPE CreateBuffer(uint32_t SizeInBytes, IUnknown** ppBuffer) = 0;
++
++  virtual HRESULT STDMETHODCALLTYPE Dispatch(
++    IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++    const void* pConstants, uint32_t ConstantSize,
++    uint32_t GroupsX, uint32_t GroupsY, uint32_t GroupsZ) = 0;
++
++  // pArgs: a CreateBuffer buffer holding VkDispatchIndirectCommand (3 uints) at Offset.
++  virtual HRESULT STDMETHODCALLTYPE DispatchIndirect(
++    IUnknown* pShader, const NvgxResource* pResources, uint32_t ResourceCount,
++    const void* pConstants, uint32_t ConstantSize,
++    IUnknown* pArgs, uint32_t Offset) = 0;
++};
+-- 
+2.54.0.windows.1
+

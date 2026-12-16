@@ -10,6 +10,8 @@ float4 NVR_ALFlags;				// y: no edge outline
 float4 NVR_ALTemporal;			// x history share (0 = off), y motion pixels, z frame counter
 float4 NVR_ALEdges;				// x normal smoothing taps, y horizon bias (radians), z world smoothing
 float4x4 NVR_ALReproject;
+float4 NVR_ALGI;				// x bounced light strength (0 = off, also while there is no last frame)
+float4x4 NVR_ALSceneReproject;	// this frame's view space -> the clip space of the frame in NVR_ALScene
 
 sampler2D TESR_DepthBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D TESR_SourceBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
@@ -19,6 +21,7 @@ sampler2D NVR_ALPrep : register(s5) = sampler_state { ADDRESSU = CLAMP; ADDRESSV
 sampler2D NVR_ALBuffer : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D NVR_ALHistory : register(s7) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 sampler2D NVR_ALOcclusionHistory : register(s11) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+sampler2D NVR_ALScene : register(s8) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 sampler2D NVR_ALViewModel : register(s15) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 
 static const float Radius = max(TESR_AmbientLightData.x, 1.0f);
@@ -123,6 +126,13 @@ float SliceArc(float horizonCos0, float horizonCos1, float n, float cosNormal, f
 	return (cosNormal + 2.0f * h0 * sinN - cos(2.0f * h0 - n)) * 0.25f + (cosNormal + 2.0f * h1 * sinN - cos(2.0f * h1 - n)) * 0.25f;
 }
 
+// the visible arc of one side of a slice (cosine weighted) with its horizon at horizonCos; side 0 is +omega
+float SideArc(float horizonCos, int side, float n, float cosNormal, float sinN) {
+	float angle = acos(clamp(horizonCos, -1.0f, 1.0f));
+	float h = n + clamp((side == 0 ? angle : -angle) - n, -1.5707963f, 1.5707963f);
+	return (cosNormal + 2.0f * h * sinN - cos(2.0f * h - n)) * 0.25f;
+}
+
 float4 Estimate(VSOUT IN) : COLOR0 {
 	float2 uv = IN.UVCoord;
 	float4 center = tex2Dlod(NVR_ALPrep, float4(uv, 0.0f, 0.0f));
@@ -141,6 +151,15 @@ float4 Estimate(VSOUT IN) : COLOR0 {
 
 	[branch] if (DebugView > 2.5f && DebugView < 3.5f) return float4(normal * 0.5f + 0.5f, 1.0f);
 	[branch] if (DebugView > 3.5f && DebugView < 4.5f) return float4(origin.z / 2000.0f, frac(origin.z / 100.0f), 0.0f, 1.0f);
+	// bounced light: the tap's colour comes from the last frame's picture; one screen offset (this pixel's) finds it there
+	float2 sceneOffset = 0.0f;
+	[branch] if (NVR_ALGI.x > 0.0f) {
+		float4 clip = mul(float4(origin, 1.0f), NVR_ALSceneReproject);
+		float w = max(clip.w, 0.001f);
+		sceneOffset = float2(clip.x / w * 0.5f + 0.5f, 0.5f - clip.y / w * 0.5f) - uv;
+	}
+	float3 bounce = 0.0f;
+
 	float visibility = 0.0f, weightSum = 0.0f;
 	[unroll] for (int slice = 0; slice < SLICES; slice++) {
 		float phi = (slice + noise.x) * (3.14159265f / SLICES);
@@ -155,10 +174,14 @@ float4 Estimate(VSOUT IN) : COLOR0 {
 		float n = signNormal * acos(cosNormal);
 		float lowCos0 = cos(n + 1.5707963f - NVR_ALEdges.y), lowCos1 = cos(n - 1.5707963f + NVR_ALEdges.y);
 		float horizonCos0 = lowCos0, horizonCos1 = lowCos1;
+		float sinN = sin(n);
+		float3 sliceBounce = 0.0f;
 		[unroll] for (int k = 0; k < STEPS; k++) {
 			float s = (k + frac(noise.y + k * 0.618034f)) / STEPS;
 			s *= s;
-			float2 offset = omega * screenRadius * max(s, 2.0f * NVR_ALLayout.z);
+			// at least 1.42 texels out: a tap that rounds back onto this pixel has only rounding noise for a direction, and
+			// shades (and lights) the pixel in stripes
+			float2 offset = omega * screenRadius * max(s, 1.42f * NVR_ALLayout.z / screenRadius.x);
 			[unroll] for (int side = 0; side < 2; side++) {
 				float2 sampleUV = uv + (side == 0 ? offset : -offset);
 				float onScreen = step(0.0f, sampleUV.x) * step(sampleUV.x, 1.0f) * step(0.0f, sampleUV.y) * step(sampleUV.y, 1.0f);
@@ -170,16 +193,26 @@ float4 Estimate(VSOUT IN) : COLOR0 {
 				float weight = saturate((Radius - dist) / (Radius - falloffStart)) * onScreen * step(NearFade, origin.z + delta.z);
 				float lowCos = side == 0 ? lowCos0 : lowCos1;
 				float sampleCos = lerp(lowCos, dot(dir, viewVec), weight);
+				// a tap that raises the horizon covers a new piece of the arc: that piece now shows this surface's light
+				[branch] if (NVR_ALGI.x > 0.0f && sampleCos > (side == 0 ? horizonCos0 : horizonCos1)) {
+					float covered = SideArc(side == 0 ? horizonCos0 : horizonCos1, side, n, cosNormal, sinN) - SideArc(sampleCos, side, n, cosNormal, sinN);
+					float facing = saturate(dot(OctDecode(Unpack2(texel.y)), -dir) * 4.0f);	// its lit side must face us
+					float2 sceneUV = sampleUV + sceneOffset;
+					float inScene = step(0.0f, sceneUV.x) * step(sceneUV.x, 1.0f) * step(0.0f, sceneUV.y) * step(sceneUV.y, 1.0f);
+					float3 light = min(linearize(tex2Dlod(NVR_ALScene, float4(sceneUV, 0.0f, 0.0f))).rgb, 4.0f);
+					sliceBounce += light * (max(covered, 0.0f) * facing * inScene);
+				}
 				if (side == 0) horizonCos0 = max(horizonCos0, sampleCos); else horizonCos1 = max(horizonCos1, sampleCos);
 			}
 		}
-		float sinN = sin(n);
+		bounce += sliceBounce * projectedLength;
 		visibility += projectedLength * SliceArc(horizonCos0, horizonCos1, n, cosNormal, sinN);
 		weightSum += projectedLength * SliceArc(lowCos0, lowCos1, n, cosNormal, sinN);
 	}
 	visibility = pow(saturate(visibility / max(weightSum, 1e-4f)), 1.5f * OcclusionStrength);
 	visibility = lerp(1.0f, visibility, fade);
-	return float4(0.0f, 0.0f, 0.0f, saturate(visibility));
+	bounce *= fade / max(weightSum, 1e-4f);
+	return float4(bounce, saturate(visibility));
 }
 
 float4 Blur(VSOUT IN, uniform float2 axis) : COLOR0 {
@@ -188,18 +221,18 @@ float4 Blur(VSOUT IN, uniform float2 axis) : COLOR0 {
 	static const float weights[4] = { 0.30f, 0.23f, 0.11f, 0.05f };
 	float4 center = tex2Dlod(NVR_ALBuffer, float4(IN.UVCoord, 0.0f, 0.0f));
 	[branch] if (DebugView > 2.5f && DebugView < 6.5f) return center;
-	float visibility = center.a * weights[0];
+	float4 sum = center * weights[0];	// rgb bounced light, a visibility
 	float total = weights[0];
 	[unroll] for (int i = 1; i < 4; i++) {
 		[unroll] for (int side = -1; side <= 1; side += 2) {
 			float2 tapUV = clamp(IN.UVCoord + axis * NVR_ALLayout.zw * (i * side * BlurStep), 0.0f, 1.0f);
 			float dz = abs(readDepthLod(tapUV) - depth);
 			float w = weights[i] * saturate(1.0f - dz / tolerance);
-			visibility += tex2Dlod(NVR_ALBuffer, float4(tapUV, 0.0f, 0.0f)).a * w;
+			sum += tex2Dlod(NVR_ALBuffer, float4(tapUV, 0.0f, 0.0f)) * w;
 			total += w;
 		}
 	}
-	return float4(0.0f, 0.0f, 0.0f, visibility / total);
+	return sum / total;
 }
 
 struct AccumulateOut { float4 bounce : COLOR0; float4 occlusion : COLOR1; };
@@ -240,6 +273,14 @@ AccumulateOut Accumulate(VSOUT IN) {
 	float moved = length((lastUV - uv) / NVR_ALLayout.zw);
 	float keep = NVR_ALTemporal.x / (1.0f + moved / NVR_ALTemporal.y) * saturate(found * 2.0f) * inside;
 	OUT.occlusion = float4(lerp(current.a, occlusionHistory, keep), viewZ, 0.0f, 1.0f);
+	[branch] if (NVR_ALGI.x > 0.0f) {
+		float3 b00 = tex2Dlod(NVR_ALHistory, float4((base + 0.5f) * NVR_ALLayout.zw, 0.0f, 0.0f)).rgb;
+		float3 b10 = tex2Dlod(NVR_ALHistory, float4((base + float2(1.5f, 0.5f)) * NVR_ALLayout.zw, 0.0f, 0.0f)).rgb;
+		float3 b01 = tex2Dlod(NVR_ALHistory, float4((base + float2(0.5f, 1.5f)) * NVR_ALLayout.zw, 0.0f, 0.0f)).rgb;
+		float3 b11 = tex2Dlod(NVR_ALHistory, float4((base + 1.5f) * NVR_ALLayout.zw, 0.0f, 0.0f)).rgb;
+		float3 bounceHistory = (b00 * weight.x + b10 * weight.y + b01 * weight.z + b11 * weight.w) / max(found, 1.0e-4f);
+		OUT.bounce.rgb = lerp(current.rgb, bounceHistory, keep);
+	}
 	return OUT;
 }
 
@@ -255,6 +296,7 @@ float4 Apply(VSOUT IN) : COLOR0 {
 	float2 fraction = position - base;
 	float tolerance = max(depth * 0.03f, 2.0f);
 	float sum = 0.0f;
+	float3 bounce = 0.0f;
 	float weights = 1.0e-5f;
 	[unroll] for (int y = 0; y < 2; y++) {
 		[unroll] for (int x = 0; x < 2; x++) {
@@ -263,10 +305,12 @@ float4 Apply(VSOUT IN) : COLOR0 {
 			float weight = (x ? fraction.x : 1 - fraction.x) * (y ? fraction.y : 1 - fraction.y);
 			weight /= 1.0f + abs(tapDepth - depth) / tolerance;
 			sum += tex2Dlod(NVR_ALOcclusionHistory, float4(tapUV, 0.0f, 0.0f)).r * weight;
+			bounce += tex2Dlod(NVR_ALHistory, float4(tapUV, 0.0f, 0.0f)).rgb * weight;
 			weights += weight;
 		}
 	}
 	float occlusion = sum / weights;
+	bounce = NVR_ALGI.x > 0.0f ? bounce / weights : 0.0f;
 
 	float3 lin = linearize(color.rgb);
 	float ao = lerp(DarkestAO, 1.0f, occlusion);
@@ -283,11 +327,15 @@ float4 Apply(VSOUT IN) : COLOR0 {
 		bendY = min(bendY, min(abs(up2 + depth - 2.0f * up), abs(depth + down2 - 2.0f * down)));
 	}
 	float busy = saturate((bendX + bendY) / depth * 20.0f - 0.1f);
+	[branch] if (DebugView > 11.5f) return delinearize(float4(bounce, 1.0f));
 	[branch] if (DebugView > 10.5f) return float4(busy.xxx, 1.0f);
 	ao = lerp(ao, lerp(1.0f, ao, 0.25f), busy);
 	[branch] if (DebugView > 2.5f) return float4(tex2Dlod(NVR_ALBuffer, float4(IN.UVCoord, 0.0f, 0.0f)).rgb, 1.0f);
 	[branch] if (DebugView > 0.5f) return delinearize(float4(ao.xxx, 1.0f));
-	return delinearize(float4(lin * ao, color.a));
+	// no albedo buffer (forward renderer): take the surface's colour from the picture, without its brightness above a floor,
+	// so a lit surface is not counted twice and a black one stays black
+	float3 albedo = lin / (luma(lin) + 0.15f) * 0.35f;
+	return delinearize(float4(lin * ao + bounce * albedo * (NVR_ALGI.x * (1.0f - 0.75f * busy)), color.a));
 }
 
 technique AmbientLight {

@@ -6,7 +6,7 @@ float4x4 TESR_ShadowCameraToLightTransformOrtho;
 float4 TESR_ReciprocalResolution;
 float4 TESR_GameTime;
 float4 TESR_RainData; // x:rain amount, set by weather (0 to 1), y: vertical scale, z: speed of rainfall w: opacity
-float4 TESR_RainAspect; // x:refraction amount, y: base color
+float4 TESR_RainAspect; // x: refraction amount, y: base color, z: bloom strength
 float4 TESR_FogColor;
 float4 TESR_SunDirection;
 float4 TESR_SunColor;
@@ -50,8 +50,11 @@ VSOUT FrameVS(VSIN IN)
 // convert world position to a coordinate on a cylinder around the player
 float2 cylindrical(float3 world)
 {
-	float u = -atan2(world.y, world.x) / PI; 
-	float v = world.z / length(world.xy);
+	float radius = length(world.xy);
+	const float minRadius = 0.0001f;
+	float2 direction = radius >= minRadius ? world.xy : float2(1.0f, 0.0f);
+	float u = -atan2(direction.y, direction.x) / PI;
+	float v = world.z / max(radius, minRadius);
 	return float2(compress(u), hscale * v);
 }
 
@@ -94,7 +97,9 @@ float4 Rain( VSOUT IN ) : COLOR0
 
 		// creating the noise with magic
 		float3 m = float3(floor(noiseSurfacePosition), i); // places the drops at the same distance from the camera?
-		float3 mp = m/frac(mul(p, m)); // bayer matrix? grid of grey values stretch depending on the world positions
+		float3 divisor = frac(mul(p, m));
+		// The replicated hash can land on an integer, including for signed cells.
+		float3 mp = m / (divisor > 0.0f ? divisor : 0.754877666f);
 		float3 rainNoise = frac(mp); //r.x is a random generated grid of different darknesses
 
         // determin drop shape
@@ -116,9 +121,11 @@ float4 Rain( VSOUT IN ) : COLOR0
 	// sample the bloom buffer and the source buffer with refracted UV to shade the rain with
 	float2 refractedUV = IN.UVCoord + float2(totalRain * TESR_RainAspect.x, -totalRain * TESR_RainAspect.x);
 	float4 refractedColor = linearize(tex2D(TESR_SourceBuffer, refractedUV));
-	refractedColor += tex2D(TESR_BloomBuffer, refractedUV);
+	float4 bloom = tex2D(TESR_BloomBuffer, refractedUV);
+	bloom.rgb *= 2.0 * max(0.0, TESR_RainAspect.z);
+	refractedColor += bloom;
 
-	return delinearize(lerp(color, refractedColor + rainColor * TESR_RainAspect.y * 0.02, totalRain* TESR_RainData.w));
+	return delinearize(lerp(color, refractedColor + rainColor * TESR_RainAspect.y * 0.02, saturate(totalRain * TESR_RainData.w)));
 }
 
 

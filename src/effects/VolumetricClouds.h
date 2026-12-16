@@ -2,6 +2,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "CloudCommon.h"
 
 // UNOFFICIAL: volumetric clouds (Effects\VolumetricClouds.fx.hlsl) -- a layer of 3D clouds marched and lit by the sun, in
 // place of the game's flat cloud layers. Each frame: a march of one pixel in four of a low-resolution grid, a temporal pass
@@ -11,6 +12,7 @@
 // Ported from Vegas Shaders (adeesababa), commit 2bf51104: the D3D9 path only (no towers,
 // physical sky, RenderScale or Vulkan passes).
 // Cloud shadows (the sun's light under a cloud dims, in SunShadows.fx.hlsl) and the clouds in the water reflection are ported too.
+class HorizonCloudsEffect;
 class VolumetricCloudsEffect : public EffectRecord
 {
 public:
@@ -123,6 +125,7 @@ public:
 	// Set by RenderReflectionsHook while a water reflection is drawn. The game's cloud layers are hidden only in the main
 	// view: not in the water reflection, not in other plugins' cubemaps or any other target smaller than the screen.
 	static inline int	InReflections = 0;
+	static inline bool	SuppressReflection = false;	// the water's world reflection is skipped (screen-space reflections): draw no clouds into it
 	// The value SKYTEX.pso's TESR_CloudsHide gets for the pass being set up (SetShadersHook; Shader: its pixel shader).
 	// The game draws the sky before the world scene, so the main view is told apart by its full-screen render target.
 	float	HideForCurrentDraw(const void* Shader);
@@ -192,12 +195,13 @@ public:
 		IDirect3DSurface9* SourceSurface);
 
 private:
+	friend class HorizonCloudsEffect;	// shares the cloud shadow map, the shadow strength and the lightning glow
 	float		coverage = -1.0f, rain = 0.0f, typeBias = 0.0f;	// ramped toward the weather's
 	float		rampFrom[3] = {}, rampTo[3] = {}, rampT = 1.0f;	// coverage, rain, type: the ramp to the current look
 	D3DXVECTOR3	lastCamera = D3DXVECTOR3(0, 0, 0);
 	bool		cameraJumped = false;		// this frame's camera moved more than 8192 units (fast travel, a door)
 	D3DXVECTOR3	wind = D3DXVECTOR3(0, 0, 0);
-	double		windX = 0.0, windY = 0.0, windZ = 0.0;	// the wind offset, kept in doubles
+	CloudWindClock	windClock;				// the wind offsets (metres) and the clouds' clock
 	D3DXMATRIX	lastViewProj;
 	UINT		frame = 0, read = 0;
 	// With MSAA the game has already resolved its reflection when the clouds are drawn: the drawn target waits here until
@@ -215,9 +219,6 @@ private:
 	float		ShadowStrength();
 	double		lastRenderTime = -1.0;		// TheFrameRateManager->Time of the last frame drawn
 	double		lastUpdateTime = -1.0;		// TheFrameRateManager->Time of the last UpdateConstants
-	double		lastCloudTime = -1.0;		// GameTime: the clouds' own smooth clock
-	double		gameClock = -1.0;			// GameTime: the game's clock in real seconds, summed frame by frame
-	double		lastDays = -1.0;			// GameTime: GameDaysPassed at the last update
 #ifdef NVR_DEV
 	UINT		diagShadowRenders = 0;		// cloud shadow diagnostics: RenderShadowMap draws since the last log line
 	double		diagLogTime = -1.0, diagReadTime = -1.0;
@@ -225,7 +226,6 @@ private:
 	IDirect3DSurface9*	diagReadback = nullptr;	// system-memory copy of the cloud shadow map
 	IDirect3DSurface9*	diagPointReadback = nullptr;	// system-memory copy of the point shadow buffer (TESR_PointShadowBuffer)
 #endif
-	float		lastTimeScale = 0.0f;		// GameTime: TimeScale at the last update (dev log only)
 	UINT		lowWidth = 0, lowHeight = 0, blockWidth = 0, blockHeight = 0;
 	// Weather sync: how much of the sky each weather's own cloud layers fill (0-1), read from the game's loaded cloud
 	// textures the first time that weather is shown.
@@ -272,6 +272,7 @@ private:
 	// A probe drawn and waiting to be read back (a few frames later, so the readback never waits on the GPU).
 	ProbeJob	probePending = {};
 	bool		probeBusy = false;
+	bool		probeCopied = false;	// the readback copy was queued
 	UINT		probeFrame = 0;
 	IDirect3DSurface9*	probeReadback = nullptr;	// the probe's 1 x 1 copy in system memory
 	void		ProbeLayer(IDirect3DDevice9* Device);

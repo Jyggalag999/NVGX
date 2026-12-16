@@ -32,7 +32,6 @@
 #include <algorithm>
 #include <d3d9.h>
 #include "GpuProfiler.h"
-#include "Occlusion/Governor.h"
 namespace HiddenObjectCulling {
 
 	enum { Slots = 8 };		// answers kept per object (frames F .. F-7); usable ages 1 .. Slots-1
@@ -57,7 +56,6 @@ namespace HiddenObjectCulling {
 	inline DWORD Thread = 0;
 	inline IDirect3DDevice9* Device = nullptr;
 	inline std::unordered_map<const void*, State> States;
-	inline PerfGov::Governor Governor;	// [_Main.Main.Occlusion] Governor: skips the per-frame work where culling does not pay (hooks stay)
 	inline LONGLONG HookTicks = 0;		// CPU time in Before() this frame (profiler only)
 	inline unsigned FrameSkips = 0;
 	inline State* Pending = nullptr;	// the object whose first pass is being drawn inside a query
@@ -130,7 +128,6 @@ namespace HiddenObjectCulling {
 	inline void BeginFrame(IDirect3DDevice9* device) {
 		Thread = GetCurrentThreadId();
 		Device = device;
-		const bool drewWorld = WorldSeen;
 		WorldSeen = false;
 		Active = false;
 		LampPass = false;
@@ -140,28 +137,9 @@ namespace HiddenObjectCulling {
 		if (!enabled && Enabled) ReleaseAll();
 		if (enabled && !Enabled) Logger::Log("UNOFFICIAL HiddenObjectCulling on: extra passes of objects hidden a few frames ago are skipped.");
 		Enabled = enabled;
-		static LARGE_INTEGER last = {}, frequency = {};
-		LARGE_INTEGER now;
-		QueryPerformanceCounter(&now);
-		if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
-		const double frameMs = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) * 1000.0 / (double)frequency.QuadPart : -1.0;
-		last = now;
-		if (Enabled && TheSettingManager->SettingsMain.Main.CullingGovernor) {
-			char line[256];
-			if (Governor.Step("hidden objects", drewWorld && !PerfGov::InMenuMode() ? frameMs : -1.0, line, sizeof(line))) Logger::Log("%s", line);
-		}
-		else Governor.Stop();
-#ifdef NVR_DEV
-		static UInt32 diag = 0;
-		if (TheSettingManager->SettingsMain.Main.CullingGovernor && ++diag >= 600) {
-			diag = 0;
-			char state[256];
-			Governor.Describe(state, sizeof(state));
-			Logger::Log("[GovDiag] hidden objects: setting %d enabled %d drewWorld %d menu %d | %s", (int)TheSettingManager->SettingsMain.Main.CullingGovernor,
-				(int)Enabled, (int)drewWorld, (int)PerfGov::InMenuMode(), state);
-		}
-#endif
 		if (GpuProfiler::Active()) {
+			LARGE_INTEGER now;
+			QueryPerformanceCounter(&now);
 			if (FrameSkips) GpuProfiler::AddCount("HOC: passes skipped", FrameSkips);
 			if (HookTicks) GpuProfiler::AddCpu("HOC: pass hooks", now.QuadPart - HookTicks);
 		}
@@ -202,7 +180,7 @@ namespace HiddenObjectCulling {
 
 	// RenderWorldSceneGraphHook: the world scene starts / ends. Only the frame's first one is culled.
 	inline void BeginWorld() {
-		Active = Enabled && !Governor.off && !WorldSeen && Device && GetCurrentThreadId() == Thread;
+		Active = Enabled && !WorldSeen && Device && GetCurrentThreadId() == Thread;
 		WorldSeen = true;
 	}
 	inline void EndWorld() { Active = false; LampPass = false; Pending = nullptr; }

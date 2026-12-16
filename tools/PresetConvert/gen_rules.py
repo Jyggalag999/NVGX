@@ -42,6 +42,8 @@ DROPS = [
     ("_Shaders.Sandstorm.Main.CharactersKeepDepth", "p84's see-through blended depth is not in NVGX"),
     ("_Shaders.BloodLens.Main.Time", "replaced by Duration in NVGX 3.5, in seconds (NVR counted frames); the old number is not copied"),
     ("_Main.Main.Performance.BatchBoneUploads", "removed in NVGX 3.4: it broke first-person arm animations and gained nothing"),
+    ("_Main.Main.Occlusion.Governor", "removed in NVGX 4.0: occlusion and hidden object culling now run wherever they are switched on"),
+    ("_Shaders.HorizonClouds.Main.Resolution", "replaced by RenderScale in NVGX 4.0, a share of the screen (old 0 = 0.25, 1 = 0.5, 2 = 1.0); the old number is not copied"),
     ("_Main.Menu.Keys.*", "key of NVR's old text menu; NVGX has a new menu"),
     ("_Main.Menu.Style.*", "style of NVR's old text menu; NVGX has a new menu"),
     ("_Main.Main.Locations.Enabled", "Locations is always on (it steps aside only for Cartographer.esp)"),

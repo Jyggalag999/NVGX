@@ -1,0 +1,46 @@
+// FFT ocean, first half: the spectrum at this moment, transformed along x, one row per group. Two complex fields go in
+// each vec4: slope x + i slope y, and the sideways stretch xx + i yy (for the foam). Sizes follow OceanSpectrum.h.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	vec4 Data;	// x seconds (within one period), y 2pi/patch, z gravity, w 2pi/period
+};
+layout(set = 0, binding = 1) uniform texture2D Spectrum;
+layout(set = 0, binding = 2, std430) buffer Rows { vec4 rows[]; };
+
+const uint N = 256u;
+shared vec4 line[2][256];
+
+vec2 mul_(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+
+void main() {
+	uint j = gl_LocalInvocationID.x, y = gl_WorkGroupID.y;
+	for (uint half_ = 0u; half_ < 2u; half_++) {
+		uint x = j + half_ * (N / 2u);
+		vec2 k = vec2(x < N / 2u ? int(x) : int(x) - int(N), y < N / 2u ? int(y) : int(y) - int(N)) * Data.y;
+		float kLength = length(k);
+		float w = floor(sqrt(Data.z * kLength) / Data.w) * Data.w;
+		vec2 turn = vec2(cos(w * Data.x), sin(w * Data.x));
+		vec4 h0 = texelFetch(Spectrum, ivec2(x, y), 0);
+		// waves run towards +k
+		vec2 h = mul_(h0.xy, vec2(turn.x, -turn.y)) + mul_(h0.zw, turn);
+		vec2 stretch = kLength > 0.0 ? k * k / kLength : vec2(0.0);
+		line[0][x] = vec4(mul_(h, vec2(-k.y, k.x)), mul_(h, stretch));
+	}
+	uint src = 0u;
+	for (uint span = 1u; span < N; span *= 2u) {
+		barrier();
+		uint at = j % span, to = (j / span) * span * 2u + at;
+		float angle = 3.14159265 * float(at) / float(span);
+		vec2 twiddle = vec2(cos(angle), sin(angle));
+		vec4 a = line[src][j], b = line[src][j + N / 2u];
+		b = vec4(mul_(b.xy, twiddle), mul_(b.zw, twiddle));
+		line[src ^ 1u][to] = a + b;
+		line[src ^ 1u][to + span] = a - b;
+		src ^= 1u;
+	}
+	barrier();
+	rows[y * N + j] = line[src][j];
+	rows[y * N + j + N / 2u] = line[src][j + N / 2u];
+}

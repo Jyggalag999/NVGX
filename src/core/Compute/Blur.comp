@@ -1,0 +1,62 @@
+// Includes/BlurDepth.hlsl DepthBlur on our DXVK build: the same 12 taps along one axis, the same depth cut and the same
+// linear filtering between two texels. A group covers 64 pixels of a row or column and reads each texel of the run (plus
+// its margin) once into shared memory, instead of 13 colour and 13 depth samples per pixel.
+// A change to DepthBlur must be copied here.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	ivec2 Size;
+	int Axis;			// 0: along x, 1: along y
+	float Radius;		// pixels per tap step
+	float DepthDrop, EndFade, FarZ;
+};
+layout(set = 0, binding = 1) uniform texture2D Color;
+layout(set = 0, binding = 2) uniform texture2D Depth;		// x: linear depth 0-1
+layout(set = 0, binding = 3) uniform writeonly image2D Result;
+
+const int MARGIN = 64;				// radius up to 10.5 pixels per tap step (the caller checks)
+shared vec4 run[64 + 2 * MARGIN];	// rgb, linear depth
+
+const float Weights[6] = float[](0.106530916, 0.088092873, 0.071020611, 0.061460144, 0.058107773, 0.057424882);	// steps 1-6
+
+void main() {
+	int local = int(gl_LocalInvocationID.x);
+	int start = int(gl_WorkGroupID.x) * 64, line = int(gl_WorkGroupID.y);
+	int size = Axis == 0 ? Size.x : Size.y;
+	int margin = min(int(ceil(6.0 * Radius)) + 1, MARGIN);
+
+	for (int e = local; e < 64 + 2 * margin; e += 64) {
+		int at = clamp(start - margin + e, 0, size - 1);
+		ivec2 p = Axis == 0 ? ivec2(at, line) : ivec2(line, at);
+		run[e] = vec4(texelFetch(Color, p, 0).rgb, texelFetch(Depth, p, 0).x * FarZ);
+	}
+	barrier();
+
+	if (start + local >= size) return;
+	ivec2 pixel = Axis == 0 ? ivec2(start + local, line) : ivec2(line, start + local);
+	int self = margin + local;
+	vec4 center = run[self];
+	// past the blur's range the target keeps what it had: here that is the input
+	if (center.a > EndFade) {
+		imageStore(Result, pixel, vec4(center.rgb, 1.0));
+		return;
+	}
+
+	float drop = DepthDrop * (center.a / FarZ);
+	float weight = 0.114725602;
+	vec3 sum = center.rgb * weight;
+	for (int i = 0; i < 6; i++) {
+		float offset = float(i + 1) * Radius;
+		for (int side = 0; side < 2; side++) {
+			float o = side == 0 ? -offset : offset;
+			float whole = floor(o);
+			int at = self + int(whole);
+			vec4 tap = o == whole ? run[at] : mix(run[at], run[at + 1], o - whole);	// one read where the tap lands on a texel: a third faster
+			float w = abs(center.a - tap.a) <= drop ? Weights[i] : 0.0;
+			sum += tap.rgb * w;
+			weight += w;
+		}
+	}
+	imageStore(Result, pixel, vec4(sum / weight, 1.0));
+}

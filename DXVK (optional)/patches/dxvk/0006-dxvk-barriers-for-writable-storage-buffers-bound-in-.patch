@@ -1,0 +1,38 @@
+From 73108b79557b70eae7902493d2c517762b7bcaee Mon Sep 17 00:00:00 2001
+From: Jyggalag999 <jyggalag339@gmail.com>
+Date: Mon, 14 Dec 2026 09:22:14 -0500
+Subject: [PATCH 6/8] dxvk: barriers for writable storage buffers bound in
+ uniform buffer slots, so an NVGX dispatch sees what the last one wrote (NVGX)
+
+---
+ src/dxvk/dxvk_context.cpp | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
+index 28741ead..b9f0f519 100644
+--- a/src/dxvk/dxvk_context.cpp
++++ b/src/dxvk/dxvk_context.cpp
+@@ -8446,6 +8446,20 @@ namespace dxvk {
+ 
+           switch (binding.getDescriptorType()) {
+             case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
++              // NVGX: the extension's storage buffers are bound in uniform buffer
++              // slots; without this check a dispatch may read them before the
++              // previous one has written them.
++              if (binding.isUniformBuffer()) {
++                const auto& uniform = m_uniformBuffers[binding.getResourceIndex()];
++
++                if (uniform.length()) {
++                  requiresBarrier = requiresBarrier || checkBufferBarrier<BindPoint>(
++                    uniform, binding.getAccess(), binding.getAccessOp());
++                }
++                break;
++              }
++              [[fallthrough]];
++
+             case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {
+               if (slot.bufferView) {
+                 if (checkEverything || slot.bufferView->buffer()->hasGfxStores()) {
+-- 
+2.54.0.windows.1
+

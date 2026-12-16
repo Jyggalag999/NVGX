@@ -19,6 +19,8 @@ void AttachScopeCameraHooks();		// AttachHooks: a plugin's extra-camera scene of
 
 extern void(__thiscall* RenderReflections)(WaterManager*, NiCamera*, ShadowSceneNode*);
 void __fastcall RenderReflectionsHook(WaterManager* This, UInt32 edx, NiCamera* Camera, ShadowSceneNode* SceneNode);
+void AttachWaterWorldSceneSkip();	// call-site patch at 0x4EB865 (RenderScene inside the world reflection), used by Shaders.Water.ScreenReflections
+void AttachWaterReflectionSkip();	// call-site patch at 0x4E1FA1 (UpdatePlaceableWater), used by WaterReflectionSkip
 
 extern void(__thiscall* RenderPipboy)(Main*, NiGeometry*, NiDX9Renderer*);
 void __fastcall RenderPipboyHook(Main* This, UInt32 edx, NiGeometry* Geo, NiDX9Renderer* Renderer);

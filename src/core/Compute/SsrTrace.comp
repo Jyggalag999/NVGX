@@ -1,0 +1,95 @@
+// Hi-Z SSR, step 3 of 3 (indirect: one group per listed tile). WetWorld.fx's TraceHiZ (after AMD FidelityFX SSSR's
+// hierarchical raymarch, MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.) for the ray a flat water surface
+// reflects. Rays: x = distance of the hit (-1: none), y = the distance just before it, z = distance at which the ray
+// first went behind something (-1: never). Distances, not screen points, so the pixel shader can bend the ray by its
+// ripples and find its own point.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	vec4 Project;		// uv of a view position: Project.xy + Project.zw * position.xy / position.z
+	vec4 UpView;		// world up in view space
+	ivec4 Size;			// xy full res, zw half res
+	vec2 ViewScale;		// 1 / projection [0][0], 1 / projection [1][1]
+	float NearZ, FarZ, RayLength;
+	int Iterations;
+};
+layout(set = 0, binding = 1) uniform texture2D Depth;	// x: linear depth 0-1
+layout(set = 0, binding = 2) uniform texture2D HiZ;		// nearest depth, level 0 half res
+layout(set = 0, binding = 3, rgba32f) uniform image2D Rays;
+layout(set = 0, binding = 4, std430) readonly buffer TileList { uint GroupsX, GroupsY, GroupsZ, Count; uint Tiles[]; };
+
+const int HiZTop = 5;
+
+vec2 project(vec3 v) { return Project.xy + Project.zw * v.xy / v.z; }
+
+vec3 traceHiZ(vec3 origin, vec3 rayDir, float rayLen) {
+	if (rayDir.z < 0.0) rayLen = min(rayLen, (NearZ * 2.0 - origin.z) / rayDir.z);
+	vec3 end = origin + rayDir * rayLen;
+	vec2 p0 = project(origin), delta = project(end) - p0;
+	float k0 = 1.0 / origin.z, k1 = 1.0 / end.z;
+	vec2 fullRes = vec2(Size.xy);
+	float pixels = length(delta * fullRes);
+	delta = mix(delta, vec2(1e-6), lessThan(abs(delta), vec2(1e-6)));
+	vec2 toEdge = (step(0.0, delta) - p0) / delta;
+	float tMax = min(1.0, min(toEdge.x, toEdge.y));
+	float nudge = 0.25 / max(pixels, 1.0);
+	float t = 2.0 / max(pixels, 1.0);
+	float tBefore = t, tHit = -1.0, tBlocked = -1.0;
+	int level = 0;
+	if (!(rayLen > 1.0 && origin.z > NearZ * 2.0 && pixels >= 2.0)) return vec3(-1.0, 0.0, -1.0);
+	for (int i = 0; i < Iterations && t < tMax; i++) {
+		vec2 uv = p0 + delta * t;
+		ivec2 size = level < 0 ? Size.xy : max(Size.xy >> (level + 1), ivec2(1));
+		vec2 dim = vec2(size);
+		vec2 side = (floor(uv * dim) + step(0.0, delta)) / dim;
+		vec2 leave = (side - p0) / delta;
+		float tExit = max(min(leave.x, leave.y), t) + nudge;
+		float zIn = 1.0 / mix(k0, k1, t), zOut = 1.0 / mix(k0, k1, min(tExit, tMax));
+		ivec2 cell = clamp(ivec2(floor(uv * dim)), ivec2(0), size - 1);
+		float nearest = level < 0 ? texelFetch(Depth, cell, 0).x * FarZ : texelFetch(HiZ, cell, level).r;
+		if (max(zIn, zOut) <= nearest) {
+			tBefore = t;
+			t = tExit;
+			level = min(level + 1, HiZTop);
+		}
+		else if (level >= 0) {
+			if (zIn < nearest && k1 < k0) {
+				tBefore = t;
+				t = clamp((1.0 / nearest - k0) / (k1 - k0), t, tExit);
+			}
+			level -= 1;
+		}
+		else {
+			bool sky = nearest >= FarZ * 0.9961;
+			if (!sky && min(zIn, zOut) < nearest + max(8.0, nearest * 0.05)) { tHit = t; break; }
+			if (tBlocked < 0.0) tBlocked = t;
+			if (sky) break;
+			tBefore = t;
+			t = tExit;
+			level = 0;
+		}
+	}
+	// screen parameter to distance along the ray (perspective correct)
+	vec3 found = vec3(tHit < 0.0 ? -1.0 : tHit + nudge * 4.0, tBefore, tBlocked);
+	vec3 along = rayLen * k1 * found / mix(vec3(k0), vec3(k1), found);
+	return vec3(tHit < 0.0 ? -1.0 : along.x, tHit < 0.0 ? 0.0 : along.y, tBlocked < 0.0 ? -1.0 : along.z);
+}
+
+void main() {
+	uint tile = Tiles[gl_WorkGroupID.x];
+	ivec2 p = ivec2(tile & 0xffffu, tile >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+	if (any(greaterThanEqual(p, Size.zw))) return;
+	vec4 ray = imageLoad(Rays, p);
+	if (ray.x > -1.5) return;
+	ivec2 q = ivec2(ray.zw);
+	float depth = texelFetch(Depth, q, 0).x * FarZ;
+	vec2 uv = (vec2(q) + 0.5) / vec2(Size.xy);
+	vec3 position = vec3((2.0 * uv.x - 1.0) * ViewScale.x, -(2.0 * uv.y - 1.0) * ViewScale.y, 1.0) * depth;
+	// the ray starts on the water surface, as in the pixel shader: up the view ray by the water depth
+	float height = dot(position, UpView.xyz);	// camera-relative world height
+	if (height < -4.0) position *= clamp((height + ray.y) / height, 0.0, 1.0);
+	vec3 direction = reflect(normalize(position), UpView.xyz);
+	vec3 found = direction.z > 0.01 ? traceHiZ(position, direction, RayLength) : vec3(-1.0, 0.0, -1.0);
+	imageStore(Rays, p, vec4(found, 0.0));
+}

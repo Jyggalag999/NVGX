@@ -3,12 +3,30 @@
 #include <vector>
 
 #include "Water.h"
+#include "../core/DxvkExt.h"
+#include "../core/GpuProfiler.h"
+#include "../core/Compute/OceanSpectrum.h"
+#include "../core/Compute/OceanRows.spv.h"
+#include "../core/Compute/OceanColumns.spv.h"
+#include "../core/Compute/OceanMips.spv.h"
 
 void WaterShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_WaterDeepColor", &Constants.deepColor);
 	TheShaderManager->RegisterConstant("TESR_WaterShallowColor", &Constants.shallowColor);
 	TheShaderManager->RegisterConstant("TESR_WaterLODColor", &Constants.LODColor);
 	TheShaderManager->RegisterConstant("TESR_WaterIce", &Constants.Ice);
+	TheShaderManager->RegisterConstant("TESR_WaterFlow", &Constants.Flow);
+	TheShaderManager->RegisterConstant("TESR_WaterSwell", &Constants.Swell);
+	TheShaderManager->RegisterConstant("TESR_WaterOcean", &Constants.Ocean);
+	TheShaderManager->RegisterConstant("TESR_WaterSSPR", &Constants.Sspr);
+	TheShaderManager->RegisterConstant("TESR_WaterSSPR2", &Constants.Sspr2);
+	// the map: written by compute with our DXVK build, else a 1x1 stand-in no shader reads (the strength stays 0)
+	if (!OceanMap) {
+		INvgxDxvkExt* ext = DxvkExt::Get();
+		oceanComputed = ext && SUCCEEDED(ext->CreateStorageTexture(OceanSize, OceanSize, 9, D3DFMT_A16B16G16R16F, &OceanMap));
+		if (!oceanComputed) TheRenderManager->device->CreateTexture(1, 1, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &OceanMap, NULL);
+	}
+	TheTextureManager->RegisterTexture("TESR_OceanMap", (IDirect3DBaseTexture9**)&OceanMap);
 	TheShaderManager->RegisterConstant("TESR_WaterFog", &Constants.Fog);
 	TheShaderManager->RegisterConstant("TESR_WaterCoefficients", &Constants.Default.waterCoefficients);
 	TheShaderManager->RegisterConstant("TESR_WaveParams", &Constants.Default.waveParams);
@@ -47,9 +65,56 @@ void WaterShaders::UpdatePlanes() {
 			}
 		}
 	}
+	// More planes than slots (a river next to a lake): the farther ones used to be dropped, and whether their water counted then
+	// hung on which water the camera faced. Planes at one height become one disc around both, the pair that grows least first.
+	// The test is "at this height and inside", so a disc reaching over dry land only matters to ground at exactly that height.
+	// Only worked out again when the planes change (a cell was loaded or dropped).
+	const int found = (int)planes.size();
+	std::vector<D3DXVECTOR4> seen;
+	for (const auto& plane : planes) seen.push_back(plane.second);
+	const bool known = seen.size() == PlanesSeen.size() && (seen.empty() || !memcmp(seen.data(), PlanesSeen.data(), seen.size() * sizeof(D3DXVECTOR4)));
+	const auto distance = [](const D3DXVECTOR4& plane) {
+		const float dx = plane.x - Player->pos.x, dy = plane.y - Player->pos.y;
+		return (std::max)(0.0f, sqrtf(dx * dx + dy * dy) - plane.w);
+	};
+	if (known && found > PlaneSlots) {
+		planes.clear();
+		for (const D3DXVECTOR4& plane : PlanesMerged) planes.push_back({ distance(plane), plane });
+	}
+	while (!known && (int)planes.size() > PlaneSlots) {
+		size_t first = 0, second = 0;
+		float least = FLT_MAX;
+		D3DXVECTOR4 merged;
+		for (size_t i = 0; i < planes.size(); i++) for (size_t j = i + 1; j < planes.size(); j++) {
+			const D3DXVECTOR4& a = planes[i].second;
+			const D3DXVECTOR4& b = planes[j].second;
+			if (fabsf(a.z - b.z) > 1.0f) continue;
+			const float dx = b.x - a.x, dy = b.y - a.y, apart = sqrtf(dx * dx + dy * dy);
+			D3DXVECTOR4 both = a.w >= apart + b.w ? a : b;
+			if (a.w < apart + b.w && b.w < apart + a.w) {
+				const float radius = (apart + a.w + b.w) * 0.5f, along = (radius - a.w) / apart;
+				both = D3DXVECTOR4(a.x + dx * along, a.y + dy * along, a.z, radius);
+			}
+			const float growth = both.w - (std::max)(a.w, b.w);
+			if (growth < least) { least = growth; first = i; second = j; merged = both; }
+		}
+		if (least == FLT_MAX) break;	// more heights than slots: the nearest ones win, as before
+		planes[first] = { distance(merged), merged };
+		planes.erase(planes.begin() + second);
+	}
+	if (!known) {
+		PlanesSeen = seen;
+		PlanesMerged.clear();
+		for (const auto& plane : planes) PlanesMerged.push_back(plane.second);
+		if (found > PlaneSlots) Logger::Log("Water: %d water planes loaded, merged to %d", found, (int)planes.size());
+	}
 	std::sort(planes.begin(), planes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 	for (int i = 0; i < PlaneSlots; i++) Planes[i] = i < (int)planes.size() ? planes[i].second : D3DXVECTOR4(0.0f, 0.0f, 0.0f, 0.0f);
-	Planes[PlaneSlots] = D3DXVECTOR4((int)planes.size() > PlaneSlots ? planes[PlaneSlots].first : 1.0e9f, 0.0f, 0.0f, 0.0f);
+	// The list only knows the loaded cells: water further out is the engine's separate distant water. (It used to say "complete"
+	// to any distance, so distant lakes were not water and snow lay on them.)
+	const GridCellArray* cells = Tes ? Tes->gridCellArray : nullptr;
+	const float loaded = cells ? (float)(cells->size / 2) * 4096.0f : 0.0f;
+	Planes[PlaneSlots] = D3DXVECTOR4((int)planes.size() > PlaneSlots ? (std::min)(planes[PlaneSlots].first, loaded) : loaded, 0.0f, 0.0f, 0.0f);
 	D3DLOCKED_RECT lock;
 	if (PlaneMap && (!planeMapWritten || memcmp(PlanesInMap, Planes, sizeof(Planes))) && SUCCEEDED(PlaneMap->LockRect(0, &lock, NULL, 0))) {
 		memset(lock.pBits, 0, PlaneMapWidth * sizeof(D3DXVECTOR4));
@@ -106,6 +171,103 @@ void WaterShaders::UpdateIce(TESWaterForm* currentWater) {
 	Constants.Ice = D3DXVECTOR4(draw ? iceLevel : 0.0f, Ice.Strength, Ice.Dusting, 0.0f);
 }
 
+// The FFT ocean for this frame: two compute dispatches and the mips. False: no ocean (the water keeps its own waves).
+bool WaterShaders::UpdateOcean() {
+	INvgxDxvkExt* ext = DxvkExt::Get();
+	if (!ext || !oceanComputed || oceanFailed || !Enabled) return false;
+	const float time = TheShaderManager->ShaderConst.GameTime.z;
+	if (time == oceanTime) return true;	// second call in a frame, or paused
+	GpuScope oceanScope(TheRenderManager->device, "Water.OceanFFT");	// the compute dispatches below, so DXVK numbers count them
+
+	if (!OceanShaders[0]) {
+		const NvgxBindingType rows[] = { NVGX_BIND_CONSTANTS, NVGX_BIND_SAMPLED, NVGX_BIND_BUFFER };
+		const NvgxBindingType columns[] = { NVGX_BIND_CONSTANTS, NVGX_BIND_BUFFER, NVGX_BIND_BUFFER, NVGX_BIND_STORAGE };
+		const NvgxBindingType mips[] = { NVGX_BIND_STORAGE, NVGX_BIND_STORAGE };
+		if (FAILED(ext->CreateComputeShader(SpvOceanRows, sizeof(SpvOceanRows), rows, 3, 16, &OceanShaders[0])) ||
+			FAILED(ext->CreateComputeShader(SpvOceanColumns, sizeof(SpvOceanColumns), columns, 4, 16, &OceanShaders[1])) ||
+			FAILED(ext->CreateComputeShader(SpvOceanMips, sizeof(SpvOceanMips), mips, 2, 0, &OceanShaders[2])) ||
+			FAILED(ext->CreateBuffer(OceanSize * OceanSize * 16, &OceanRowsBuffer)) ||
+			FAILED(ext->CreateBuffer(OceanSize * OceanSize * 4, &OceanFoamBuffer)) ||
+			FAILED(TheRenderManager->device->CreateTexture(OceanSize, OceanSize, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_MANAGED, &OceanStart, NULL))) {
+			Logger::Log("[ERROR] : Water could not set up the FFT ocean");
+			oceanFailed = true;
+			return false;
+		}
+		Logger::Log("Water: FFT ocean in compute, %i x %i", OceanSize, OceanSize);
+	}
+
+	// the wind only changes at a loading screen (UpdateFlow), so the sea is rebuilt there
+	if (oceanWind[0] != Constants.Flow.z || oceanWind[1] != Constants.Flow.w) {
+		D3DLOCKED_RECT lock;
+		if (FAILED(OceanStart->LockRect(0, &lock, NULL, 0))) return false;
+		std::vector<float> spectrum(OceanSize * OceanSize * 4);
+		OceanSpectrum(spectrum.data(), Constants.Flow.z, Constants.Flow.w);
+		for (int y = 0; y < OceanSize; y++)
+			memcpy((BYTE*)lock.pBits + y * lock.Pitch, &spectrum[y * OceanSize * 4], OceanSize * 16);
+		OceanStart->UnlockRect(0);
+		oceanWind[0] = Constants.Flow.z;
+		oceanWind[1] = Constants.Flow.w;
+	}
+
+	const float elapsed = (oceanTime >= 0.0f && time > oceanTime) ? (std::min)(time - oceanTime, 0.25f) : 0.0f;
+	oceanTime = time;
+	// the river current carries the sea along; the shader's second tap repeats every 4 patches
+	oceanDrift.x = fmodf(oceanDrift.x + Constants.Flow.x * elapsed / OceanPatch, 4.0f);
+	oceanDrift.y = fmodf(oceanDrift.y + Constants.Flow.y * elapsed / OceanPatch, 4.0f);
+
+	const D3DXVECTOR4 rowData(fmodf(time, OceanPeriod), 6.2831853f / OceanPatch, OceanGravity, 6.2831853f / OceanPeriod);
+	const D3DXVECTOR4 columnData(expf(-elapsed / 1.0f), 1.5f, 0.55f, 4.0f);	// foam on about one twentieth of the sea, gone in about 1 s
+	const NvgxResource rows[] = { {}, { OceanStart, NULL, NVGX_ALL_MIPS }, { NULL, OceanRowsBuffer, 0 } };
+	const NvgxResource columns[] = { {}, { NULL, OceanRowsBuffer, 0 }, { NULL, OceanFoamBuffer, 0 }, { OceanMap, NULL, 0 } };
+	bool done = SUCCEEDED(ext->Dispatch(OceanShaders[0], rows, 3, &rowData, sizeof(rowData), 1, OceanSize, 1)) &&
+		SUCCEEDED(ext->Dispatch(OceanShaders[1], columns, 4, &columnData, sizeof(columnData), OceanSize, 1, 1));
+	for (UINT level = 1; done && level < 9; level++) {
+		const NvgxResource mips[] = { { OceanMap, NULL, level - 1 }, { OceanMap, NULL, level } };
+		const UINT groups = ((OceanSize >> level) + 7) / 8;
+		done = SUCCEEDED(ext->Dispatch(OceanShaders[2], mips, 2, NULL, 0, groups, groups, 1));
+	}
+	if (!done) {
+		Logger::Log("[ERROR] : Water FFT ocean dispatch failed");
+		oceanFailed = true;
+	}
+	return done;
+}
+
+// River current, swells and caustics from above: large outdoor water only, never blood or lava. The swell direction is
+// taken from the wind at a loading screen (worldspace change, wait, travel) and then held: turning the waves in view
+// would make them crawl all over the lake.
+void WaterShaders::UpdateFlow(TESWaterForm* currentWater, TESWorldSpace* worldSpace) {
+	const bool jumped = SwellTimeJump.Check(1.0f);
+	if (jumped || worldSpace != SwellWorldSpace) {
+		SwellWorldSpace = worldSpace;
+		const Sky* sky = Tes->sky;
+		float direction = sky ? sky->windDirection : 0.0f;
+		if (direction > 6.3f) direction *= 0.0174532925f;
+		// (sin, cos) of Sky::windDirection is where the wind blows to, as the snow and sandstorm effects read it
+		Constants.Flow.z = sinf(direction);
+		Constants.Flow.w = cosf(direction);
+	}
+
+	bool draw = TheShaderManager->GameState.isExterior && !TheSettingManager->Original();
+	if (currentWater) {
+		const UInt32 type = currentWater->GetWaterType();
+		if (type == TESWaterForm::WaterType::kWaterType_Blood || type == TESWaterForm::WaterType::kWaterType_Lava) draw = false;
+	}
+
+	const float length = sqrtf(Flow.DirX * Flow.DirX + Flow.DirY * Flow.DirY);
+	const float speed = (draw && length > 0.001f) ? Flow.Speed / length : 0.0f;
+	Constants.Flow.x = Flow.DirX * speed;
+	Constants.Flow.y = Flow.DirY * speed;
+	Constants.Swell = D3DXVECTOR4(draw ? Flow.SwellStrength : 0.0f, Flow.SwellScale, draw ? Flow.CausticsAbove : 0.0f, 0.0f);
+
+	// computed only with a water plane loaded
+	const bool ocean = draw && Ocean.Enabled && Ocean.Strength > 0.0f && Planes[0].w > 0.0f && UpdateOcean();
+	if (draw && Ocean.Enabled && DxvkExt::Get())
+		DxvkExt::ReportPath("OceanFFT", "Water", ocean ? DxvkExt::Path::Compute : oceanFailed ? DxvkExt::Path::Failed : DxvkExt::Path::Pixel,
+			ocean || oceanFailed ? nullptr : "normal-map waves (no large water in view, or strength 0)");
+	Constants.Ocean = D3DXVECTOR4(ocean ? Ocean.Strength : 0.0f, Ocean.Foam, oceanDrift.x, oceanDrift.y);
+}
+
 void WaterShaders::UpdateConstants() {
 
 	TESWaterForm* currentWater = NULL;
@@ -134,6 +296,12 @@ void WaterShaders::UpdateConstants() {
 	}
 
 	UpdateIce(currentWater);
+	UpdateFlow(currentWater, worldSpace);
+	{	// screen-space reflections: x is set by the reflection hook (it knows whether the world render is skipped this frame)
+		VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
+		Constants.Sspr = D3DXVECTOR4(SsprActive ? 1.0f : 0.0f, (float)Sspr.Steps, Sspr.Thickness, Sspr.MaxDistance);
+		Constants.Sspr2 = D3DXVECTOR4(Sspr.EdgeFade, clouds ? std::clamp(clouds->Settings.WaterReflections, 0.0f, 1.0f) : 0.0f, 0.0f, 0.0f);
+	}
 
 	// caustics strength
 	Constants.Default.waterVolume.x = Constants.Placed.waterVolume.x = causticsStrength * TheShaderManager->ShaderConst.sunGlare;
@@ -147,6 +315,25 @@ void WaterShaders::UpdateSettings() {
 	Ice.ThawHours = std::clamp(TheSettingManager->GetSettingF("Shaders.Water.Ice", "ThawHours"), 0.05f, 240.0f);
 	Ice.Strength = std::clamp(TheSettingManager->GetSettingF("Shaders.Water.Ice", "Strength"), 0.0f, 1.0f);
 	Ice.Dusting = std::clamp(TheSettingManager->GetSettingF("Shaders.Water.Ice", "Dusting"), 0.0f, 1.0f);
+
+	const char* ssprSection = "Shaders.Water.ScreenReflections";
+	Sspr.Mode = TheSettingManager->GetSettingI(ssprSection, "Mode");
+	Sspr.Steps = std::clamp(TheSettingManager->GetSettingI(ssprSection, "Steps"), 4, 32);
+	Sspr.Thickness = std::clamp(TheSettingManager->GetSettingF(ssprSection, "Thickness"), 1.0f, 500.0f);
+	Sspr.EdgeFade = std::clamp(TheSettingManager->GetSettingF(ssprSection, "EdgeFade"), 0.005f, 0.5f);
+	Sspr.MaxDistance = std::clamp(TheSettingManager->GetSettingF(ssprSection, "MaxDistance"), 500.0f, 100000.0f);
+
+	const char* flowSection = "Shaders.Water.Default";
+	Flow.DirX = TheSettingManager->GetSettingF(flowSection, "FlowDirX");
+	Flow.DirY = TheSettingManager->GetSettingF(flowSection, "FlowDirY");
+	Flow.Speed = std::clamp(TheSettingManager->GetSettingF(flowSection, "FlowSpeed"), 0.0f, 500.0f);
+	Flow.SwellStrength = std::clamp(TheSettingManager->GetSettingF(flowSection, "SwellStrength"), 0.0f, 2.0f);
+	Flow.SwellScale = std::clamp(TheSettingManager->GetSettingF(flowSection, "SwellScale"), 0.25f, 4.0f);
+	Flow.CausticsAbove = std::clamp(TheSettingManager->GetSettingF(flowSection, "causticsAbove"), 0.0f, 3.0f);
+
+	Ocean.Enabled = TheSettingManager->GetSettingI(flowSection, "OceanFFT") != 0;
+	Ocean.Strength = std::clamp(TheSettingManager->GetSettingF(flowSection, "OceanStrength"), 0.0f, 2.0f);
+	Ocean.Foam = std::clamp(TheSettingManager->GetSettingF(flowSection, "OceanFoam"), 0.0f, 1.0f);
 
 	TESWaterForm* currentWater = Player->parentCell->GetWaterForm();
 	const char* sectionName = "Shaders.Water.Default";
@@ -191,4 +378,4 @@ void WaterShaders::UpdateSettings() {
 	Constants.Placed.waterVolume.w = TheSettingManager->GetSettingF("Shaders.Water.Placed", "causticsStrengthS");
 	Constants.Placed.shorelineParams.x = TheSettingManager->GetSettingF("Shaders.Water.Placed", "shoreMovement");
 	Constants.Placed.waterSettings.w = TheSettingManager->GetSettingF("Shaders.Water.Placed", "refractionPower");
-}
+}

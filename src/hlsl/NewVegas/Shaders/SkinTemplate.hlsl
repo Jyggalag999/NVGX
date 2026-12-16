@@ -154,7 +154,7 @@ float4 main(VS_OUTPUT IN) : COLOR0 {
 	float gloss = normalSample.a;
 #ifdef ACTOR_WET
 	float3 wetDrop = ActorWetDrop(IN.uv);
-	N = normalize(N + float3(wetDrop.xy, 0.0));
+	skinWetTilt = float3(wetDrop.xy, 0.0);
 	skinWetDrop = wetDrop.z;
 	gloss = lerp(gloss, 1.0, ActorWetDraw.x);
 #endif
@@ -212,6 +212,10 @@ float4 main(VS_OUTPUT IN) : COLOR0 {
 	#if POINTS > 1
 		AddPoint(N, E, IN.light2, PSLightColor[2].rgb, tint, gloss, MapAttenuation(IN.atten2), diffuse, specular);
 	#endif
+#endif
+
+#if defined(ACTOR_WET) && !defined(ADDITIVE)
+	specular += ActorWetSheen(AmbientColor.rgb, dot(N, E), 0.0, 1.0);	// (no drop term: SKIN2010 is at the ps_2_a instruction limit)
 #endif
 
 #if defined(SPECFADE)

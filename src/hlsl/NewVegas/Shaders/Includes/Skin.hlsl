@@ -15,6 +15,7 @@ float4 TESR_SkinTransmit : register(c30);	// rgb colour of light coming through 
 static const float SKIN_F0 = 0.028;
 #ifdef ACTOR_WET
 static float skinWetDrop = 0.0;		// 1 inside a rain drop (set by the template before the lights)
+static float3 skinWetTilt = 0.0;	// the drop's tilt, for the highlight only
 #endif
 
 float3 SkinExpand(float3 v) {
@@ -32,6 +33,9 @@ float SkinLobe(float roughness, float NdotH) {
 // Specular reflection of one light, to be multiplied by the light's colour. gloss = normal map alpha.
 float SkinSpecular(float3 N, float3 E, float3 L, float gloss) {
 	float3 H = normalize(L + E);
+#ifdef ACTOR_WET
+	N = normalize(N + skinWetTilt);
+#endif
 	float NdotL = saturate(dot(N, L));
 	float NdotV = saturate(dot(N, E)) + 1e-4;
 	float NdotH = saturate(dot(N, H));
@@ -39,7 +43,7 @@ float SkinSpecular(float3 N, float3 E, float3 L, float gloss) {
 
 	float rough = clamp(lerp(0.65, 0.4, gloss) * TESR_SkinData.z, 0.08, 1.0);
 #ifdef ACTOR_WET
-	rough = ActorWetRoughness(rough, skinWetDrop);
+	rough = ActorWetRoughness(ActorWetSkinRoughness(rough), skinWetDrop);
 #endif
 	float D = lerp(SkinLobe(rough, NdotH), SkinLobe(rough * 0.6, NdotH), 0.35);
 
@@ -50,7 +54,11 @@ float SkinSpecular(float3 N, float3 E, float3 L, float gloss) {
 	float f2 = f * f;
 	float F = SKIN_F0 + (1.0 - SKIN_F0) * f2 * f2 * f;
 
-	return min(D * vis * F * NdotL * gloss * TESR_SkinData.y, 1.0);
+	float strength = gloss * TESR_SkinData.y;
+#ifdef ACTOR_WET
+	strength = max(strength, ActorWetDraw.x * 2.5);	// water shines whatever the skin's own settings are
+#endif
+	return min(D * vis * F * NdotL * strength, 1.0);
 }
 
 // The directional light: wrapped diffuse, rim and light coming through thin edges when looking toward the light.

@@ -1,0 +1,63 @@
+// Min-depth pyramid (WetWorld Hi-Z) in one dispatch: six levels from the full-res depth, level 0 at half size.
+// Same result as the D3D9 passes (WetWorld.fx HiZFirst / HiZDown): the nearest depth of 2x2, and of a third row or
+// column where the size above is odd. One group per texel of level 5 covers the 32x32 level 0 texels under it; the
+// last group in a row or column also takes what is left over (under 64 texels of level 0).
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants { ivec2 FullSize; float FarZ; };
+layout(set = 0, binding = 1) uniform texture2D Depth;	// x: linear depth 0-1
+layout(set = 0, binding = 2, r32f) uniform coherent image2D Level0;
+layout(set = 0, binding = 3, r32f) uniform coherent image2D Level1;
+layout(set = 0, binding = 4, r32f) uniform coherent image2D Level2;
+layout(set = 0, binding = 5, r32f) uniform coherent image2D Level3;
+layout(set = 0, binding = 6, r32f) uniform coherent image2D Level4;
+layout(set = 0, binding = 7, r32f) uniform coherent image2D Level5;
+
+// the texel of the level above `level` (the depth buffer above level 0)
+float above(int level, ivec2 p) {
+	switch (level) {
+		case 0: return texelFetch(Depth, p, 0).r * FarZ;
+		case 1: return imageLoad(Level0, p).r;
+		case 2: return imageLoad(Level1, p).r;
+		case 3: return imageLoad(Level2, p).r;
+		case 4: return imageLoad(Level3, p).r;
+		default: return imageLoad(Level4, p).r;
+	}
+}
+
+void store(int level, ivec2 p, float value) {
+	switch (level) {
+		case 0: imageStore(Level0, p, vec4(value)); break;
+		case 1: imageStore(Level1, p, vec4(value)); break;
+		case 2: imageStore(Level2, p, vec4(value)); break;
+		case 3: imageStore(Level3, p, vec4(value)); break;
+		case 4: imageStore(Level4, p, vec4(value)); break;
+		default: imageStore(Level5, p, vec4(value)); break;
+	}
+}
+
+void main() {
+	const ivec2 group = ivec2(gl_WorkGroupID.xy);
+	const bvec2 lastGroup = equal(gl_WorkGroupID.xy, gl_NumWorkGroups.xy - 1u);
+	for (int level = 0; level < 6; level++) {
+		const ivec2 size = max(FullSize >> (level + 1), ivec2(1));
+		const ivec2 source = max(FullSize >> level, ivec2(1));
+		const int span = 32 >> level;
+		const ivec2 lo = group * span;
+		const ivec2 hi = min(mix(lo + span, size, lastGroup), size);
+		const ivec2 extent = max(hi - lo, ivec2(0));
+		for (int i = int(gl_LocalInvocationIndex); i < extent.x * extent.y; i += 64) {
+			const ivec2 p = lo + ivec2(i % extent.x, i / extent.x);
+			const ivec2 first = p * 2;
+			const ivec2 end = min(mix(first + 1, source - 1, equal(p, size - 1)), source - 1);
+			float nearest = 1e9;
+			for (int y = first.y; y <= end.y; y++)
+				for (int x = first.x; x <= end.x; x++)
+					nearest = min(nearest, above(level, ivec2(x, y)));
+			store(level, p, nearest);
+		}
+		memoryBarrierImage();	// the next level reads only what this group wrote
+		barrier();
+	}
+}

@@ -30,6 +30,9 @@ public:
 
 	D3DXVECTOR4	Light;	// x translucency, y balance, z canopy occlusion (TESR_GrassLight)
 
+	D3DXVECTOR4	Foliage;	// TESR_GrassFoliage (Includes/Foliage.hlsl)
+
+	void	UpdateConstants();
 	void	RegisterConstants();
 	void	UpdateSettings();
 };

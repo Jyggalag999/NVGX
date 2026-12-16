@@ -20,4 +20,6 @@ public:
 	void	UpdateSettings() {};
 	void	RegisterConstants();
 	void	RegisterTextures();
+	void	RenderNormals(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget);
+
 };

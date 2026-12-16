@@ -1,5 +1,6 @@
 // UNOFFICIAL: Lightning. Our own strikes (see Lightning.h and _PLAN/LIGHTNING_PLAN.md). Original code, no ported shader.
 #include "Lightning.h"
+#include "CloudCommon.h"
 #include "../core/GpuProfiler.h"
 #include <algorithm>
 #include <cmath>
@@ -414,7 +415,7 @@ int LightningEffect::Storminess() {
 	if (!sky || !TheShaderManager->GameState.isExterior) return 0;
 	int s = -1;
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	if (clouds && clouds->Enabled) s = clouds->CurrentStorminess();
+	if (clouds && clouds->Enabled && !CloudCommon::HorizonActive) s = clouds->CurrentStorminess();	// (its looks don't run then)
 	if (s < 0) s = TheShaderManager->GameState.isRainy ? 2 : (TheShaderManager->GameState.isSnow ? 1 : 0);
 	TESWeather* weather = sky->firstWeather;
 	if (weather && weather->lightningFrequency > 0 && weather->lightningFrequency < 255) s = (std::max)(s, 2);	// 255 = no lightning
@@ -463,13 +464,13 @@ float LightningEffect::GroundHeight(float x, float y, bool& found) {
 
 float LightningEffect::CloudBaseUnits() {
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	if (clouds && clouds->Enabled && clouds->Constants.Shape.x > 1.0f) return clouds->Constants.Shape.x * kUnitsPerMetre;
+	if (clouds && (clouds->Enabled || CloudCommon::HorizonActive) && clouds->Constants.Shape.x > 1.0f) return clouds->Constants.Shape.x * kUnitsPerMetre;
 	return TheRenderManager->CameraPosition.z + 1500.0f * kUnitsPerMetre;
 }
 
 float LightningEffect::CloudTopUnits() {
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	if (clouds && clouds->Enabled && clouds->Constants.Shape.y > 1.0f) return CloudBaseUnits() + clouds->Constants.Shape.y * kUnitsPerMetre;
+	if (clouds && (clouds->Enabled || CloudCommon::HorizonActive) && clouds->Constants.Shape.y > 1.0f) return CloudBaseUnits() + clouds->Constants.Shape.y * kUnitsPerMetre;
 	return CloudBaseUnits() + 1800.0f * kUnitsPerMetre;
 }
 
@@ -495,7 +496,7 @@ bool LightningEffect::PickStrikePoint(const Kind& kind, std::mt19937& rng, D3DXV
 	auto U = [&]() { return (rng() & 0xFFFFFF) / 16777216.0f; };
 	const D3DXVECTOR4 cam = TheRenderManager->CameraPosition;
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	const bool useCover = (forcedDistanceM <= 0.0f ? !dryStorm : Settings.InCloud) && clouds && clouds->Enabled;
+	const bool useCover = (forcedDistanceM <= 0.0f ? !dryStorm : Settings.InCloud) && clouds && clouds->Enabled && !CloudCommon::HorizonActive;
 	float fx = TheRenderManager->CameraForward.x, fy = TheRenderManager->CameraForward.y;
 	const float flen = sqrtf(fx * fx + fy * fy);
 	const float forwardAz = flen > 1e-3f ? atan2f(fy, fx) : 0.0f;

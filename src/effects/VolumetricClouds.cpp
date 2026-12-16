@@ -1,6 +1,8 @@
 // UNOFFICIAL: volumetric clouds. Ported from Vegas Shaders (adeesababa), commit 2bf51104 (GPL-3.0-or-later, same license
 // as NVR). Trimmed to the D3D9 path: March / MarchFixedExit, Temporal, Composite and the weather LayerProbe.
 #include "VolumetricClouds.h"
+#include "CloudCommon.h"
+#include "HorizonClouds.h"
 #include "../core/GpuProfiler.h"
 #include "../core/WeatherClass.h"
 #include <fstream>
@@ -780,6 +782,15 @@ D3DXVECTOR3 VolumetricCloudsEffect::WeatherCloudColour(Sky* sky, float hour) {
 }
 
 void VolumetricCloudsEffect::UpdateConstants() {
+	// HorizonClouds in charge: no layer and no weather work here. HorizonClouds keeps the shared cloud shadow map, TESR_CloudsShadow /
+	// TESR_CloudsShape and the lightning glow. Coming back starts over on the weather's look.
+	if (CloudCommon::HorizonActive) {
+		lastUpdateTime = -1.0;
+		resetHistory = true;
+		keyValid = false;
+		HideGameClouds = 0.0f;
+		return;
+	}
 	Sky* sky = Tes ? Tes->sky : nullptr;
 	// once a frame: the frame time since the last update (0 on a second call in the same frame)
 	const double now = TheFrameRateManager->Time;
@@ -837,81 +848,12 @@ void VolumetricCloudsEffect::UpdateConstants() {
 	// GameTime: the clouds move by the game's clock (in seconds at the normal time scale): a pause or a menu stops them,
 	// waiting or sleeping moves them on, and the first frame after a load places them from the game's date. The game keeps
 	// its day count in a float (coarse after many days), so the clouds run on their own smooth clock held to the game's.
-	float advance = dt;
-	if (Settings.GameTime) {
-		TimeGlobals* clock = TimeGlobals::Get();
-		const double days = clock && clock->GameDaysPassed ? (double)clock->GameDaysPassed->data : -1.0;
-		const double timeScale = clock && clock->TimeScale && clock->TimeScale->data > 0.0f ? (double)clock->TimeScale->data : 30.0;
-		if (days >= 0.0) {
-			const float dayCount = (float)days;
-			const double quantum = (double)(nextafterf(dayCount, FLT_MAX) - dayCount) * 86400.0 / timeScale;
-			const double lead = (std::max)(0.25, 2.0 * quantum);
-			// A load (the date goes back more than a game minute), the first frame, or a jump of over 30 days: place the
-			// clouds from the date. Otherwise the clock is summed frame by frame with this frame's time scale, so a TimeScale
-			// change (a mod or script setting it mid-game) no longer moves the clouds: before, the whole date was converted
-			// with the current scale and any change of it made the clouds jump or race.
-			const bool place = lastCloudTime < 0.0 || lastDays < 0.0 || days < lastDays - 1.0 / 1440.0 || days - lastDays > 30.0;
-			const char* event = nullptr;
-			// The anchor: the sky position from the absolute date, at the reference time scale (30), so a given date puts the
-			// clouds in the same place whatever TimeScale is set. Used on the first frame, a load, and a cut (a wait / sleep).
-			auto anchor = [&]() {
-				gameClock = days * 86400.0 / timeScale;
-				const double total = fmod(days * 86400.0 / 30.0, 1.0e7);
-				windX = fmod(cos((double)windAngle) * speed * total, 900000.0);
-				windY = fmod(sin((double)windAngle) * speed * total, 900000.0);
-				windZ = fmod(Settings.Evolution * total, 900000.0);
-				lastCloudTime = gameClock;
-			};
-			if (place) {
-				// from the date: the wind as it stands now, carried over the whole time since the game began
-				gameClock = days * 86400.0 / timeScale;
-				const double total = fmod(days * 86400.0 / 30.0, 1.0e7);
-				windX = fmod(cos((double)windAngle) * speed * total, 900000.0);
-				windY = fmod(sin((double)windAngle) * speed * total, 900000.0);
-				windZ = fmod(Settings.Evolution * total, 900000.0);
-				lastCloudTime = gameClock;
-				advance = 0.0f;
-				event = "placed from the date";
-			}
-			else {
-				gameClock += (std::max)(0.0, days - lastDays) * 86400.0 / timeScale;	// a small step back (a script) holds the clouds
-				const double gap = gameClock - lastCloudTime;
-				// more than about three game minutes ahead in one go (a wait, sleep, or a script moving the hour): a cut, not a
-				// slide. The clouds move on at once and the history starts over, so they don't smear or race across the sky.
-				if (gap > (std::max)((std::max)(2.0, 4.0 * quantum), 180.0 / timeScale) + dt) {
-					anchor();	// re-anchored from the date (the same place a load of this moment gives)
-					advance = 0.0f;
-					cameraJumped = true;	// (the render reads this: no reprojection over the cut)
-					event = "cut ahead";
-				}
-				else {
-					double next = lastCloudTime + dt;
-					if (next > gameClock + lead) next = (std::max)(lastCloudTime, gameClock + lead);	// paused: hold
-					else if (next < gameClock - lead)	// behind: catch up gently, at most twice the normal speed
-						next += (std::min)((gameClock - lead - next) * (std::min)(1.0, 2.0 * dt), (double)dt);
-					advance = (float)(next - lastCloudTime);
-					lastCloudTime = next;
-				}
-			}
-#ifdef NVR_DEV
-			if (event || advance > 2.0f || (lastTimeScale > 0.0f && (float)timeScale != lastTimeScale))
-				Logger::Log("[CloudClock] %s: days %.6f (last %.6f) timeScale %.2f (last %.2f) advance %.2f s dt %.3f", event ? event : "step",
-					days, lastDays, timeScale, lastTimeScale, advance, dt);
-#endif
-			lastDays = days;
-			lastTimeScale = (float)timeScale;
-		}
-	}
-	// wrapped at 900 km, a whole number of tiles of every noise texture, so the wrap never shows (doubles: no uneven steps)
-	const double lastX = windX, lastY = windY;
-	windX = fmod(windX + cos((double)windAngle) * speed * advance, 900000.0);
-	windY = fmod(windY + sin((double)windAngle) * speed * advance, 900000.0);
-	windZ = fmod(windZ + Settings.Evolution * advance, 900000.0);
-	wind = D3DXVECTOR3((float)windX, (float)windY, (float)windZ);
+	bool clockCut = false;
+	double moveX = 0.0, moveY = 0.0;
+	windClock.Step(dt, windAngle, speed, Settings.Evolution, Settings.GameTime, clockCut, moveX, moveY);
+	if (clockCut) cameraJumped = true;	// (the render reads this: no reprojection over the cut)
+	wind = D3DXVECTOR3((float)windClock.windX, (float)windClock.windY, (float)windClock.windZ);
 	// this frame's move of the cloud pattern, for the history's reprojection (a wrap is not a move)
-	double moveX = windX - lastX, moveY = windY - lastY;
-	if (fabs(moveX) > 450000.0) moveX -= copysign(900000.0, moveX);
-	if (fabs(moveY) > 450000.0) moveY -= copysign(900000.0, moveY);
 	if (dt > 0.0f) { Constants.Motion.x = (float)moveX; Constants.Motion.y = (float)moveY; }
 	Constants.Motion.w = Settings.Sharpness;
 
@@ -1018,7 +960,7 @@ float VolumetricCloudsEffect::ShadowStrength() {
 
 // The cloud shadow map, once a frame, before SunShadows (ShaderManager.cpp) reads it.
 void VolumetricCloudsEffect::RenderShadowMap(IDirect3DDevice9* Device) {
-	if (shadowMapFrame == frame || Constants.Shadow.x <= 0.0f || !Textures.ShadowSurface || !Enabled || !Effect || !ShouldRender()) return;
+	if (shadowMapFrame == frame || Constants.Shadow.x <= 0.0f || !Textures.ShadowSurface || CloudCommon::HorizonActive || !Enabled || !Effect || !ShouldRender()) return;
 	GpuScope gpu(Device, "Clouds.ShadowMap");
 	TheShaderManager->RenderEffectToRT(Textures.ShadowSurface, this, false, 5);
 	shadowMapFrame = frame;
@@ -1079,7 +1021,7 @@ namespace {
 }
 
 void VolumetricCloudsEffect::CullGameClouds() {
-	if (culledClouds || SkyTexState != 2 || HideGameClouds <= 0.0f) return;
+	if (culledClouds || SkyTexState != 2 || (HideGameClouds <= 0.0f && !CloudCommon::HorizonActive)) return;
 	Sky* sky = Tes ? Tes->sky : nullptr;
 	Clouds* clouds = sky ? sky->clouds : nullptr;
 	if (!clouds) return;
@@ -1103,7 +1045,10 @@ void VolumetricCloudsEffect::RestoreGameClouds() {
 }
 
 float VolumetricCloudsEffect::HideForCurrentDraw(const void* Shader) {
-	if (!Enabled || !Effect || HideGameClouds <= 0.0f || !Shader) return 0.0f;
+	if (!Shader) return 0.0f;
+	// HorizonClouds in charge: it hides the game's layers through this same path, main view only (it has no reflection yet)
+	const bool horizon = CloudCommon::HorizonActive;
+	if (!horizon && (!Enabled || !Effect || HideGameClouds <= 0.0f)) return 0.0f;
 	// [Main.Main.Scope] Clouds: these clouds are a post effect of the main view and never reach a scope's picture
 	if (ScopeCamera::InScene && ScopeCamera::Clouds) return 0.0f;
 	// in the water reflection: only while these clouds are drawn into it (the reflection target is smaller than the screen)
@@ -1151,9 +1096,14 @@ void VolumetricCloudsEffect::ProbeLayer(IDirect3DDevice9* Device) {
 		if (frame - probeFrame < 3) return;
 		float fill = -1.0f;
 		D3DLOCKED_RECT locked;
-		if (SUCCEEDED(Device->GetRenderTargetData(Textures.ProbeSurface, probeReadback)) && SUCCEEDED(probeReadback->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-			fill = (float)(*(const UInt32*)locked.pBits >> 24) / 255.0f;
-			probeReadback->UnlockRect();
+		if (probeCopied) {
+			// the copy was queued right after the draw: ask without waiting until the GPU has done it (DXVK would sync here)
+			const HRESULT hr = probeReadback->LockRect(&locked, nullptr, D3DLOCK_READONLY | (frame - probeFrame < 120 ? D3DLOCK_DONOTWAIT : 0));
+			if (hr == D3DERR_WASSTILLDRAWING) return;
+			if (SUCCEEDED(hr)) {
+				fill = (float)(*(const UInt32*)locked.pBits >> 24) / 255.0f;
+				probeReadback->UnlockRect();
+			}
 		}
 		probePending.texture->Release();
 		textureFill[probePending.path] = fill;
@@ -1175,6 +1125,7 @@ void VolumetricCloudsEffect::ProbeLayer(IDirect3DDevice9* Device) {
 		GpuScope gpu(Device, "Clouds.LayerProbe");
 		TheShaderManager->RenderEffectToRT(Textures.ProbeSurface, this, false, 3);
 	}
+	probeCopied = SUCCEEDED(Device->GetRenderTargetData(Textures.ProbeSurface, probeReadback));
 	Device->SetTexture(14, nullptr);
 	probeFrame = frame;
 	probeBusy = true;
@@ -1182,7 +1133,7 @@ void VolumetricCloudsEffect::ProbeLayer(IDirect3DDevice9* Device) {
 
 void VolumetricCloudsEffect::RenderClouds(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget,
 	IDirect3DSurface9* RenderedSurface, IDirect3DSurface9* SourceSurface) {
-	if (!Enabled || !Effect || !ShouldRender()) return;
+	if (CloudCommon::HorizonActive || !Enabled || !Effect || !ShouldRender()) return;
 	GpuScope gpuAll(Device, Name);	// the passes below (Render opens the same name: counted once)
 	// The history is kept only across consecutive frames in the same place: after a cell change or a pause in the clouds
 	// (indoors, a menu), it starts over from this frame's march.
@@ -1228,7 +1179,13 @@ void VolumetricCloudsEffect::RenderClouds(IDirect3DDevice9* Device, IDirect3DSur
 // game's reflection pass. If the game resolves a multisampled reflection inside the pass, nothing shows: see the log line.)
 
 bool VolumetricCloudsEffect::ReflectionWanted() const {
-	return Enabled && Effect && Settings.WaterReflections > 0.0f && TheShaderManager->GameState.isExterior &&
+	if (SuppressReflection) return false;
+	if (CloudCommon::HorizonActive) {	// HorizonClouds draws into the water reflection through this same pass (its technique 4), with this effect's WaterReflections strength
+		HorizonCloudsEffect* horizon = TheShaderManager->Effects.HorizonClouds;
+		return horizon && horizon->Effect && Settings.WaterReflections > 0.0f && TheShaderManager->GameState.isExterior &&
+			!TheShaderManager->GameState.isUnderwater && horizon->RecentlyDrawn();
+	}
+	return Enabled && Effect && !CloudCommon::HorizonActive && Settings.WaterReflections > 0.0f && TheShaderManager->GameState.isExterior &&
 		!TheShaderManager->GameState.isUnderwater && lastRenderTime >= 0.0 && TheFrameRateManager->Time - lastRenderTime < 0.25;
 }
 
@@ -1257,6 +1214,9 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 	IDirect3DSurface9* target = reflectTarget; IDirect3DSurface9* depth = reflectDepth;
 	reflectTarget = nullptr; reflectDepth = nullptr;
 	D3DSURFACE_DESC desc;
+	const bool horizon = CloudCommon::HorizonActive;
+	HorizonCloudsEffect* horizonFx = TheShaderManager->Effects.HorizonClouds;
+	EffectRecord* fx = horizon ? (EffectRecord*)horizonFx : (EffectRecord*)this;	// the effect that draws: its technique, constants and textures
 	if (ReflectionWanted() && SUCCEEDED(target->GetDesc(&desc)) && (reflectState || SUCCEEDED(Device->CreateStateBlock(D3DSBT_ALL, &reflectState)))) {
 		GpuScope gpu(Device, "Clouds.Reflection");
 		const bool reversed = TheRenderManager->IsReversedDepth();
@@ -1267,6 +1227,7 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 		D3DXMatrixMultiply(&viewProj, &rotation, &reflectProj);
 		if (D3DXMatrixInverse(&Constants.ReflectInvVP, nullptr, &viewProj)) {
 			Constants.HistoryViewProj = lastViewProj;
+			if (horizon) horizonFx->SetReflectionCamera(Constants.ReflectInvVP, std::clamp(Settings.WaterReflections, 0.0f, 1.0f), (float)desc.Width, (float)desc.Height, reversed ? 0.0f : 1.0f);
 			Constants.ReflectData = D3DXVECTOR4(std::clamp(Settings.WaterReflections, 0.0f, 1.0f), (float)desc.Width, (float)desc.Height, reversed ? 0.0f : 1.0f);
 			if (!reflectLogged) {
 				reflectLogged = true;
@@ -1283,11 +1244,11 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 			Device->SetViewport(&viewport);
 			Device->SetStreamSource(0, TheShaderManager->FrameVertex, 0, 5 * sizeof(float));
 			Device->SetFVF(FrameFVF);
-			Effect->SetTechnique(Effect->GetTechnique(6));
-			SetCT();
+			fx->Effect->SetTechnique(fx->Effect->GetTechnique(horizon ? horizonFx->ReflectionTechnique() : 6));
+			fx->SetCT();
 			UINT passes = 0;
-			if (SUCCEEDED(BeginEffect(&passes))) {
-				Effect->BeginPass(0);
+			if (SUCCEEDED(fx->BeginEffect(&passes))) {
+				fx->Effect->BeginPass(0);
 				Device->SetRenderState(D3DRS_ZENABLE, Settings.ReflectionDebug == 2 ? D3DZB_FALSE : D3DZB_TRUE);	// debug 2: no depth test
 				Device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
 				Device->SetRenderState(D3DRS_ZFUNC, reversed ? D3DCMP_GREATEREQUAL : D3DCMP_LESSEQUAL);
@@ -1302,8 +1263,8 @@ void VolumetricCloudsEffect::DrawIntoReflection(IDirect3DDevice9* Device) {
 				Device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
 				Device->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
 				Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
-				Effect->EndPass();
-				EndEffect();
+				fx->Effect->EndPass();
+				fx->EndEffect();
 			}
 			Device->SetRenderTarget(0, oldTarget);
 			Device->SetDepthStencilSurface(oldDepth);
@@ -1461,8 +1422,8 @@ float VolumetricCloudsEffect::CoverageFor(const Look* look, float fill) {
 	const std::vector<unsigned char>& cover = CoverFor(look);
 	if (cover.size() != 64 * 64) return fill;
 	const float tile = (std::max)(Settings.WeatherSize * look->params.WeatherTile, 100.0f);
-	const float px = TheRenderManager->CameraPosition.x / 70.0f + (float)windX;
-	const float py = TheRenderManager->CameraPosition.y / 70.0f + (float)windY;
+	const float px = TheRenderManager->CameraPosition.x / 70.0f + (float)windClock.windX;
+	const float py = TheRenderManager->CameraPosition.y / 70.0f + (float)windClock.windY;
 	int counts[256] = {};
 	int total = 0;
 	for (int j = -10; j <= 10; j++) {

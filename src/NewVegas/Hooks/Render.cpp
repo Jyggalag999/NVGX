@@ -16,6 +16,47 @@
 #include <unordered_set>
 #include <intrin.h>	// _ReturnAddress (ScopeScene)
 
+// WaterReflectionSkip: set when a WATER pixel shader is bound in the main view, cleared at each reflection render
+static bool WaterDrawnSinceReflection = true;
+static int WaterQuietFrames = 0;
+static unsigned WaterSkipped = 0, WaterRan = 0;
+// Water pixels of the main view: one occlusion query per run of consecutive WATER binds, read at the next reflection render.
+static const int WaterQueryMax = 8;
+static IDirect3DQuery9* WaterQueries[WaterQueryMax] = {};
+static int WaterQueriesIssued = 0;		// issued (ended) since the last read
+static bool WaterQueryOpen = false;
+static unsigned WaterScreenPixels = 0;
+static unsigned long long WaterPixelsLast = 0;	// water pixels of the last finished frame
+static bool WaterPixelsKnown = false;
+static unsigned WaterHalfToggle = 0, WaterHalfSkipped = 0;
+static unsigned WaterBindsFrame = 0, WaterDiagFrames = 0;
+static DWORD WaterDiagLast = 0;
+static void WaterQueryEnd() {
+	if (!WaterQueryOpen) return;
+	WaterQueries[WaterQueriesIssued++]->Issue(D3DISSUE_END);
+	WaterQueryOpen = false;
+}
+static void WaterQueryBegin(IDirect3DDevice9* device) {
+	if (WaterQueryOpen || WaterQueriesIssued >= WaterQueryMax) return;
+	IDirect3DQuery9*& q = WaterQueries[WaterQueriesIssued];
+	if (!q && FAILED(device->CreateQuery(D3DQUERYTYPE_OCCLUSION, &q))) { q = nullptr; return; }
+	if (!WaterScreenPixels) { D3DVIEWPORT9 vp; if (SUCCEEDED(device->GetViewport(&vp))) WaterScreenPixels = vp.Width * vp.Height; }
+	q->Issue(D3DISSUE_BEGIN);
+	WaterQueryOpen = true;
+}
+// Called at the reflection render (once a frame, before the main view's water): sums last frame's queries.
+static void WaterQueriesRead() {
+	WaterQueryEnd();
+	unsigned long long sum = 0; bool ok = WaterQueriesIssued > 0 || WaterPixelsKnown;
+	for (int i = 0; i < WaterQueriesIssued; i++) {
+		DWORD px = 0;
+		if (WaterQueries[i]->GetData(&px, sizeof(px), 0) != S_OK) { ok = false; break; }	// not ready: no stall, keep the old count
+		sum += px;
+	}
+	if (WaterQueriesIssued > 0 && ok) { WaterPixelsLast = sum; WaterPixelsKnown = true; }
+	WaterQueriesIssued = 0;
+}
+
 // A plugin's extra camera drawing the world (B42 Optics' picture-in-picture scope; core/ScopeCamera.h). Adapted from Vegas
 // Shaders' Render.cpp namespace ScopeScene. Both functions are cdecl. The game calls them itself too (world scene, screen
 // splatter, menus' 3D views, cube maps): those calls come from inside FalloutNV.exe and pass straight through. A call from a
@@ -146,6 +187,7 @@ namespace ScopeScene {
 		// The scope picture with its own camera's constants (without them: the main camera's of the last frame). Not for a
 		// picture drawn with the game's shaders, which read none of them.
 		const bool scope = kind == Scope;
+		const D3DXVECTOR4 mainCamera = TheRenderManager->CameraPosition;	// the last frame's, replaced by BeginExtraCamera
 		const bool gameShaders = !scope || ScopeCamera::Shaders == 2;
 		const bool own = scope && !gameShaders && ScopeCamera::OwnCamera && TheShaderManager->BeginExtraCamera(camera, width, height);
 		if (scope && !gameShaders) {
@@ -169,7 +211,13 @@ namespace ScopeScene {
 			RenderSceneNext(camera, accumulator, flag);
 			ScopeCamera::InScene = ScopeCamera::NonScope = ScopeCamera::GameShaders = ScopeCamera::GameWater = false;
 		}
-		if (own) TheShaderManager->EndExtraCamera();
+		// The sun's shadows over the finished picture: NVGX draws them as a screen pass, which only the main view gets. They need
+		// the scope camera's constants even where the picture itself was drawn without them (Shaders 2, OwnCamera off).
+		ScopeShadowsEffect* shadows = TheShaderManager->Effects.ScopeShadows;
+		const bool drawShadows = scope && ScopeCamera::Shadows && shadows;
+		const bool forShadows = drawShadows && !own && TheShaderManager->BeginExtraCamera(camera, width, height);
+		if (drawShadows && (own || forShadows)) shadows->Draw(TheRenderManager->device, camera, mainCamera);
+		if (own || forShadows) TheShaderManager->EndExtraCamera();
 		if (scope) ForceVertexConstants = ForcePixelConstants = true;	// the frame's first bind uploads the main values again
 		if (scope) ScopeCamera::ScenesDrawn++;
 		else ScopeCamera::OtherScenesDrawn++;
@@ -435,8 +483,26 @@ namespace MaterialRulesDraw {
 		TheRenderManager->device->SetVertexShaderConstantF(150, up, 1);
 	}
 
+	// Stable alpha-tested foliage (Includes/Foliage.hlsl): tells the object shaders (c195) whether this mesh is alpha
+	// tested and not blended. Only with the per-object detours: a per-bind answer would stick to later objects of a batch.
+	static float AlphaTested = 0.0f;	// what c195 holds
+	static void AlphaForObject(PBRShaders* pbr, NiGeometry* geometry) {
+		// the object shaders test the mode themselves: nothing to upload while they are not in use or foliage is off
+		if (!pbr || !pbr->Enabled || pbr->Foliage.z <= 0.0f) return;
+		float value = 0.0f;
+		if (PerObject && geometry) {
+			const NiAlphaProperty* alpha = (const NiAlphaProperty*)geometry->GetProperty(NiProperty::PropertyType::kType_Alpha);
+			if (alpha && (alpha->flags & NiAlphaProperty::TEST_ENABLE_MASK) && !(alpha->flags & NiAlphaProperty::ALPHA_BLEND_MASK)) value = 1.0f;
+		}
+		if (value == AlphaTested) return;
+		AlphaTested = value;
+		const float constant[4] = { value, 0.0f, 0.0f, 0.0f };
+		TheRenderManager->device->SetPixelShaderConstantF(195, constant, 1);
+	}
+
 	static void ForObject(NiGeometry* geometry) {
 		PBRShaders* pbr = TheShaderManager->Shaders.PBR;
+		AlphaForObject(pbr, geometry);
 		SkinForObject(pbr, geometry);
 		UpForObject(pbr, geometry);
 		if (!pbr || !pbr->Enabled || !pbr->MaterialRulesSettings.Enabled) {
@@ -554,6 +620,14 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 		gamePair || !TheSettingManager->SettingsMain.Main.RenderEffects);
 #endif
 	(*SetShaders)(This, PassIndex);
+	if (!VolumetricCloudsEffect::InReflections) {
+		const bool waterPass = PixelShader && PixelShader->Name && !strncmp(PixelShader->Name, "WATER", 5);
+		if (waterPass) {
+			WaterDrawnSinceReflection = true;
+			WaterBindsFrame++;
+			if (TheSettingManager->SettingsMain.Main.WaterReflectionHalfRate) WaterQueryBegin(TheRenderManager->device);
+		} else WaterQueryEnd();
+	}
 	// Volumetric clouds in an MSAA water reflection: the game binds a pass's textures after this point, so the water's
 	// textures are read at the bind that follows a water pass (CopyReflectionToWater).
 	if (VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds) {
@@ -569,6 +643,7 @@ void __fastcall SetShadersHook(BSShader* This, UInt32 edx, UInt32 PassIndex) {
 	if (GpuProfiler::PreOn) GpuProfiler::PreStack(PixelShader ? PixelShader->Name : (VertexShader ? VertexShader->Name : NULL));
 	if (GpuProfiler::PreOn) GpuProfiler::PreBind(TheRenderManager->device, PreShaderId(PixelShader, VertexShader));
 	MaterialRulesDraw::Skin = -1.0f;
+	MaterialRulesDraw::AlphaTested = -1.0f;
 	MaterialRulesDraw::Current[0] = -1.0f;	// new pass: NVR's SetupShader or another plugin may have written c197-c199, upload again
 	MaterialRulesDraw::ForObject(Geometry);
 	if (TheShaderManager->Shaders.ActorWetness)	// this draw's wetness (zero for anything that is not a wet actor)
@@ -718,8 +793,110 @@ void InstallRenderPassDetours() {
 	if (MaterialRulesDraw::PerObject) Logger::Log("[PBR] material rules: per-object upload via RenderPassImmediately_Standard/_Skinned");
 }
 
+// WaterReflectionSkip: the call to TESWaterSystem::UpdatePlaceableWater (0x4E21B0) at 0x4E1FA1 inside UpdateWaterSystem.
+// That function holds all the reflection work (world/sky/selective setup = culling on the render threads, and their renders)
+// and the water-depth renders; skipping the whole call keeps the render-thread stage counter consistent (it is reset at the
+// top of UpdateWaterSystem), while UpdateWaterSystem still updates underwater state, water height, sun, LOD water, actors in
+// water, displacement and sounds. Chains to whatever the call pointed at when installed.
+static bool SkipPlaceableWater = false;
+static SIZE_T UpdatePlaceableWaterTarget = 0;
+static void __fastcall UpdatePlaceableWaterHook(void* This, void* edx, NiCamera* Camera, bool ForceUpdate) {
+	if (SkipPlaceableWater) return;
+	((void (__thiscall*)(void*, NiCamera*, bool))UpdatePlaceableWaterTarget)(This, Camera, ForceUpdate);
+}
+// Screen-space water reflections: BSShaderUtil::RenderScene (0xB6C0D0) called at 0x4EB865 inside MTRenderWorldReflectionTexture
+// (0x4EB540, whose only caller is UpdatePlaceableWater 0x4E2B9F). Skipping just this call keeps everything else the function does
+// (render-thread stage wait, player un-cull, water camera release, offscreen start/stop, blur): the target is cleared, the scene is not drawn.
+static bool SkipWorldScene = false;
+static SIZE_T WorldSceneCallTarget = 0;
+static bool WorldSceneSkipInstalled = false;
+static void __cdecl WorldSceneHook(NiCamera* Camera, void* Accumulator, UInt32 Flag) {
+	if (SkipWorldScene) return;
+	((void(__cdecl*)(NiCamera*, void*, UInt32))WorldSceneCallTarget)(Camera, Accumulator, Flag);
+}
+// The same for the sky reflection map (MTRenderSkyReflectionTexture 0x4EBBE0, called from 0x4E2BC1): its RenderScene call is at 0x4EBE71.
+// The water shaders' screen-space path builds its own sky, so with it active that render is not needed either (the map is cleared only).
+static SIZE_T SkySceneCallTarget = 0;
+static bool SkipSkyScene = false;
+static void __cdecl SkySceneHook(NiCamera* Camera, void* Accumulator, UInt32 Flag) {
+	if (SkipSkyScene) return;
+	((void(__cdecl*)(NiCamera*, void*, UInt32))SkySceneCallTarget)(Camera, Accumulator, Flag);
+}
+void AttachWaterWorldSceneSkip() {
+	static const SIZE_T CallSite = 0x4EB865;
+	if (TheSettingManager->GetSettingI("Shaders.Water.ScreenReflections", "Mode") != 1) return;	// no patch while the feature is off
+	if (*(UInt8*)CallSite != 0xE8) { Logger::Log("[WaterSSPR] 0x%X is not a call (0x%02X): screen-space reflections not installed", CallSite, *(UInt8*)CallSite); return; }
+	WorldSceneCallTarget = GetRelJumpAddr(CallSite);
+	if (WorldSceneCallTarget != 0xB6C0D0 && WorldSceneCallTarget != (SIZE_T)Hooks::RenderScene)
+		Logger::Log("[WaterSSPR] the call at 0x%X already goes to 0x%X (not 0xB6C0D0): chaining to it", CallSite, WorldSceneCallTarget);
+	WriteRelCall(CallSite, (SIZE_T)WorldSceneHook);
+	WorldSceneSkipInstalled = true;
+	Logger::Log("[WaterSSPR] RenderScene call at 0x%X hooked (chains to 0x%X)", CallSite, WorldSceneCallTarget);
+	static const SIZE_T SkyCallSite = 0x4EBE71;
+	if (*(UInt8*)SkyCallSite == 0xE8) {
+		SkySceneCallTarget = GetRelJumpAddr(SkyCallSite);
+		WriteRelCall(SkyCallSite, (SIZE_T)SkySceneHook);
+		Logger::Log("[WaterSSPR] sky reflection RenderScene call at 0x%X hooked (chains to 0x%X)", SkyCallSite, SkySceneCallTarget);
+	} else Logger::Log("[WaterSSPR] 0x%X is not a call (0x%02X): the sky reflection render stays", SkyCallSite, *(UInt8*)SkyCallSite);
+}
+void AttachWaterReflectionSkip() {
+	static const SIZE_T CallSite = 0x4E1FA1;
+	if (*(UInt8*)CallSite != 0xE8) { Logger::Log("[WaterSkip] 0x%X is not a call (0x%02X): skip not installed", CallSite, *(UInt8*)CallSite); return; }
+	UpdatePlaceableWaterTarget = GetRelJumpAddr(CallSite);
+	WriteRelCall(CallSite, (SIZE_T)UpdatePlaceableWaterHook);
+	Logger::Log("[WaterSkip] UpdatePlaceableWater call at 0x%X hooked (chains to 0x%X)", CallSite, UpdatePlaceableWaterTarget);
+}
+
 void (__thiscall* RenderReflections)(WaterManager*, NiCamera*, ShadowSceneNode*) = (void (__thiscall*)(WaterManager*, NiCamera*, ShadowSceneNode*))Hooks::RenderReflections;
 void __fastcall RenderReflectionsHook(WaterManager* This, UInt32 edx, NiCamera* Camera, ShadowSceneNode* SceneNode) {
+	// Screen-space reflections: this frame the water reads its reflection from the screen, so the game's world render is skipped.
+	// Needs the cloud sky map (the sky's clouds for rays that leave the screen), an exterior and a view from above the water.
+	WaterShaders* waterShaders = TheShaderManager->Shaders.Water;
+	const bool ssprWanted = WorldSceneSkipInstalled && waterShaders && waterShaders->Sspr.Mode == 1 && TheShaderManager->GameState.isExterior &&
+		!TheShaderManager->GameState.isUnderwater && TheShaderManager->Effects.HorizonClouds && TheShaderManager->Effects.HorizonClouds->HasSkyMap();
+	if (waterShaders) waterShaders->SsprActive = ssprWanted;
+	if (TheSettingManager->SettingsMain.Main.WaterReflectionHalfRate) WaterQueriesRead();
+#ifdef NVR_DEV
+	{	// Phase A diagnostic, once a second: what the main view drew of water since the last reflection render
+		WaterDiagFrames++;
+		const DWORD now = GetTickCount();
+		if (now - WaterDiagLast >= 1000) {
+			WaterDiagLast = now;
+			Logger::Log("[WaterDiag] %u frames: WATER binds last frame %u, water pixels %s%llu of %u (%.2f%%), quiet frames %d, skipSetting %d, half %u skipped %u, runs %u skips %u",
+				WaterDiagFrames, WaterBindsFrame, WaterPixelsKnown ? "" : "(unknown) ", WaterPixelsLast, WaterScreenPixels,
+				WaterScreenPixels ? 100.0 * WaterPixelsLast / WaterScreenPixels : 0.0, WaterQuietFrames,
+				(int)TheSettingManager->SettingsMain.Main.WaterReflectionSkip, WaterHalfToggle, WaterHalfSkipped, WaterRan, WaterSkipped);
+			WaterDiagFrames = 0;
+		}
+		WaterBindsFrame = 0;
+	}
+#endif
+	if (TheSettingManager->SettingsMain.Main.WaterReflectionHalfRate && UpdatePlaceableWaterTarget && WaterPixelsKnown && WaterScreenPixels
+		&& (double)WaterPixelsLast < (double)TheSettingManager->SettingsMain.Main.WaterReflectionSmallShare * WaterScreenPixels && WaterPixelsLast > 0) {
+		// water is on screen but small: every other frame keeps the last reflection (the water itself still draws every frame)
+		if (++WaterHalfToggle & 1) {
+			WaterHalfSkipped++;
+			SkipPlaceableWater = true;
+			(*RenderReflections)(This, Camera, SceneNode);
+			SkipPlaceableWater = false;
+			return;
+		}
+	}
+	if (TheSettingManager->SettingsMain.Main.WaterReflectionSkip && UpdatePlaceableWaterTarget) {
+		// no water drawn for WaterReflectionSkipFrames frames in a row: the game's reflection render (and the clouds drawn into it) is skipped
+		// until a water shader is bound again (that frame shows the last reflection once, the next one is drawn fresh).
+		// The rest of UpdateWaterSystem still runs (see UpdatePlaceableWaterHook).
+		if (WaterDrawnSinceReflection) WaterQuietFrames = 0; else WaterQuietFrames++;
+		WaterDrawnSinceReflection = false;
+		if (WaterQuietFrames > TheSettingManager->SettingsMain.Main.WaterReflectionSkipFrames) {
+			if (!(++WaterSkipped % 600)) Logger::Log("[WaterSkip] reflection render skipped %u times, run %u times", WaterSkipped, WaterRan);
+			SkipPlaceableWater = true;
+			(*RenderReflections)(This, Camera, SceneNode);
+			SkipPlaceableWater = false;
+			return;
+		}
+		WaterRan++;
+	}
 	
 	D3DXVECTOR4* ShadowData = &TheShaderManager->Effects.ShadowsExteriors->Constants.Data;
 	float ShadowDataBackup = ShadowData->x;
@@ -737,7 +914,13 @@ void __fastcall RenderReflectionsHook(WaterManager* This, UInt32 edx, NiCamera* 
 		VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
 		// the flat clouds stay in the water's reflection, unless the volumetric ones are drawn into it (then they stay culled)
 		if (clouds && !clouds->ReflectionWanted()) clouds->RestoreGameClouds();
+		SkipWorldScene = ssprWanted;
+		SkipSkyScene = ssprWanted && SkySceneCallTarget;
+		VolumetricCloudsEffect::SuppressReflection = ssprWanted;
 		(*RenderReflections)(This, Camera, SceneNode);
+		SkipWorldScene = false;
+		SkipSkyScene = false;
+		VolumetricCloudsEffect::SuppressReflection = false;
 		if (clouds) clouds->EndReflectionPass(TheRenderManager->device);
 		if (clouds) clouds->CullGameClouds();
 	}

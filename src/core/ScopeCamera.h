@@ -7,7 +7,7 @@
 */
 namespace ScopeCamera {
 	// settings (ReadSettings)
-	inline bool Detect = true, OwnCamera = true, Clouds = true;
+	inline bool Detect = true, OwnCamera = true, Clouds = true, Shadows = true;
 	inline int Shaders = 1;		// 0 NVGX's shaders, 1 the same without parallax, 2 the game's shaders
 	inline int Water = 1;		// 1: water with the game's shaders (NVGX's read the main view's screen buffers)
 
@@ -32,6 +32,7 @@ namespace ScopeCamera {
 		Detect = TheSettingManager->GetSettingI("Main.Main.Scope", "Detect") != 0;
 		OwnCamera = TheSettingManager->GetSettingI("Main.Main.Scope", "OwnCamera") != 0;
 		Clouds = TheSettingManager->GetSettingI("Main.Main.Scope", "Clouds") != 0;
+		Shadows = TheSettingManager->GetSettingI("Main.Main.Scope", "Shadows") != 0;
 		Shaders = std::clamp(TheSettingManager->GetSettingI("Main.Main.Scope", "Shaders"), 0, 2);
 		Water = std::clamp(TheSettingManager->GetSettingI("Main.Main.Scope", "Water"), 0, 1);
 	}

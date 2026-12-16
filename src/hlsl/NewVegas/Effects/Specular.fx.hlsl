@@ -17,6 +17,8 @@ sampler2D TESR_DepthBuffer : register(s1) = sampler_state { ADDRESSU = CLAMP; AD
 sampler2D TESR_SourceBuffer : register(s2) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_NormalsBuffer : register(s3) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
 sampler2D TESR_PointShadowBuffer : register(s4) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = NONE; MINFILTER = NONE; MIPFILTER = NONE; };
+// the highlight after DxvkExt::DepthBlur (technique 1, our DXVK build)
+sampler2D TESR_SpecularBlurred : register(s5) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 
 static const float LumTreshold = TESR_SpecularData.x;
 static const float BlurRadius = TESR_SpecularData.y;
@@ -92,12 +94,12 @@ float4 specularHighlight( VSOUT IN) : COLOR0
 
 #define screen(base, blend)  (base + blend - base*blend)
 
-float4 CombineSpecular(VSOUT IN) :COLOR0
+float4 CombineSpecular(VSOUT IN, uniform sampler2D lightBuffer) :COLOR0
 {
 	// float4 color = float(0).xxxx;
 	float depth = smoothstep(0, farZ / 4, readDepth(IN.UVCoord));
 	float4 color = tex2D(TESR_SourceBuffer, IN.UVCoord);
-	float4 light = tex2D(TESR_RenderedBuffer, IN.UVCoord);
+	float4 light = tex2D(lightBuffer, IN.UVCoord);
     color.rgb = pows(color.rgb, 2.2); // linearise
 
 	float4 result = color;
@@ -161,6 +163,22 @@ technique
 	pass
 	{
 		VertexShader = compile vs_3_0 FrameVS();
-		PixelShader = compile ps_3_0 CombineSpecular();
+		PixelShader = compile ps_3_0 CombineSpecular(TESR_RenderedBuffer);
+	}
+}
+
+// Technique 1: the two blur passes done in compute between these two (our DXVK build).
+technique
+{
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 specularHighlight();
+	}
+
+	pass
+	{
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 CombineSpecular(TESR_SpecularBlurred);
 	}
 }

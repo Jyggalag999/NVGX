@@ -49,6 +49,8 @@ typedef std::map<std::string, D3DXVECTOR4> CustomConstants;
 
 struct		FrameVS { float x, y, z, u, v; };
 
+#include "SceneHistory.h"
+
 class FrameChain {
 public:
 	bool					Begin(IDirect3DSurface9* gameTarget);
@@ -90,6 +92,7 @@ private:
 
 __declspec(align(16)) class ShaderManager : public ShaderManagerBase { // Never disposed
 public:
+	SceneHistory			History;	// last frame's lit picture, for wet reflections and bounced light
 	static void Initialize();
 
 	void* operator new(size_t i) { return _mm_malloc(i, 16); }
@@ -160,14 +163,17 @@ public:
 		SpecularEffect*			Specular;
 		SnowEffect*				Snow;
 		SnowAccumulationEffect*	SnowAccumulation;
+		MaterialFootprintsEffect* MaterialFootprints;
 		ShadowsExteriorEffect*	ShadowsExteriors;
 		ShadowsInteriorsEffect*	ShadowsInteriors;
 		PointShadowsEffect*		PointShadows;
 		PointShadows2Effect*	PointShadows2;
 		SunShadowsEffect*		SunShadows;
+		ScopeShadowsEffect*		ScopeShadows;
 		UnderwaterEffect*		Underwater;
 		VolumetricFogEffect*	VolumetricFog;
 		VolumetricCloudsEffect*	VolumetricClouds;
+		HorizonCloudsEffect*	HorizonClouds;
 		WaterLensEffect*		WaterLens;
 		WetWorldEffect*			WetWorld;
 		SMAAEffect*				SMAA;

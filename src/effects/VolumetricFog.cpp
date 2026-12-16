@@ -89,6 +89,29 @@ void VolumetricFogEffect::UpdateSettings(){
 		Constants.Scatter2 = D3DXVECTOR4(0.0f, 0.0f, 0.0f, 0.0f);
 	}
 
+	// Fog colour (both sections). The keys are sRGB 0-255, the shader works in linear light. Strength 0 = the weather's colour.
+	{
+		auto lin = [&](const char* key) {
+			const float c = std::clamp(TheSettingManager->GetSettingF(SettingCategory, key), 0.0f, 255.0f) / 255.0f;
+			return c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+		};
+		Constants.Tint = D3DXVECTOR4(lin("FogColorR"), lin("FogColorG"), lin("FogColorB"),
+			std::clamp(TheSettingManager->GetSettingF(SettingCategory, "FogColorStrength"), 0.0f, 1.0f));
+	}
+
+	// Dense fog bank (exteriors, off while DenseFogAmount = 0): constant up to DenseFogTop metres above DenseFogBase, then thinning out.
+	Constants.Dense = Constants.Dense2 = D3DXVECTOR4(0.0f, 0.0f, 0.0f, 0.0f);
+	if (TheShaderManager->GameState.isExterior) {
+		auto F = [&](const char* key, float lo, float hi) { return std::clamp(TheSettingManager->GetSettingF(SettingCategory, key), lo, hi); };
+		const float visibility = F("DenseFogVisibility", 5.0f, 2000.0f);
+		const float unitsPerMetre = 70.0f;
+		Constants.Dense.x = F("DenseFogAmount", 0.0f, 1.0f);
+		Constants.Dense.y = 3.0f / visibility;	// Koschmieder: 95% of what is behind is gone at the visibility distance
+		Constants.Dense.z = TheSettingManager->GetSettingF(SettingCategory, "DenseFogBase") + F("DenseFogTop", 1.0f, 2000.0f) * unitsPerMetre;
+		Constants.Dense.w = F("DenseFogFade", 1.0f, 500.0f);
+		Constants.Dense2 = D3DXVECTOR4(F("DenseFogSky", 0.0f, 1.0f), F("DenseFogNoise", 0.0f, 1.0f), F("DenseFogSunGlow", 0.0f, 2.0f), visibility * 4.0f);
+	}
+
 	// Mist pockets in low ground (off while MistStrength = 0). Exteriors only.
 	mistStrength = TheShaderManager->GameState.isExterior ? TheSettingManager->GetSettingF(SettingCategory, "MistStrength") : 0.0f;
 	if (TheShaderManager->GameState.isExterior) {
@@ -150,6 +173,9 @@ void VolumetricFogEffect::RegisterConstants(){
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogData", &Constants.Data);
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogMist", &Constants.Mist);
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogMist2", &Constants.Mist2);
+	TheShaderManager->RegisterConstant("TESR_VolumetricFogTint", &Constants.Tint);
+	TheShaderManager->RegisterConstant("TESR_VolumetricFogDense", &Constants.Dense);
+	TheShaderManager->RegisterConstant("TESR_VolumetricFogDense2", &Constants.Dense2);
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogScatter", &Constants.Scatter);
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogScatter2", &Constants.Scatter2);
 	TheShaderManager->RegisterConstant("TESR_VolumetricFogModern", &Constants.Modern[0]);
@@ -173,10 +199,22 @@ bool VolumetricFogEffect::CanComposite() {
 		TheShaderManager->Chain.IsActive();
 }
 
+// The dense fog bank goes over the finished fog in its own technique (the fused composite has no constant registers left for it).
+// No source buffer: that keeps the picture from before the fog, as after the fog pass alone.
+void VolumetricFogEffect::RenderDenseFog(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget) {
+	const UINT kDenseTechnique = 2;		// VolumetricFog.fx.hlsl: 0 the fog, 1 CompositeFog, 2 DenseFog
+	if (Constants.Dense.x <= 0.0f || !Effect || !Effect->GetTechniqueByName("DenseFog")) return;
+	const float fogTime = renderTime;
+	// the fog pass just swapped the frame chain's buffers: take the current picture, not the surface handed to the fog
+	EffectRecord::Render(Device, RenderTarget, TheTextureManager->RenderedSurface, kDenseTechnique, false, nullptr);
+	renderTime += fogTime;
+}
+
 void VolumetricFogEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface,
 	UINT techniqueIndex, bool ClearRenderTarget, IDirect3DSurface9* SourceBuffer) {
 	if (!compositeShadow && !compositeAO) {
 		EffectRecord::Render(Device, RenderTarget, RenderedSurface, techniqueIndex, ClearRenderTarget, SourceBuffer);
+		RenderDenseFog(Device, RenderTarget);
 		return;
 	}
 	if (!Enabled || !Effect || !ShouldRender()) { renderTime = 0; return; }
@@ -226,4 +264,5 @@ void VolumetricFogEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Re
 		reported = true;
 	}
 	renderTime = timer.LogTime("VolumetricFog::Composite");
+	RenderDenseFog(Device, RenderTarget);
 }

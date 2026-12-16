@@ -61,7 +61,7 @@ sampler3D TESR_CloudShape : register(s2) = sampler_state { ADDRESSU = WRAP; ADDR
 sampler3D TESR_CloudDetail : register(s3) = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; ADDRESSW = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_CloudWeather : register(s4) = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_BlueNoiseSampler : register(s5) < string ResourceName = "Effects\bluenoise256.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
-sampler2D TESR_CloudCurrent : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+sampler2D TESR_CloudCurrent : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };   // linear: the Temporal box (texel-centre reads stay exact)
 sampler2D TESR_CloudHistory : register(s7) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 sampler3D TESR_NoiseVolume : register(s8) < string ResourceName = "Effects\NoiseVolume.dds"; > = sampler_state { ADDRESSU = WRAP; ADDRESSV = WRAP; ADDRESSW = WRAP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 // Cloud looks (VolumetricClouds.cpp): s2 / s3 / s4 are look A (pointer-bound, the default look's textures when no library), these three look B.
@@ -386,9 +386,12 @@ float4 TemporalPS(VSOUT IN, float2 vpos : VPOS) : COLOR0 {
 	float2 blockUV = (block + 0.5) * TESR_CloudsBlocks.xy;
 	float4 current = tex2Dlod(TESR_CloudCurrent, float4(blockUV, 0, 0));
 	float4 lo = current, hi = current;
+	// The box the history is held in, from this frame's march read bilinearly around the pixel's own position: it changes
+	// smoothly from pixel to pixel. Built from the block's texels (the same box for all four pixels of a block), it showed as
+	// blocks whenever the clouds changed faster than the history follows (look fades, coverage swings, patches fading in or out).
 	[unroll] for (int y = -1; y <= 1; y++) {
 		[unroll] for (int x = -1; x <= 1; x++) {
-			float4 n = tex2Dlod(TESR_CloudCurrent, float4(blockUV + float2(x, y) * TESR_CloudsBlocks.xy, 0, 0));
+			float4 n = tex2Dlod(TESR_CloudCurrent, float4(uv + float2(x, y) * TESR_CloudsBlocks.xy, 0, 0));
 			lo = min(lo, n); hi = max(hi, n);
 		}
 	}

@@ -41,6 +41,8 @@ public:
 		D3DXVECTOR4		Data;
 		D3DXVECTOR4		FormatData;
 		D3DXVECTOR4		ScreenSpaceData;
+		D3DXVECTOR4		ContactData;	// x = 1: Bend contact march, y = samples, z = ray length, w = surface thickness (of depth)
+		D3DXVECTOR4		ContactData2;	// x = hard samples, y = fade samples, z = TAA frame index, w = debug view
 		D3DXVECTOR4		OrthoData;
 		D3DXVECTOR4		ShadowFade;
 		D3DXVECTOR4		ForwardData;	// x: lit shaders read the maps (main view only), y: the forward mark is valid this frame
@@ -99,9 +101,16 @@ public:
 		bool				Mipmaps;
 		bool				LimitFrequency;
 		bool				SpreadLod;
+		bool				LodOnDemand;		// keep the finished LOD cascade; build a new one only when the sun, the camera, the cell or a timer asks
+		float				LodRedrawMove;		// share of Distance the camera may move before a rebuild
+		float				LodMovingSeconds;	// LodOnDemand with moving forms in the LOD cascade: rebuild at least this often
+		float				LodRedrawSeconds;	// rebuild at least this often (real seconds)
 		int					Anisotropy;
 		float				Distance;
 		float				CascadeLambda;
+		float				ThinCasterTexels;	// wires thinner than this many texels get a wireframe outline (0 = off)
+		float				ThinCasterWidth;	// extra outline width, in texels
+		int					ThinCasterDebug;	// 0 off, 1 thin casters only, 2 outline without shifted copies, 3 no outline
 	};
 
 	struct OrthoStruct {
@@ -196,6 +205,7 @@ public:
 
 	// Forward sun shadows ([_Shaders.ShadowsExteriors.Main] ForwardShadows): the lit shaders mark their pixels with distance and sun share (Includes/ForwardShadow.hlsl)
 	bool		ForwardEnabled = false;		// setting and shadow maps on, exterior (UpdateConstants)
+	bool		ContactTemporal = false;	// contact march with TAA jitter this frame (UpdateConstants)
 	bool		ForwardInWorld = false;		// inside the main view's world pass
 	bool		ForwardMarkBound = false;	// RT1 is our mark
 	IDirect3DSurface9* ForwardWorldTarget = nullptr;	// RT0 of the main world pass (not referenced)

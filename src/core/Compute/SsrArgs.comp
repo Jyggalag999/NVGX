@@ -1,0 +1,5 @@
+// Hi-Z SSR, step 1 of 3: empty the tile list (indirect dispatch arguments 0, 1, 1).
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer TileList { uint GroupsX, GroupsY, GroupsZ, Count; uint Tiles[]; };
+void main() { GroupsX = 0u; GroupsY = 1u; GroupsZ = 1u; Count = 0u; }

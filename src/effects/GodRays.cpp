@@ -1,4 +1,6 @@
 #include "GodRays.h"
+#include "CloudCommon.h"
+#include "HorizonClouds.h"
 #include "../core/GpuProfiler.h"
 
 void GodRaysEffect::UpdateConstants() {
@@ -6,7 +8,8 @@ void GodRaysEffect::UpdateConstants() {
 	Constants.Ray.w = rayVisibility * sunGlareEnabled ? TheShaderManager->ShaderConst.sunGlare : 1.0;
 	// the cloud buffer is only current while the volumetric clouds are drawn
 	VolumetricCloudsEffect* clouds = TheShaderManager->Effects.VolumetricClouds;
-	Constants.Cloud.x = clouds && clouds->Enabled && clouds->Effect && clouds->ShouldRender() ? cloudMask : 0.0f;
+	const HorizonCloudsEffect* horizon = TheShaderManager->Effects.HorizonClouds;	// its buffer stands in while it is the renderer
+	Constants.Cloud.x = (CloudCommon::HorizonActive ? horizon->RecentlyDrawn() : clouds && clouds->Enabled && clouds->Effect && clouds->ShouldRender()) ? cloudMask : 0.0f;
 }
 
 void GodRaysEffect::UpdateSettings(){

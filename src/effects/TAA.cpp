@@ -13,7 +13,14 @@ void TAAEffect::RegisterConstants() {
 }
 
 bool TAAEffect::EnsureTextures() {
-	if (HistorySurface) return true;
+	const UINT width = TheRenderManager->width, height = TheRenderManager->height;
+	if (HistorySurface && width == historyWidth && height == historyHeight) return true;
+	if (HistorySurface) { HistorySurface->Release(); HistorySurface = nullptr; }
+	if (HistoryTexture) { HistoryTexture->Release(); HistoryTexture = nullptr; }
+	if (width != historyWidth || height != historyHeight) texturesFailed = false;
+	historyWidth = width;
+	historyHeight = height;
+	historyValid = false;
 	if (texturesFailed) return false;
 	TheTextureManager->InitTexture("TESR_TAAHistoryBuffer", &HistoryTexture, &HistorySurface, TheRenderManager->width, TheRenderManager->height, D3DFMT_A16B16G16R16F);
 	texturesFailed = !HistorySurface;
@@ -75,7 +82,8 @@ bool TAAEffect::WillResolveThisFrame() {
 
 void TAAEffect::BeginJitter(bool firstWorld) {
 	EndJitter();
-	if (Enabled && Effect && !HistorySurface) EnsureTextures();
+	drawnShiftX = drawnShiftY = 0.0f;
+	if (Enabled && Effect) EnsureTextures();
 	if (!WillResolveThisFrame()) return;
 	NiCamera* camera = WorldSceneGraph ? WorldSceneGraph->camera : nullptr;
 	if (!camera || camera->Frustum.Ortho) return;
@@ -85,6 +93,8 @@ void TAAEffect::BeginJitter(bool firstWorld) {
 	const float jitterY = Halton(index, 3) - 0.5f;
 	frustumShiftX = jitterX * (camera->Frustum.Right - camera->Frustum.Left) / (float)TheRenderManager->width;
 	frustumShiftY = jitterY * (camera->Frustum.Top - camera->Frustum.Bottom) / (float)TheRenderManager->height;
+	drawnShiftX = frustumShiftX;
+	drawnShiftY = frustumShiftY;
 	camera->Frustum.Left += frustumShiftX;
 	camera->Frustum.Right += frustumShiftX;
 	camera->Frustum.Top += frustumShiftY;
@@ -128,7 +138,18 @@ void TAAEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget
 	auto timer = TimeLogger();
 	GpuScope gpuScope(Device, Name);
 
-	if (TheShaderManager->GameState.isCellChanged) historyValid = false;
+	const double now = TheFrameRateManager->Time;
+	const auto& state = TheShaderManager->GameState;
+	const auto& view = TheRenderManager->viewMatrix;
+	const auto& projection = TheRenderManager->projMatrix;
+	const D3DXVECTOR4 move = TheRenderManager->CameraPosition - prevCameraPosition;
+	const auto& priorView = Constants.PrevViewTransform;
+	const float forward = historyValid ? view._13 * priorView._13 + view._23 * priorView._23 + view._33 * priorView._33 : 1.0f;
+	if (!historyValid || state.isCellChanged || state.PipBoyIsOn || now <= lastResolve || now - lastResolve > 0.2 ||
+		move.x * move.x + move.y * move.y + move.z * move.z > 90000.0f || forward < 0.7f ||
+		fabsf(projection._11 - Constants.PrevProjection.x) > 0.2f * projection._11 ||
+		fabsf(projection._22 - Constants.PrevProjection.y) > 0.2f * projection._22)
+		historyValid = false;
 	if (!historyValid) RememberCamera();
 	const D3DXVECTOR4 delta = TheRenderManager->CameraPosition - prevCameraPosition;
 	Constants.CameraDelta = D3DXVECTOR4(delta.x, delta.y, delta.z, 0.0f);
@@ -154,24 +175,25 @@ void TAAEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget
 				destination = direct ? chain.FinalSurface() : chain.Output();
 			}
 			else destination = RenderTarget;
-			Device->SetRenderTarget(0, destination);
 			GpuScope passScope(Device, PassProfileName(p));
-			Effect->BeginPass(p);
+			if (FAILED(Device->SetRenderTarget(0, destination)) || FAILED(Effect->BeginPass(p))) { ok = false; break; }
 			RebindSlotTextures();
-			Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
-			Effect->EndPass();
+			const HRESULT draw = Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
+			if (FAILED(Effect->EndPass()) || FAILED(draw)) { ok = false; break; }
 			if (chained) { if (direct) chain.CommitFinal(); else chain.Commit(); }
 			else if (RenderedSurface && RenderedSurface != RenderTarget) Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_LINEAR);
 			// the resolved frame (before sharpening) becomes the history
-			if (p == 0) Device->StretchRect(chained ? TheTextureManager->RenderedSurface : RenderTarget, NULL, HistorySurface, NULL, D3DTEXF_NONE);
+			if (p == 0 && FAILED(Device->StretchRect(chained ? TheTextureManager->RenderedSurface : RenderTarget, NULL, HistorySurface, NULL, D3DTEXF_NONE)))
+				ok = false;
 		}
-		EndEffect();
+		ok = SUCCEEDED(EndEffect()) && ok;
 	}
 	Device->SetRenderTarget(0, RenderTarget);
 
 	if (ok) {
 		RememberCamera();
 		historyValid = true;
+		lastResolve = now;
 		jitterIndex = (jitterIndex + 1) % 8;
 	}
 	else historyValid = false;

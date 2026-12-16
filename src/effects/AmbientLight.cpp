@@ -1,34 +1,17 @@
 #include "AmbientLight.h"
 #include "../core/GpuProfiler.h"
+#include "../core/DxvkExt.h"
+#include "../core/Compute/Ssgi.spv.h"
+
+// The night guard of the compute bounce: how much of GIStrength is left outdoors at night, and the linear brightness below
+// which a surface gives nothing back.
+static const float GINightShare = 0.35f;
+static const float GIDimFloor = 0.02f;
+static const float GIThickness = 0.25f;	// how thick surfaces are taken to be, as a share of Radius
 
 // Ported from NVR Unofficial Optimized (p84), GPL: half-resolution GTAO-style occlusion with a depth-aware blur and a
 // temporal keep, native D3D9 only. Passes (technique AmbientLight): 0 prepare, 1 estimate, 2 blur X, 3 blur Y,
 // 4 accumulate, 5 apply. Technique AmbientLightSmooth (2 passes) smooths the normals the estimate reads.
-
-namespace {
-	// Moves a current view-space position into the last frame's clip space (history lookup).
-	void BounceLightReprojection(const D3DXMATRIX& viewNow, const D3DXMATRIX& invViewNow,
-		const D3DXMATRIX& viewLast, const D3DXMATRIX& invViewLast, const D3DXMATRIX& projLast, D3DXMATRIX* result) {
-		double rotation[3][3];
-		for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) {
-			double sum = 0.0;
-			for (int k = 0; k < 3; k++) sum += (double)viewNow.m[k][i] * (double)viewLast.m[k][j];
-			rotation[i][j] = sum;
-		}
-		const double move[3] = { (double)invViewNow._41 - invViewLast._41, (double)invViewNow._42 - invViewLast._42,
-			(double)invViewNow._43 - invViewLast._43 };
-		double translation[3];
-		for (int j = 0; j < 3; j++) translation[j] = move[0] * viewLast.m[0][j] + move[1] * viewLast.m[1][j] + move[2] * viewLast.m[2][j];
-		D3DXMATRIX toLastView;
-		for (int i = 0; i < 3; i++) {
-			for (int j = 0; j < 3; j++) toLastView.m[i][j] = (float)rotation[i][j];
-			toLastView.m[i][3] = 0.0f;
-			toLastView.m[3][i] = (float)translation[i];
-		}
-		toLastView.m[3][3] = 1.0f;
-		D3DXMatrixMultiply(result, &toLastView, &projLast);
-	}
-}
 
 void AmbientLightEffect::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_AmbientLightData", &Constants.Data);
@@ -44,7 +27,9 @@ void AmbientLightEffect::UpdateSettings() {
 	Constants.Data2.x = std::clamp(TheSettingManager->GetSettingF(s, "DarkestOcclusion"), 0.0f, 1.0f);
 	Constants.Data2.y = std::clamp(TheSettingManager->GetSettingF(s, "BrightnessFade"), 0.0f, 4.0f);
 	Constants.Data2.z = std::clamp(TheSettingManager->GetSettingF(s, "BlurRadius"), 0.5f, 4.0f);
-	Constants.Data2.w = (float)std::clamp(TheSettingManager->GetSettingI(s, "DebugView"), 0, 11);
+	Constants.Data2.w = (float)std::clamp(TheSettingManager->GetSettingI(s, "DebugView"), 0, 12);
+	giStrength = std::clamp(TheSettingManager->GetSettingF(s, "GIStrength"), 0.0f, 2.0f);
+	giCompute = TheSettingManager->GetSettingI(s, "GICompute") != 0;
 	temporal = TheSettingManager->GetSettingI(s, "Temporal") != 0;
 	noEdgeOutline = TheSettingManager->GetSettingI(s, "NoEdgeOutline") != 0;
 	normalSmoothing = std::clamp(TheSettingManager->GetSettingI(s, "NormalSmoothing"), 0, 64);
@@ -69,6 +54,38 @@ void AmbientLightEffect::EnsureBuffers() {
 	TheTextureManager->InitTexture("NVR_AmbientLightHistory1", &historyTexture[1], &historySurface[1], width, height, D3DFMT_A16B16G16R16F);
 	TheTextureManager->InitTexture("NVR_AmbientLightOcclusion0", &occlusionHistory[0], &occlusionHistorySurface[0], width, height, D3DFMT_A16B16G16R16F);
 	TheTextureManager->InitTexture("NVR_AmbientLightOcclusion1", &occlusionHistory[1], &occlusionHistorySurface[1], width, height, D3DFMT_A16B16G16R16F);
+}
+
+bool AmbientLightEffect::EnsureComputeGI(UINT Width, UINT Height) {
+	INvgxDxvkExt* ext = DxvkExt::Get();
+	if (!ext || giFailed) return false;
+	if (giShader && giTexture) return true;
+	const NvgxBindingType bindings[] = { NVGX_BIND_CONSTANTS, NVGX_BIND_SAMPLED, NVGX_BIND_SAMPLED, NVGX_BIND_SAMPLED, NVGX_BIND_STORAGE };
+	if (FAILED(ext->CreateComputeShader(SpvSsgi, sizeof(SpvSsgi), bindings, 5, 96, &giShader)) ||
+		FAILED(ext->CreateStorageTexture(Width, Height, 1, D3DFMT_A16B16G16R16F, &giTexture))) {
+		Logger::Log("[ERROR] : AmbientLight could not set up the compute bounced light, using the pixel shader");
+		giFailed = true;
+		return false;
+	}
+	Logger::Log("AmbientLight: bounced light in compute, %u x %u", Width, Height);
+	return true;
+}
+
+// Compute/Ssgi.comp: the bounced light from the prepare target and last frame's picture, with the estimate's occlusion
+// copied beside it, so the blur reads giTexture in place of the estimate's target.
+bool AmbientLightEffect::DispatchComputeGI(UINT Width, UINT Height) {
+	const struct { D3DXMATRIX reproject; D3DXVECTOR4 projection, guard; } constants = {
+		TheShaderManager->History.Reproject,
+		D3DXVECTOR4(TheRenderManager->projMatrix._11, TheRenderManager->projMatrix._22, Constants.Data.x, Constants.Data.w),
+		D3DXVECTOR4(GIDimFloor, GIThickness * Constants.Data.x, 0.0f, 0.0f) };
+	static_assert(sizeof(constants) == 96, "Ssgi.comp constants");
+	const NvgxResource resources[] = { {}, { prepTexture, NULL, NVGX_ALL_MIPS }, { bufferTexture[0], NULL, NVGX_ALL_MIPS },
+		{ TheShaderManager->History.Texture, NULL, NVGX_ALL_MIPS }, { giTexture, NULL, 0 } };
+	if (SUCCEEDED(DxvkExt::Get()->Dispatch(giShader, resources, 5, &constants, sizeof(constants), (Width + 7) / 8, (Height + 7) / 8, 1)))
+		return true;
+	Logger::Log("[ERROR] : AmbientLight dispatch failed, using the pixel shader");
+	giFailed = true;
+	return false;
 }
 
 bool AmbientLightEffect::ShouldRender() {
@@ -199,10 +216,27 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 		D3DXVECTOR4 temporalData(temporal && continuous ? HistoryShare : 0.0f, MotionPixels, (float)(frameNumber % 1024), 0.0f);
 		D3DXMATRIX reproject;
 		D3DXMatrixIdentity(&reproject);
-		if (continuous) BounceLightReprojection(TheRenderManager->viewMatrix, TheRenderManager->InvViewMatrix, lastView, lastInvView, lastProj, &reproject);
+		if (continuous) ViewReprojection(TheRenderManager->viewMatrix, TheRenderManager->InvViewMatrix, lastView, lastInvView, lastProj, &reproject);
 		Effect->SetVector(Effect->GetParameterByName(NULL, "NVR_ALTemporal"), &temporalData);
 		Effect->SetMatrix(Effect->GetParameterByName(NULL, "NVR_ALReproject"), &reproject);
 	}
+	const bool gi = giStrength > 0.0f && TheShaderManager->History.Usable();
+	// debug views 3 to 11 show the estimate's own output
+	const bool computeGI = gi && giCompute && (Constants.Data2.w < 2.5f || Constants.Data2.w > 11.5f) &&
+		EnsureComputeGI(half.Width, half.Height);
+	bool computed = false;
+	{
+		// with the compute bounce the estimate pass makes the occlusion alone; the strength is set after the dispatch
+		D3DXVECTOR4 giData(gi && !computeGI ? giStrength : 0.0f, 0.0f, 0.0f, 0.0f);
+		D3DXMATRIX toScene;
+		if (gi) toScene = TheShaderManager->History.Reproject;
+		else D3DXMatrixIdentity(&toScene);
+		Effect->SetVector(Effect->GetParameterByName(NULL, "NVR_ALGI"), &giData);
+		Effect->SetMatrix(Effect->GetParameterByName(NULL, "NVR_ALSceneReproject"), &toScene);
+	}
+	// A debug view replaces the picture, so the usual capture after this effect would feed the view back into the bounce and
+	// fade it to black. Keep the picture as it was before this effect instead.
+	if (giStrength > 0.0f && Constants.Data2.w > 0.5f) TheShaderManager->History.Capture(Device, TheTextureManager->RenderedSurface);
 	DWORD writeMask1 = 0xF;
 	Device->GetRenderState(D3DRS_COLORWRITEENABLE1, &writeMask1);
 	Device->SetRenderState(D3DRS_COLORWRITEENABLE1, 0xF);
@@ -217,14 +251,20 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 			Device->SetTexture(5, nullptr);
 			Device->SetTexture(6, nullptr);
 			Device->SetTexture(7, nullptr);
+			Device->SetTexture(8, nullptr);
 			result = Device->SetRenderTarget(0, destination);
 			if (SUCCEEDED(result)) result = Device->SetRenderTarget(1, p == 4 ? occlusionHistorySurface[writeIndex] : nullptr);
 			if (SUCCEEDED(result)) result = Device->SetViewport(apply ? &original : &reduced);
+			if (p == 2 && computeGI && SUCCEEDED(result) && (computed = DispatchComputeGI(half.Width, half.Height))) {
+				// night guard: less of it outdoors at night
+				D3DXVECTOR4 giData(giStrength * TheShaderManager->GetTransitionValue(1.0f, GINightShare, 1.0f), 0.0f, 0.0f, 0.0f);
+				Effect->SetVector(Effect->GetParameterByName(NULL, "NVR_ALGI"), &giData);
+			}
 			if (SUCCEEDED(result)) result = Effect->BeginPass(p);
 			if (FAILED(result)) break;
 			if (p > 0) Device->SetTexture(5, prepTexture);
 			Device->SetTexture(15, TheTextureManager->DepthTextureViewModel);
-			if (p == 2) Device->SetTexture(6, bufferTexture[0]);
+			if (p == 2) Device->SetTexture(6, computed ? giTexture : bufferTexture[0]);
 			else if (p == 3) Device->SetTexture(6, bufferTexture[1]);
 			else if (p == 4) Device->SetTexture(6, bufferTexture[0]);
 			else if (p == 5) Device->SetTexture(6, bufferTexture[0]);
@@ -233,6 +273,7 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 			if (p == 4) Device->SetTexture(11, occlusionHistory[readIndex]);
 			else if (p == 5) Device->SetTexture(11, occlusionHistory[writeIndex]);
 			Device->SetTexture(1, scene);
+			if (p == 1 && gi && !computeGI) Device->SetTexture(8, TheShaderManager->History.Texture);
 			result = Device->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 2);
 			HRESULT endResult = Effect->EndPass();
 			if (SUCCEEDED(result)) result = endResult;
@@ -242,12 +283,16 @@ void AmbientLightEffect::Render(IDirect3DDevice9* Device, IDirect3DSurface9* Ren
 	Device->SetTexture(5, nullptr);
 	Device->SetTexture(6, nullptr);
 	Device->SetTexture(7, nullptr);
+	Device->SetTexture(8, nullptr);
 	Device->SetTexture(11, nullptr);
 	Device->SetTexture(15, nullptr);
 	Device->SetRenderTarget(1, nullptr);
 	Device->SetRenderState(D3DRS_COLORWRITEENABLE1, writeMask1);
 	Device->SetTexture(1, TheTextureManager->SourceTexture);
 	prepared = false;
+	if (gi && giCompute && DxvkExt::Get())
+		DxvkExt::ReportPath("GICompute", "AmbientLight", computed ? DxvkExt::Path::Compute : giFailed ? DxvkExt::Path::Failed : DxvkExt::Path::Pixel,
+			computed || giFailed ? nullptr : "debug view or buffers not ready");
 	if (SUCCEEDED(result)) {
 		historyIndex = writeIndex;
 		historyValid = true;

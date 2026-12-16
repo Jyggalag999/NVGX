@@ -47,7 +47,7 @@ void VolumetricLightEffect::UpdateConstants() {
 
 	const ShadowsExteriorEffect* shadows = TheShaderManager->Effects.ShadowsExteriors;
 	float fade = 1.0f - std::clamp(shadows->Constants.ShadowFade.x, 0.0f, 1.0f);
-	fade *= std::lerp(1.0f, Settings.RainStrength, std::clamp(TheShaderManager->Effects.Rain->Constants.RainAnimator.GetValue(), 0.0f, 1.0f));
+	fade *= std::lerp(1.0f, Settings.RainStrength, std::clamp(TheShaderManager->Effects.Rain->Constants.Data.x, 0.0f, 1.0f));
 
 	Constants.Data.x = std::lerp(n.Strength, d.Strength, day);
 	Constants.Data.y = std::lerp(n.Darken, d.Darken, day);

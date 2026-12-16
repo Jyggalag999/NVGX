@@ -25,3 +25,7 @@ Fantasy night sky	_Shaders.FantasySky.Status.Enabled	true	0	Shaders > FantasySky
 Sun glare	_Shaders.SunGlare.Status.Enabled	true	0	Shaders > SunGlare	Glow, spikes and lens ghosts when the sun is in view.
 Mesh edge blending	_Shaders.MeshBlend.Status.Enabled	true	1	Shaders > MeshBlend	Softens the hard line where two meshes cut into each other, like a rock sunk into the ground. Fairly buggy: use it with care.
 Forward shadows	_Shaders.ShadowsExteriors.Main.ForwardShadows	true	1	Shaders > ShadowsExteriors	Sun shadows only dim the sunlight: lamps, fires and glowing things stay lit inside them.
+Motion blur	_Shaders.MotionBlur.Status.Enabled	true	0	Shaders > MotionBlur	Blur that follows each pixel's distance when you turn or move; your weapon stays sharp.
+Footprints on dirt	_Shaders.MaterialFootprints.Status.Enabled	true	0	Shaders > MaterialFootprints	Prints on dirt, scrub and sand without any snow; they fade after half a minute.
+Water reflections	_Shaders.Water.ScreenReflections.Mode	1	1	Shaders > Water > ScreenReflections	Water reflects what's on screen instead of the game drawing the world twice: 1 to 2.5 ms back.
+Bounced light	_Shaders.AmbientLight.Main.GIStrength	number	0	Shaders > AmbientLight	Surfaces pick up the colour of the lit surfaces around them (needs Ambient light on).

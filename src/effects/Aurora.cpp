@@ -135,7 +135,7 @@ void AuroraEffect::UpdateConstants() {
 // water of this frame, so the water shows last frame's sky.
 void AuroraEffect::RenderDome(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget) {
 	FantasySkyEffect* fantasy = TheShaderManager->Effects.FantasySky;
-	const bool sky = fantasy && fantasy->Enabled && fantasy->Effect && fantasy->Settings.WaterReflection && fantasy->ShouldRender();
+	const bool sky = fantasy && fantasy->Enabled && fantasy->Effect && fantasy->Settings.WaterReflection && fantasy->HasSky() && fantasy->ShouldRender();
 	const bool curtains = Enabled && Effect && Settings.WaterReflection && ShouldRender();
 	Constants.Dome = D3DXVECTOR4(0.0f, 0.0f, 0.0f, 0.0f);
 	if (!(sky || curtains) || !Textures.DomeSurface) return;

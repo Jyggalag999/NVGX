@@ -70,7 +70,9 @@ void PBRMaterial(float specMask, float3 albedo, inout float roughness) {
                 roughness = lerp(TESR_MaterialRough.x, TESR_MaterialRough.y, saturate(1.0f - specMask));
         }
     #endif
-    #if defined(SPECULAR) || defined(ONLY_SPECULAR)
+    // Not in the added specular passes (2x_SPECULAR*): they have no base map, so the albedo is white, which reads as grey metal and
+    // gave the whole surface a white mirror sheen in the multi-pass path (the same surface drawn in one pass used its real colour).
+    #if defined(SPECULAR) && !defined(ONLY_SPECULAR)
         PBRMetalness = getDerivedMetallic(specMask, albedo);
         roughness = lerp(roughness, getMetalRoughness(specMask), PBRMetalness);
         PBRReflections *= lerp(1.0f, TESR_PBRMetalLook.z, PBRMetalness);
@@ -164,7 +166,14 @@ float3 getVanillaLightingAtt(float3 lightDir, float att, float3 lightColor, floa
 }
 
 // PBR
+// Least roughness of the direct-light specular. The scene target is fp16 (max 65504) and the game's light passes add up (ONE/ONE).
+// With the old 0.043 floor, a high gloss exponent with a strong mask (polished floors, bar tops) gave GGX peaks of 10^4-10^5 per light:
+// two passes on one pixel overflowed to +inf, the tonemap turned that into NaN and the surface went black (interiors, many lamps).
+// 0.089 is the floor Filament uses for half-precision targets (MIN_PERCEPTUAL_ROUGHNESS, mediump). Ambient and DebugView keep the real value.
+#define PBR_MIN_ROUGHNESS 0.089
+
 float3 getPointLightLighting(float3 lightDir, float radius, float3 lightColor, float3 viewDir, float3 normal, float3 albedo, float2 material) {
+    material.x = max(material.x, PBR_MIN_ROUGHNESS);
     lightColor = lightColor * TESR_PBRData.z;
     albedo = lerp(luma(albedo), albedo, TESR_PBRExtraData.x);
     
@@ -180,6 +189,7 @@ float3 getPointLightLighting(float3 lightDir, float radius, float3 lightColor, f
 }
 
 float3 getPointLightLightingAtt(float3 lightDir, float att, float3 lightColor, float3 viewDir, float3 normal, float3 albedo, float2 material) {
+    material.x = max(material.x, PBR_MIN_ROUGHNESS);
     lightColor = lightColor * TESR_PBRData.z;
     albedo = lerp(luma(albedo), albedo, TESR_PBRExtraData.x);
     
@@ -193,6 +203,7 @@ float3 getPointLightLightingAtt(float3 lightDir, float att, float3 lightColor, f
 }
 
 float3 getSunLighting(float3 lightDir, float3 lightColor, float3 viewDir, float3 normal, float3 albedo, float2 material) {
+    material.x = max(material.x, PBR_MIN_ROUGHNESS);
     lightColor = lightColor * TESR_PBRData.z;
     albedo = lerp(luma(albedo), albedo, TESR_PBRExtraData.x);
     

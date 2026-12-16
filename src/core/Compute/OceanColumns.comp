@@ -1,0 +1,45 @@
+// FFT ocean, second half: transform along y (one column per group), then slopes and foam into the map. Foam appears where
+// the surface folds together (Jacobian of the sideways displacement) and lingers, fading.
+#version 450
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	vec4 Data;	// x foam kept from last time, y choppiness, z foam threshold, w foam gain
+};
+layout(set = 0, binding = 1, std430) readonly buffer Rows { vec4 rows[]; };
+layout(set = 0, binding = 2, std430) buffer Foam { float foam[]; };
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D Map;	// rg slope, b foam
+
+const uint N = 256u;
+shared vec4 line[2][256];
+
+vec2 mul_(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+
+void main() {
+	uint j = gl_LocalInvocationID.x, x = gl_WorkGroupID.x;
+	line[0][j] = rows[j * N + x];
+	line[0][j + N / 2u] = rows[(j + N / 2u) * N + x];
+	uint src = 0u;
+	for (uint span = 1u; span < N; span *= 2u) {
+		barrier();
+		uint at = j % span, to = (j / span) * span * 2u + at;
+		float angle = 3.14159265 * float(at) / float(span);
+		vec2 twiddle = vec2(cos(angle), sin(angle));
+		vec4 a = line[src][j], b = line[src][j + N / 2u];
+		b = vec4(mul_(b.xy, twiddle), mul_(b.zw, twiddle));
+		line[src ^ 1u][to] = a + b;
+		line[src ^ 1u][to + span] = a - b;
+		src ^= 1u;
+	}
+	barrier();
+	for (uint half_ = 0u; half_ < 2u; half_++) {
+		uint y = j + half_ * (N / 2u);
+		vec4 v = line[src][y];
+		float jacobian = (1.0 - Data.y * v.z) * (1.0 - Data.y * v.w);
+		float fresh = clamp((Data.z - jacobian) * Data.w, 0.0, 1.0);
+		float kept = foam[y * N + x] * Data.x;
+		if (!(kept >= 0.0 && kept <= 1.0)) kept = 0.0;	// a new buffer holds anything
+		float now = max(fresh, kept);
+		foam[y * N + x] = now;
+		imageStore(Map, ivec2(x, y), vec4(v.xy, now, 0.0));
+	}
+}

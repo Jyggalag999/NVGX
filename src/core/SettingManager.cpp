@@ -277,7 +277,9 @@ bool SettingManager::Configuration::FillNode(ConfigNode* Node, const char* Secti
 	// populate node fields
 	strcpy(Node->Section, Section);
 	strcpy(Node->Key, Key);
-	strcpy(Node->Value, value.c_str());
+	if (value.size() >= sizeof(Node->Value)) Logger::Log("[ERROR] Setting %s.%s is %u characters, the most is %u: cut", Section, Key, (unsigned)value.size(), (unsigned)sizeof(Node->Value) - 1);
+	strncpy(Node->Value, value.c_str(), sizeof(Node->Value) - 1);
+	Node->Value[sizeof(Node->Value) - 1] = 0;
 	Node->Reboot = 0;
 
 	// Find midsection (usually the shader name)
@@ -624,6 +626,14 @@ void SettingManager::LoadSettings() {
 	SettingsMain.Main.SkipUnusedCubeMap = GetSettingI("Main.Main.Performance", "SkipUnusedCubeMap");
 	SettingsMain.Main.CubeMapCameraCulling = GetSettingI("Main.Main.Performance", "CubeMapCameraCulling");
 	SettingsMain.Main.LampShadowSplit = GetSettingI("Main.Main.Performance", "LampShadowSplit");
+	SettingsMain.Main.LampShadowFarEveryOther = GetSettingI("Main.Main.Performance", "LampShadowFarEveryOther");
+	SettingsMain.Main.LampShadowNearDistance = std::clamp(GetSettingI("Main.Main.Performance", "LampShadowNearDistance"), 128, 8192);
+	SettingsMain.Main.NormalsPacked10 = GetSettingI("Main.Main.Performance", "NormalsPacked10");
+	SettingsMain.Main.NormalsSinglePass = GetSettingI("Main.Main.Performance", "NormalsSinglePass");
+	SettingsMain.Main.WaterReflectionSkip = GetSettingI("Main.Main.Performance", "WaterReflectionSkip");
+	SettingsMain.Main.WaterReflectionSkipFrames = std::clamp(GetSettingI("Main.Main.Performance", "WaterReflectionSkipFrames"), 1, 60);
+	SettingsMain.Main.WaterReflectionHalfRate = GetSettingI("Main.Main.Performance", "WaterReflectionHalfRate");
+	SettingsMain.Main.WaterReflectionSmallShare = std::clamp(GetSettingF("Main.Main.Performance", "WaterReflectionSmallShare"), 0.0f, 1.0f);
 	SettingsMain.Main.LampShadowSplitStableFrames = GetSettingI("Main.Main.Performance", "LampShadowSplitStableFrames");
 	SettingsMain.Main.LampShadowSplitRebuildFaces = GetSettingI("Main.Main.Performance", "LampShadowSplitRebuildFaces");
 	SettingsMain.Main.LampShadowSplitRefreshFrames = GetSettingI("Main.Main.Performance", "LampShadowSplitRefreshFrames");
@@ -636,7 +646,6 @@ void SettingManager::LoadSettings() {
 	SettingsMain.Main.PortalLightPriority = GetSettingI("Main.Main.Performance", "PortalLightPriority");
 	SettingsMain.Main.PortalCullUnshadowed = GetSettingI("Main.Main.Performance", "PortalCullUnshadowed");
 	SettingsMain.Main.HiddenObjectCulling = GetSettingI("Main.Main.Performance", "HiddenObjectCulling");
-	SettingsMain.Main.CullingGovernor = GetSettingI("Main.Main.Occlusion", "Governor");
 	SettingsMain.Main.HiddenObjectCullingMaxAge = (UInt8)std::clamp(GetSettingI("Main.Main.Performance", "HiddenObjectCullingMaxAge"), 1, 7);
 	if (SettingsMain.Main.OriginalBehaviour) {	// stock NVR: none of our performance ports (Terrain and POM keys are gated where they are read)
 		SettingsMain.Main.FrameChain = SettingsMain.Main.ChainUsesGameTexture = SettingsMain.Main.DedicatedGodRays = false;
@@ -1053,10 +1062,16 @@ float SettingManager::GetSettingF(const char* Section, const char* Key) {
 }
 
 char* SettingManager::GetSettingS(const char* Section, const char* Key, char* Value) {
+	return GetSettingS(Section, Key, Value, 80);
+}
+
+char* SettingManager::GetSettingS(const char* Section, const char* Key, char* Value, size_t Size) {
 	Configuration::ConfigNode Node;
-	
-	strcpy(Value, "\""); //default in case the setting doesn't exist
-	if (Config.GetValue(Section, Key, Node.Value)) strcpy(Value, Node.Value);
+	if (Size == 0) return Value;
+	strcpy(Node.Value, "\""); //default in case the setting doesn't exist
+	if (!Config.GetValue(Section, Key, Node.Value)) strcpy(Node.Value, "\"");
+	strncpy(Value, Node.Value, Size - 1);
+	Value[Size - 1] = 0;
 	return Value;
 }
 
@@ -1109,6 +1124,7 @@ void SettingManager::SetSettingS(const char* Section, const char* Key, char* Val
 	Configuration::ConfigNode Node;
 
 	Config.FillNode(&Node, Section, Key);
+	if (strlen(Value) >= sizeof(Node.Value)) { Logger::Log("[ERROR] Setting %s.%s: the text is %u characters, the most is %u: not written", Section, Key, (unsigned)strlen(Value), (unsigned)sizeof(Node.Value) - 1); return; }
 	strcpy(Node.Value, Value);
 	SetSetting(&Node);
 	ReloadPending = true; // like SetSettingF: effects see the new text value on the next settings refresh
@@ -1129,7 +1145,7 @@ void SettingManager::SetSettingF(const char* Section, const char* Key, float Val
 		
 		// Handle switching shaders if the setting is Shader.<ShaderName>.Status.Enabled
 		if (!memcmp(Section, "Shaders", 7) && !memcmp(Section + strlen(Section) - 6, "Status", 6) && !memcmp(Key, "Enabled", 7)) {
-			if (((bool)atof(Node.Value) != (bool)Value) && ((bool)Value || !IsShaderForced(Node.MidSection))) TheShaderManager->SwitchShaderStatus(Node.MidSection);
+			if (((_stricmp(Node.Value, "true") == 0 || atof(Node.Value) != 0.0) != (bool)Value) && ((bool)Value || !IsShaderForced(Node.MidSection))) TheShaderManager->SwitchShaderStatus(Node.MidSection);
 		}
 		strcpy(Node.Value, ToString<bool>(Value).c_str());
 
@@ -1638,7 +1654,8 @@ void SettingManager::CreateNode(Configuration::ConfigNode* Node, const char* Sec
 void SettingManager::CreateNodeS(Configuration::ConfigNode* Node, const char* Section, const char* Key, const char* Value, bool Reboot) {
 	strcpy(Node->Section, Section);
 	strcpy(Node->Key, Key);
-	strcpy(Node->Value, Value);
+	strncpy(Node->Value, Value, sizeof(Node->Value) - 1);
+	Node->Value[sizeof(Node->Value) - 1] = 0;
 	Node->Reboot = Reboot;
 	Node->Type = Configuration::NodeType::String;
 }

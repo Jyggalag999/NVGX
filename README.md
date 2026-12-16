@@ -3,7 +3,7 @@
 NVGX (New Vegas Graphics Extender) is a graphics extender for Fallout: New Vegas. It puts performance first and
 adds new looks and tools.
 
-**Website:** https://jyggalag999.github.io/NVGX/
+**Documentation:** https://omnioculary.com/nvgx/
 
 > **Don't use NVGX together with New Vegas Reloaded or Vegas Shaders.** Run one graphics extender at a time. NVGX
 > replaces both, and your presets for them keep working. If NVGX finds one of them installed, it shows a message and
@@ -83,6 +83,10 @@ fixes the blood splash, occlusion flickering around lamps, and purple surfaces a
 3.6.0 cuts the startup shader compile from about 5 minutes to about 12 seconds with an empty cache, shows the version at startup and refuses to run with NVHR. It also fixes rocks changing colour in PBR mode when they switch to LOD.
 
 3.6.1 adds license terms for the NVGX name and for the art and documentation. No code changes.
+
+3.7.0 adds Clouds, a new cloud renderer with a choice of looks (off by default), cloud and fog colour per location, and fixes for wire shadows and PBR gloss.
+
+4.0.0 adds an optional DXVK build that NVGX runs compute versions of its effects on (with FFT ocean waves), plus contact shadows, a new motion blur, hair shading, distant foliage that stays full, flowing rivers and footprints on dirt. Water can reflect what's on screen instead of the game drawing the world twice (on through the Performance preset), and far sun shadows only rebuild when something changes. It also fixes rain puddles, wet skin, the flashlight beam, snow on water and the night rain flicker in Honest Hearts.
 
 <a id="how-to-use-it"></a>
 ![How to use it](docs/images/headers/how-to-use-it.png)
@@ -197,9 +201,10 @@ measure something, it says so.
 Honestly, the biggest jump on my PC wasn't the graphics extender at all. Swapping AMD's D3D9 driver for DXVK took me from 52-56 FPS to about
 130 in the same build, because the native driver was choking on draw calls. The extender's own passes cost 2.4-4 ms either way.
 
-It's included in [`DXVK (optional)/`](DXVK%20(optional)): DXVK 3.1.1 with one NVGX patch that stops grass, leaves, hair and
-fences turning into a dithered see-through pattern, plus its license and the patch. To use the patch, set
-`DisableTMSAAWithDXVK = false` (Main > Main > Misc). You need a GPU with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
+It's included in [`DXVK (optional)/`](DXVK%20(optional)): DXVK 3.2.1-nvgx, with its license and the patches. It stops
+grass, leaves, hair and fences turning into a dithered see-through pattern, and NVGX runs faster compute versions of
+several effects on it (and the FFT ocean waves). NVGX recognizes the build, so there's nothing to set. You need a GPU
+with Vulkan 1.3, and I've only tried it on my AMD card. If the game won't start or something looks off, delete the two
 files and you're back to normal.
 
 My `dxvk.conf` makes the launcher report the same AMD GPU as the game. DXVK only does that for `FalloutNV.exe` on its own,

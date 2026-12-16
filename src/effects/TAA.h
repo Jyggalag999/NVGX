@@ -47,15 +47,23 @@ public:
 	void	BeginJitter(bool firstWorld);
 	void	EndJitter();
 	bool	IsJitterActive() const { return jitterActive; }
+	// the jitter the current world image was drawn with, in view units at depth 1 (right, up): stays after EndJitter
+	float	DrawnShiftX() const { return drawnShiftX; }
+	float	DrawnShiftY() const { return drawnShiftY; }
+	int		FrameIndex() const { return Enabled && Settings.Jitter ? jitterIndex : 0; }	// hashed alpha moves its pattern with it
 
 private:
 	bool		historyValid = false;
+	UINT		historyWidth = 0, historyHeight = 0;
+	double		lastResolve = -1.0;
 	int			jitterIndex = 0;
 	bool		jitterActive = false;
 	bool		mipBiasActive = false;
 	NiCamera*	jitterCamera = nullptr;
 	float		frustumShiftX = 0.0f;
 	float		frustumShiftY = 0.0f;
+	float		drawnShiftX = 0.0f;
+	float		drawnShiftY = 0.0f;
 	bool		texturesFailed = false;
 	D3DXVECTOR4	prevCameraPosition = D3DXVECTOR4(0, 0, 0, 0);
 

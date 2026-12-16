@@ -1,0 +1,151 @@
+// Contact shadows on our DXVK build, after Bend Studio's wavefront march (Aldridge, Days Gone): one thread group per 64
+// pixels of one light line. The group reads the depths along its line into shared memory once, then each of its pixels
+// walks its own ray through them, two or three tests per step of the D3D9 march.
+//
+// The test on each step (bias, thin slab, hard and fading soft samples, ray length, pixel cap, screen edge, weapon) is
+// SunShadows.fx.hlsl's ContactShadow, with its "sample i" taken to be a run of pixels as long as that march's step.
+// A change to the test there must be copied here.
+//
+// Lines run through E, where the direction to the sun lands on screen. A sector is one of the four cones around E: major
+// axis x or y, going up or down it. Bands are 64 pixels of distance from E along the major axis; a band's lines are
+// E + d * (1, j / N) with N a little over the band's far distance, so they are less than a pixel apart and every pixel
+// belongs to exactly one of them: the nearest. The DLL lists the lines that cross the screen (SunShadows.cpp
+// ContactLines); one group each.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	vec4 Project;		// uv = Project.xy + Project.zw * view.xy / view.z
+	vec4 Light;			// xyz view-space direction to the sun, w +1: rays run towards E, -1: away from it
+	ivec4 Size;			// xy screen, z pixels a ray can reach, w samples
+	vec2 E;				// in pixels
+	float NearZ, FarZ;
+	float RayLength, Thickness, MaxDepth, MaxPixels;
+	float HardSamples, FadeSamples;
+	int Entries, Lines;	// used entries of Table, groups they add up to
+	ivec4 Table[240];	// per sector and band: first group, band, sector, first line j
+};
+layout(set = 0, binding = 1) uniform texture2D Depth;			// x: linear depth 0-1
+layout(set = 0, binding = 2) uniform texture2D ViewModel;		// x > 0: the first-person model
+layout(set = 0, binding = 3, r32f) uniform writeonly image2D Light01;	// light left, 1 = lit
+
+const int LINE = 512;		// small on purpose: shared memory per group limits how many groups run at once
+shared float lineZ[LINE];		// depth along the line, per pixel of the major axis; negative: nothing that can occlude
+
+void main() {
+	int group = int(gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x);
+	if (group >= Lines) return;
+	int low = 0, high = Entries - 1;
+	while (low < high) {
+		int mid = (low + high + 1) / 2;
+		if (Table[mid].x <= group) low = mid; else high = mid - 1;
+	}
+	ivec4 entry = Table[low];
+	int sector = entry.z;
+	bool yMajor = sector >= 2;
+	float sgn = (sector & 1) == 0 ? 1.0 : -1.0;
+	int major = yMajor ? Size.y : Size.x, minor = yMajor ? Size.x : Size.y;
+	float eMaj = yMajor ? E.y : E.x, eMin = yMajor ? E.x : E.y;
+
+	float near = float(entry.y * 64), far = near + 64.0;
+	float n = floor(far * 1.02) + 1.0;	// lines at most 0.98 pixels apart: room for float error in the owner test
+	int j = entry.w + group - entry.x;
+	float s = float(j) / n;
+
+	// the band's first column: d = sgn * (column + 0.5 - eMaj) >= near
+	int first = int(floor(eMaj + sgn * (near + fract(sgn * (0.5 - eMaj))) - 0.25));		// the whole number this is, whatever float error it carries
+	int stepColumn = int(sgn);
+	int towards = Light.w > 0.0 ? -1 : 1;	// in columns of d, the way a ray runs
+	int reach = Size.z;
+	int offset = towards < 0 ? reach : 0;
+
+	int count = 64 + reach;
+	for (int e = int(gl_LocalInvocationID.x); e < count; e += 64) {
+		int i = e - offset;
+		int column = first + stepColumn * i;
+		float d = sgn * (float(column) + 0.5 - eMaj);
+		float m = eMin + s * d - 0.5;
+		float z = -1.0;
+		if (d > 0.0 && column >= 0 && column < major && m > -0.5 && m < float(minor) - 0.5) {
+			int row = int(floor(m));
+			ivec2 a = yMajor ? ivec2(clamp(row, 0, minor - 1), column) : ivec2(column, clamp(row, 0, minor - 1));
+			ivec2 b = yMajor ? ivec2(clamp(row + 1, 0, minor - 1), column) : ivec2(column, clamp(row + 1, 0, minor - 1));
+			float za = texelFetch(Depth, a, 0).x * FarZ, zb = texelFetch(Depth, b, 0).x * FarZ;
+			float f = m - float(row);
+			// on the line between two pixel rows: blend them on one surface, take the nearer row across an edge
+			bool apart = abs(za - zb) > Thickness * min(za, zb);
+			z = apart ? (f < 0.5 ? za : zb) : mix(za, zb, f);
+		}
+		lineZ[e] = z;
+	}
+	barrier();
+
+	// this thread's pixel: the line's in its column, if the line is that pixel's own
+	int i = int(gl_LocalInvocationID.x);
+	int column = first + stepColumn * i;
+	float d = sgn * (float(column) + 0.5 - eMaj);
+	if (column < 0 || column >= major || d <= 0.0 || d >= far + 0.5) return;
+	int row = int(floor(eMin + s * d));
+	if (row < 0 || row >= minor) return;
+	float dMin = float(row) + 0.5 - eMin;
+	if (yMajor ? abs(dMin) >= d : abs(dMin) > d) return;
+	if (int(floor(dMin / d * n + 0.5)) != j) return;
+	ivec2 pixel = yMajor ? ivec2(row, column) : ivec2(column, row);
+
+	float z = texelFetch(Depth, pixel, 0).x * FarZ;
+	float result = 1.0;
+	if (z <= MaxDepth && z < FarZ * 0.9961 && texelFetch(ViewModel, pixel, 0).x <= 0.0) {
+		vec2 uv = (vec2(pixel) + 0.5) / vec2(Size.xy);
+		vec3 pos = vec3((uv - Project.xy) / Project.zw * z, z);
+		vec3 end = pos + Light.xyz * (RayLength * (1.0 + z / 2000.0));
+		float minZ = NearZ * 1.01;
+		if (end.z < minZ) end = mix(pos, end, clamp((z - minZ) / max(z - end.z, 0.001), 0.0, 1.0));
+		vec2 delta = Project.xy + Project.zw * end.xy / end.z - uv;
+		float lengthPx = length(delta * vec2(Size.xy));
+		if (lengthPx >= 1.0) {
+			vec2 toEdge = mix(uv, 1.0 - uv, greaterThan(delta, vec2(0.0))) / max(abs(delta), vec2(0.000001));
+			float tEnd = min(min(1.0, MaxPixels / lengthPx), min(toEdge.x, toEdge.y));
+			float samples = float(Size.w);
+			float stepPx = max(tEnd * lengthPx / (samples + 1.0), 1.0);	// how far apart the D3D9 march's samples are
+			float perColumn = sqrt(1.0 + s * s);
+			int self = i + offset;
+			// the line runs up to half a pixel beside the pixel: start from the line's own depth on the same surface
+			float z0 = lineZ[self] > 0.0 && abs(lineZ[self] - z) < Thickness * z ? lineZ[self] : z;
+			float invStart = 1.0 / z0, invEnd = 1.0 / end.z;
+			int steps = min(int(min(tEnd * lengthPx, (samples + 0.5) * stepPx) / perColumn), reach);
+			float hard = 0.0;
+			vec4 soft = vec4(0.0);
+			// two or three tests per D3D9 step are enough to miss nothing it would see
+			int stride = max(int(stepPx / (1.7 * perColumn)), 1);
+			for (int k = 1; k <= steps; k += stride) {
+				int at = self + towards * k;
+				float sceneZ = lineZ[at];
+				float dist = float(k) * perColumn;
+				float behind = 1.0 / mix(invStart, invEnd, dist / lengthPx) - sceneZ;
+				if (!(behind > sceneZ * 0.0005) || sceneZ <= 0.0) continue;
+				float thickness = Thickness * sceneZ;
+				float hit = clamp((thickness - behind) / (thickness * 0.25), 0.0, 1.0);
+				if (hit <= 0.0) continue;
+				float index = max(floor(dist / stepPx), 1.0);
+				if (index > samples) break;
+				// the weapon casts nothing onto the world (halos)
+				int c = column + stepColumn * towards * k;
+				float m = eMin + s * sgn * (float(c) + 0.5 - eMaj);
+				int r = clamp(int(floor(m)), 0, minor - 1);
+				if (texelFetch(ViewModel, yMajor ? ivec2(r, c) : ivec2(c, r), 0).x > 0.0) continue;
+				vec2 at2 = (yMajor ? vec2(m, float(c) + 0.5) : vec2(float(c) + 0.5, m)) / vec2(Size.xy);
+				hit *= clamp(min(min(at2.x, 1.0 - at2.x), min(at2.y, 1.0 - at2.y)) * 20.0, 0.0, 1.0);	// fade at the screen's edge
+				if (index <= HardSamples) {
+					hard = max(hard, hit);
+					if (hard >= 1.0) break;
+				}
+				else {
+					int set = int(index - 1.0) & 3;
+					soft[set] = max(soft[set], hit * clamp((samples - index + 1.0) / max(FadeSamples, 1.0), 0.0, 1.0));
+				}
+			}
+			result = 1.0 - max(hard, dot(soft, vec4(0.25)));
+		}
+	}
+	imageStore(Light01, pixel, vec4(result, 0.0, 0.0, 1.0));
+}

@@ -3,6 +3,7 @@
 #include "TestRunner.h"
 #include "Locations/LocationApply.h"
 #include "BenchFrame.h"
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -18,6 +19,13 @@ namespace {
 		std::string					ShotPending;	// screenshot name waiting for the next rendered frame
 		unsigned					ShotFrames = 0;
 		bool						ShotUI = false;	// name starts with "menu": taken after the ImGui menu is drawn (OnUIRendered)
+		// burst: consecutive frames copied on the GPU, saved to disk only after the last one (a screenshot stalls the game ~0.7 s, which
+		// resets TAA and everything else with a history).
+		std::string					BurstName;		// empty = none running
+		unsigned					BurstCount = 0, BurstStride = 1, BurstFrame = 0, BurstSaved = 0;
+		bool						BurstCrop = false;	// 1:1 crop (bottom centre) instead of the whole frame at 1280x720
+		double						BurstLast = 0.0, BurstMaxMs = 0.0, BurstSumMs = 0.0;
+		std::vector<IDirect3DSurface9*>	BurstSurfaces;
 		std::unordered_map<std::string, TestRunner::Command> Commands;
 	};
 	State& S() { static State s; return s; }
@@ -45,6 +53,64 @@ namespace {
 	}
 
 	const char* kFolder = "Data\\NVR_Tests\\";
+	const unsigned kBurstWidth = 1280, kBurstHeight = 720, kBurstWarmup = 40;	// warmup frames: history effects settle after the last save
+
+	void BurstEnd() {
+		State& s = S();
+		for (IDirect3DSurface9* surface : s.BurstSurfaces) if (surface) surface->Release();
+		s.BurstSurfaces.clear();
+		s.BurstName.clear();
+	}
+
+	void BurstStep(IDirect3DSurface9* apSurface) {
+		State& s = S();
+		IDirect3DDevice9* device = TheRenderManager->device;
+		const double now = TheFrameRateManager->Time;
+		if (now == s.BurstLast) return;	// same frame
+		const double ms = (now - s.BurstLast) * 1000.0;
+		s.BurstLast = now;
+		if (s.BurstSurfaces.empty()) {
+			for (unsigned i = 0; i < s.BurstCount; i++) {
+				IDirect3DSurface9* surface = nullptr;
+				if (FAILED(device->CreateRenderTarget(kBurstWidth, kBurstHeight, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr))) {
+					Logger::Log("[Test] FAIL burst %s: no surface %u", s.BurstName.c_str(), i);
+					BurstEnd();
+					return;
+				}
+				s.BurstSurfaces.push_back(surface);
+			}
+			return;
+		}
+		const unsigned frame = s.BurstFrame++;
+		if (frame < kBurstWarmup) return;
+		const unsigned n = frame - kBurstWarmup;
+		if (n) { s.BurstSumMs += ms; s.BurstMaxMs = (std::max)(s.BurstMaxMs, ms); }
+		if (n % s.BurstStride) return;
+		const unsigned index = n / s.BurstStride;
+		RECT crop;
+		crop.left = (TheRenderManager->width - kBurstWidth) / 2;
+		crop.top = TheRenderManager->height - kBurstHeight;
+		crop.right = crop.left + kBurstWidth;
+		crop.bottom = crop.top + kBurstHeight;
+		const bool cropped = s.BurstCrop && TheRenderManager->width >= kBurstWidth && TheRenderManager->height >= kBurstHeight;
+		if (FAILED(device->StretchRect(apSurface, cropped ? &crop : nullptr, s.BurstSurfaces[index], nullptr, cropped ? D3DTEXF_NONE : D3DTEXF_LINEAR))) {
+			Logger::Log("[Test] FAIL burst %s: copy %u", s.BurstName.c_str(), index);
+			BurstEnd();
+			return;
+		}
+		if (index + 1 < s.BurstCount) return;
+		unsigned saved = 0;
+		CreateDirectoryA("Data\\NVR_Tests", nullptr);
+		CreateDirectoryA("Data\\NVR_Tests\\shots", nullptr);
+		for (unsigned i = 0; i < s.BurstCount; i++) {
+			char path[MAX_PATH];
+			sprintf_s(path, "%sshots\\%s_%02u.png", kFolder, s.BurstName.c_str(), i);
+			if (SUCCEEDED(D3DXSaveSurfaceToFileA(path, D3DXIFF_PNG, s.BurstSurfaces[i], nullptr, nullptr))) saved++;
+		}
+		Logger::Log("[Test] %s burst %s: %u of %u saved, every %u frames, frame time %.1f ms avg %.1f ms max", saved == s.BurstCount ? "ok" : "FAIL",
+			s.BurstName.c_str(), saved, s.BurstCount, s.BurstStride, n ? s.BurstSumMs / n : 0.0, s.BurstMaxMs);
+		BurstEnd();
+	}
 
 	bool Load(const std::string& asFile) {
 		std::ifstream f(std::string(kFolder) + asFile);
@@ -122,6 +188,15 @@ namespace {
 		}
 		if (cmd == "reload") { if (TheLocationManager) TheLocationManager->Reload(); return true; }
 		if (cmd == "screenshot" && w.size() >= 2) { s.ShotPending = w[1]; s.ShotFrames = 0; s.ShotUI = w[1].compare(0, 4, "menu") == 0; return true; }
+		if (cmd == "burst" && w.size() >= 3) {
+			s.BurstName = w[1];
+			s.BurstCount = std::clamp(atoi(w[2].c_str()), 1, 64);
+			s.BurstStride = w.size() > 3 ? (unsigned)std::clamp(atoi(w[3].c_str()), 1, 60) : 1;
+			s.BurstCrop = w.size() > 4 && Lower(w[4]) == "crop";
+			s.BurstFrame = s.BurstSaved = s.ShotFrames = 0;
+			s.BurstLast = s.BurstMaxMs = s.BurstSumMs = 0.0;
+			return true;
+		}
 		if (cmd == "compare" || cmd == "expect") return true;	// read by the report script from the step line
 
 		auto it = s.Commands.find(cmd);
@@ -169,12 +244,16 @@ void TestRunner::Update() {
 		if (++s.ShotFrames > 120) { Logger::Log("[Test] FAIL screenshot %s was not taken", s.ShotPending.c_str()); s.ShotPending.clear(); }
 		return;
 	}
+	if (!s.BurstName.empty()) {	// recording (OnFrameRendered)
+		if (++s.ShotFrames > 6000) { Logger::Log("[Test] FAIL burst %s timed out", s.BurstName.c_str()); BurstEnd(); }
+		return;
+	}
 	if (s.WaitUntil && GetTickCount64() < s.WaitUntil) return;
 	s.WaitUntil = 0;
 	while (s.Next < s.Lines.size()) {
 		const std::string line = s.Lines[s.Next++];
 		if (!Run(line)) { s.Next = s.Lines.size(); break; }
-		if (s.WaitUntil || !s.ShotPending.empty()) return;	// later frames continue
+		if (s.WaitUntil || !s.ShotPending.empty() || !s.BurstName.empty()) return;	// later frames continue
 	}
 	s.Finished = true;
 	Logger::Log("[Test] done");
@@ -182,6 +261,7 @@ void TestRunner::Update() {
 
 void TestRunner::OnFrameRendered(IDirect3DSurface9* apSurface) {
 	State& s = S();
+	if (!s.BurstName.empty() && apSurface) { BurstStep(apSurface); return; }
 	if (s.ShotPending.empty() || s.ShotUI || !apSurface) return;
 	CreateDirectoryA("Data\\NVR_Tests", nullptr);
 	CreateDirectoryA("Data\\NVR_Tests\\shots", nullptr);

@@ -1,6 +1,10 @@
 #include "RenderPass.h"
 #include "ShadowBoneUpload.h"
 #include "OptCounters.h"
+#include <algorithm>
+#include <cfloat>
+#include <unordered_map>
+#include <vector>
 
 
 void RenderPass::RenderAccum() {
@@ -16,6 +20,9 @@ void RenderPass::RenderAccum() {
 		NiGeometry* Geo = GeometryList.top();
 		if (!Geo) { GeometryList.pop(); continue; }
 
+		const bool thin = ThinOutline && ThinTexel > 0.0f && IsThinCaster(Geo);
+		if (ThinDebug == 1 && ThinOutline && ThinTexel > 0.0f && !thin) { GeometryList.pop(); continue; }	// debug: thin casters only
+
 		UpdateConstants(Geo);
 		{
 			OPT_FROM(FromRenderPass);
@@ -24,8 +31,217 @@ void RenderPass::RenderAccum() {
 		}
 
 		RenderGeometry(Geo);
+		if (thin && ThinDebug != 3) DrawThinOutline(Geo);
 		GeometryList.pop();
 	}
+}
+
+
+// Thin-caster measure, once per mesh: split the triangles into connected pieces; for each piece, thickness =
+// area / (pi * box diagonal), which is the diameter for a tube. Elongated pieces (box diagonal at least 8x the
+// thickness) are kept with their triangles in an index buffer of our own, thinnest first, so only those pieces are
+// outlined. Outlining the whole mesh drew every triangle edge of roads, roofs and rocks that hold one small thin piece
+// into the shadow map, as extra lines on the ground. Wires are one long tube per piece; a pole sharing the mesh keeps
+// its normal shadow.
+namespace {
+	struct ThinPiece { UInt32 start; UInt32 count; float thick; float length; };	// start/count in triangles of Info.ib
+	struct ThinInfo {
+		UInt16 verts; UInt16 tris; float thick; float length;	// thick < 0: no thin piece
+		std::vector<ThinPiece> pieces;
+		std::vector<UInt16> indices;							// triangle list of the thin pieces, in piece order
+		IDirect3DIndexBuffer9* ib = nullptr;
+	};
+	std::unordered_map<NiGeometryData*, ThinInfo> sThinCache;
+
+	void ReleaseThin(ThinInfo& Info) { if (Info.ib) { Info.ib->Release(); Info.ib = nullptr; } }
+
+	constexpr UInt32 kVtblTriShapeData = 0x109DAC4;
+	constexpr UInt32 kVtblTriStripsData = 0x109D8AC;
+	constexpr UInt32 kMaxThinTris = 20000;
+
+	UInt32 FindRoot(std::vector<UInt16>& parent, UInt32 v) {
+		while (parent[v] != v) { parent[v] = parent[parent[v]]; v = parent[v]; }
+		return v;
+	}
+
+	void MeasureThin(NiGeometryData* Data, ThinInfo& Info) {
+		Info.thick = -1.0f;
+		Info.length = 0.0f;
+		const UInt32 vtbl = *(UInt32*)Data;
+		const bool isShape = vtbl == kVtblTriShapeData;
+		const bool isStrips = vtbl == kVtblTriStripsData;
+		const UInt32 verts = Data->m_usVertices;
+		const NiPoint3* pos = Data->m_pkVertex;
+		if ((!isShape && !isStrips) || !pos || verts < 3 || (Data->m_ucCompressFlags & NiGeometryData::COMPRESS_POSITION)) return;
+		if (Info.tris == 0 || Info.tris > kMaxThinTris) return;
+
+		// Triangle list (NiTriBasedGeomData: triangles at 0x40; shape: list at 0x48; strips: count 0x44, lengths 0x48, lists 0x4C).
+		std::vector<UInt16> tri;
+		tri.reserve(Info.tris * 3);
+		UInt8* raw = (UInt8*)Data;
+		if (isShape) {
+			const UInt16* list = *(UInt16**)(raw + 0x48);
+			if (!list) return;
+			tri.assign(list, list + Info.tris * 3);
+		}
+		else {
+			const UInt16 strips = *(UInt16*)(raw + 0x44);
+			const UInt16* lengths = *(UInt16**)(raw + 0x48);
+			const UInt16* lists = *(UInt16**)(raw + 0x4C);
+			if (!strips || !lengths || !lists) return;
+			for (UInt32 s = 0; s < strips; s++) {
+				const UInt16 len = lengths[s];
+				for (UInt32 i = 2; i < len; i++) {
+					const UInt16 a = lists[i - 2], b = lists[i - 1], c = lists[i];
+					if (a == b || b == c || a == c) continue;
+					tri.push_back(a); tri.push_back(b); tri.push_back(c);
+				}
+				lists += len;
+			}
+		}
+
+		std::vector<UInt16> parent(verts);
+		for (UInt32 v = 0; v < verts; v++) parent[v] = (UInt16)v;
+		for (size_t t = 0; t + 2 < tri.size(); t += 3) {
+			if (tri[t] >= verts || tri[t + 1] >= verts || tri[t + 2] >= verts) return;	// bad data: leave as not thin
+			UInt32 r0 = FindRoot(parent, tri[t]);
+			for (int k = 1; k < 3; k++) {
+				UInt32 rk = FindRoot(parent, tri[t + k]);
+				if (rk != r0) parent[rk] = (UInt16)r0;
+			}
+		}
+
+		struct Piece { float area = 0.0f; std::vector<UInt32> tris; NiPoint3 mn = { FLT_MAX, FLT_MAX, FLT_MAX }; NiPoint3 mx = { -FLT_MAX, -FLT_MAX, -FLT_MAX }; };
+		std::unordered_map<UInt32, Piece> pieces;
+		for (size_t t = 0; t + 2 < tri.size(); t += 3) {
+			Piece& p = pieces[FindRoot(parent, tri[t])];
+			p.tris.push_back((UInt32)t);
+			const NiPoint3& a = pos[tri[t]];
+			const NiPoint3& b = pos[tri[t + 1]];
+			const NiPoint3& c = pos[tri[t + 2]];
+			const D3DXVECTOR3 e1(b.x - a.x, b.y - a.y, b.z - a.z), e2(c.x - a.x, c.y - a.y, c.z - a.z);
+			D3DXVECTOR3 n;
+			D3DXVec3Cross(&n, &e1, &e2);
+			p.area += 0.5f * D3DXVec3Length(&n);
+			for (const NiPoint3* q : { &a, &b, &c }) {
+				p.mn.x = min(p.mn.x, q->x); p.mn.y = min(p.mn.y, q->y); p.mn.z = min(p.mn.z, q->z);
+				p.mx.x = max(p.mx.x, q->x); p.mx.y = max(p.mx.y, q->y); p.mx.z = max(p.mx.z, q->z);
+			}
+		}
+
+		struct Found { const Piece* p; float thick; float length; };
+		std::vector<Found> found;
+		for (auto& it : pieces) {
+			const Piece& p = it.second;
+			// Box diagonal: a wire running diagonally in its mesh is longer than any one box side.
+			const D3DXVECTOR3 size(p.mx.x - p.mn.x, p.mx.y - p.mn.y, p.mx.z - p.mn.z);
+			const float length = D3DXVec3Length(&size);
+			if (length <= 0.0f || p.area <= 0.0f) continue;
+			const float thick = p.area / (D3DX_PI * length);
+			if (length < 8.0f * thick) continue;
+			found.push_back({ &p, thick, length });
+		}
+		if (found.empty()) return;
+		std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.thick < b.thick; });
+		for (const Found& f : found) {
+			Info.pieces.push_back({ (UInt32)(Info.indices.size() / 3), (UInt32)f.p->tris.size(), f.thick, f.length });
+			for (UInt32 t : f.p->tris) { Info.indices.push_back(tri[t]); Info.indices.push_back(tri[t + 1]); Info.indices.push_back(tri[t + 2]); }
+		}
+		Info.thick = found.front().thick;
+		Info.length = found.front().length;
+	}
+
+	// Pieces of this mesh thin enough to outline in the cascade being drawn (thinner than ThinTexels texels, at least
+	// 4 texels long), as merged triangle ranges.
+	bool ThinRanges(const ThinInfo& Info, float Scale, float MaxThick, float MinLength, std::vector<std::pair<UInt32, UInt32>>& Out) {
+		Out.clear();
+		for (const ThinPiece& p : Info.pieces) {
+			if (p.thick * Scale >= MaxThick) break;	// sorted thinnest first
+			if (p.length * Scale < MinLength) continue;
+			if (!Out.empty() && Out.back().first + Out.back().second == p.start) Out.back().second += p.count;
+			else Out.push_back({ p.start, p.count });
+		}
+		return !Out.empty();
+	}
+
+	std::vector<std::pair<UInt32, UInt32>> sThinDraw;	// ranges for the geometry just tested by IsThinCaster
+	const ThinInfo* sThinDrawInfo = nullptr;
+}
+
+
+bool RenderPass::IsThinCaster(NiGeometry* Geo) {
+	NiGeometryData* Data = Geo->geomData;
+	if (!Data) return false;
+	const UInt16 tris = *(UInt16*)((UInt8*)Data + 0x40);
+	auto it = sThinCache.find(Data);
+	if (it == sThinCache.end() || it->second.verts != Data->m_usVertices || it->second.tris != tris) {
+		if (sThinCache.size() > 100000) {
+			for (auto& c : sThinCache) ReleaseThin(c.second);
+			sThinCache.clear();
+		}
+		if (it != sThinCache.end()) ReleaseThin(it->second);
+		ThinInfo info;
+		info.verts = Data->m_usVertices; info.tris = tris; info.thick = -1.0f; info.length = 0.0f;
+		MeasureThin(Data, info);
+		if (!info.indices.empty()) {
+			const UINT bytes = (UINT)(info.indices.size() * sizeof(UInt16));
+			void* dst = nullptr;
+			if (SUCCEEDED(TheRenderManager->device->CreateIndexBuffer(bytes, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &info.ib, nullptr))) {
+				if (SUCCEEDED(info.ib->Lock(0, bytes, &dst, 0))) { memcpy(dst, info.indices.data(), bytes); info.ib->Unlock(); }
+				else ReleaseThin(info);
+			}
+			if (!info.ib) { info.thick = -1.0f; info.pieces.clear(); }
+			info.indices.clear(); info.indices.shrink_to_fit();
+		}
+		it = sThinCache.insert_or_assign(Data, std::move(info)).first;
+		const ThinInfo& info2 = it->second;
+		static UInt32 logged = 0;
+		if (info2.thick >= 0.0f && logged < 200) {
+			logged++;
+			Logger::Log("[Shadows] thin caster: %s (parent %s) thickness %.2f length %.0f scale %.2f pieces %u",
+				Geo->m_pcName ? Geo->m_pcName : "?", Geo->m_parent && Geo->m_parent->m_pcName ? Geo->m_parent->m_pcName : "?",
+				info2.thick, info2.length, Geo->m_worldTransform.scale, (UInt32)info2.pieces.size());
+		}
+	}
+	const ThinInfo& info = it->second;
+	if (info.thick < 0.0f || !info.ib) return false;
+	if (!ThinRanges(info, Geo->m_worldTransform.scale, ThinTexels * ThinTexel, 4.0f * ThinTexel, sThinDraw)) return false;
+	sThinDrawInfo = &info;
+	return true;
+}
+
+
+// Redraws only the thin pieces of the geometry just drawn (ranges from IsThinCaster) as wireframe, with the mesh's own
+// vertex streams: once in place, then shifted ThinWidth texels right and up in light space.
+void RenderPass::DrawThinOutline(NiGeometry* Geo) {
+	NiGeometryBufferData* GeoData = Geo->geomData->m_pkBuffData;
+	if (!GeoData || !GeoData->VertCount || !sThinDrawInfo || !sThinDrawInfo->ib || sThinDraw.empty()) return;
+	IDirect3DDevice9* Device = TheRenderManager->device;
+	for (UInt32 i = 0; i < GeoData->StreamCount; i++) Device->SetStreamSource(i, GeoData->VBChip[i]->VB, 0, GeoData->VertexStride[i]);
+	Device->SetIndices(sThinDrawInfo->ib);
+
+	NiDX9RenderState* RenderState = TheRenderManager->renderState;
+	RenderState->SetRenderState(D3DRS_FILLMODE, D3DFILL_WIREFRAME, RenderStateArgs);
+
+	D3DXMATRIXA16& World = TheShaderManager->ShaderConst.ShadowWorld;
+	const D3DXVECTOR3 base(World._41, World._42, World._43);
+	const float step = ThinWidth * ThinTexel;
+	const D3DXVECTOR3 shifts[3] = { D3DXVECTOR3(0.0f, 0.0f, 0.0f), ThinRight * step, ThinUp * step };
+	const int copies = (step > 0.0f && ThinDebug != 2) ? 3 : 1;
+	for (int i = 0; i < copies; i++) {
+		if (i > 0) {
+			World._41 = base.x + shifts[i].x;
+			World._42 = base.y + shifts[i].y;
+			World._43 = base.z + shifts[i].z;
+			VertexShader->SetCT();
+		}
+		for (const auto& r : sThinDraw)
+			Device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, GeoData->BaseVertexIndex, 0, GeoData->VertCount, r.first * 3, r.second);
+	}
+	World._41 = base.x; World._42 = base.y; World._43 = base.z;
+
+	RenderState->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID, RenderStateArgs);
+	ThinDraws++;
 }
 
 
@@ -102,6 +318,7 @@ void RenderPass::DrawSkinnedGeometryBuffer(NiGeometry* Geo, NiGeometryBufferData
 ShadowRenderPass::ShadowRenderPass() {
 	PixelShader = TheShadowManager->ShadowMapPixel;
 	VertexShader = TheShadowManager->ShadowMapVertex;
+	ThinOutline = true;
 	RegisterConstants();
 }
 
@@ -136,6 +353,7 @@ void ShadowRenderPass::UpdateConstants(NiGeometry* Geo) {
 AlphaShadowRenderPass::AlphaShadowRenderPass() {
 	PixelShader = TheShadowManager->ShadowMapPixel;
 	VertexShader = TheShadowManager->ShadowMapVertex;
+	ThinOutline = true;
 	RegisterConstants();
 }
 
@@ -185,6 +403,27 @@ void AlphaShadowRenderPass::UpdateConstants(NiGeometry* Geo) {
 }
 
 
+static NiShadeProperty::ShaderPropType ShadowPropType(NiGeometry* Geo) {
+	BSShaderProperty* shade = (BSShaderProperty*)Geo->GetProperty(NiProperty::PropertyType::kType_Shade);
+	return shade ? (NiShadeProperty::ShaderPropType)shade->m_eShaderType : (NiShadeProperty::ShaderPropType)0;
+}
+
+
+// The diffuse texture of a lit mesh with see-through parts (alpha test or blend), null for a solid one.
+static IDirect3DBaseTexture9* SeeThroughTexture(NiGeometry* Geo) {
+#ifdef NVR_DEV
+	if (TheSettingManager->GetSettingF("Main.Develop.Main", "DebugVar3") == 7.0f) return nullptr;	// before/after shots
+#endif
+	const NiAlphaProperty* alpha = (NiAlphaProperty*)Geo->GetProperty(NiProperty::PropertyType::kType_Alpha);
+	if (!alpha || !(alpha->flags & (NiAlphaProperty::AlphaFlags::ALPHA_BLEND_MASK | NiAlphaProperty::AlphaFlags::TEST_ENABLE_MASK))) return nullptr;
+	const auto type = ShadowPropType(Geo);
+	if (type != NiShadeProperty::kProp_PPLighting && type != NiShadeProperty::kProp_Hair && type != NiShadeProperty::kProp_Lighting30) return nullptr;
+	BSShaderPPLightingProperty* shade = (BSShaderPPLightingProperty*)Geo->GetProperty(NiProperty::PropertyType::kType_Shade);
+	NiTexture* texture = shade->ppTextures[0] ? *shade->ppTextures[0] : nullptr;
+	return texture && texture->rendererData ? texture->rendererData->dTexture : nullptr;
+}
+
+
 SkinnedGeoShadowRenderPass::SkinnedGeoShadowRenderPass() {
 	PixelShader = TheShadowManager->ShadowMapPixel;
 	VertexShader = TheShadowManager->ShadowMapVertex;
@@ -205,13 +444,20 @@ bool SkinnedGeoShadowRenderPass::AccumObject(NiGeometry* Geo) {
 
 		// only accum if valid data preset
 		//if (Geo->skinInstance->SkinPartition->Partitions[0].BuffData)
-			GeometryList.push(Geo);
-	
+		// glow and other unlit effects on a body are light, not matter (the static passes skip them too)
+		if (ShadowPropType(Geo) != NiShadeProperty::kProp_NoLighting) GeometryList.push(Geo);
+
 		// we return true in any case because we still found skinned geo either way
 		return true;
 	}
 
-	return false;
+	// Skinned without a skin partition (CPU-skinned meshes such as some swaying wires). Falling through to the static pass
+	// drew it in its bind pose: a second, still shadow next to the moving one. Skip it.
+	static std::unordered_set<NiGeometryData*> logged;
+	if (logged.size() < 200 && logged.insert(Geo->geomData).second)
+		Logger::Log("[Shadows] skinned mesh without skin partition, no sun shadow: %s (parent %s)",
+			Geo->m_pcName ? Geo->m_pcName : "?", Geo->m_parent && Geo->m_parent->m_pcName ? Geo->m_parent->m_pcName : "?");
+	return true;
 }
 
 
@@ -226,6 +472,18 @@ void SkinnedGeoShadowRenderPass::UpdateConstants(NiGeometry* Geo) {
 	Constants->Data.x = 1.0f; // Type of geo (0 normal, 1 actors (skinned), 2 speedtree leaves)
 	Constants->Data.y = 0.0f; // Alpha control
 	TheRenderManager->CreateD3DMatrix(&TheShaderManager->ShaderConst.ShadowWorld, &Geo->m_worldTransform);
+
+	// Wings, fur, hair and torn skin: only the parts that are there cast a shadow, not the whole flat mesh.
+	if (IDirect3DBaseTexture9* texture = SeeThroughTexture(Geo)) {
+		Constants->Data.y = 1.0f;
+		NiDX9RenderState* RenderState = TheRenderManager->renderState;
+		RenderState->SetTexture(0, texture);
+		RenderState->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP, false);
+		RenderState->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP, false);
+		RenderState->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT, false);
+		RenderState->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT, false);
+		RenderState->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT, false);
+	}
 }
 
 

@@ -13,6 +13,7 @@ public:
 	virtual void			RegisterTextures() {};
 	virtual bool			ShouldRender() { return true; }; // reimplement in subclasses to disable render under certain conditions
 	virtual bool			SwitchEffect();
+	virtual void			BeforePass(IDirect3DDevice9* Device, UINT Pass) {}; // compute work between two passes; the last pass's result is TESR_RenderedBuffer
 	virtual const char*		PassProfileName(UINT Pass) { return nullptr; }; // GPU profiler sub-scope for a pass (literal), nullptr = none
 	virtual void			Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface, UINT techniqueIndex, bool ClearRenderTarget, IDirect3DSurface9* SourceBuffer);
 	void					ClearSampler(const char* TextureName, size_t Length);

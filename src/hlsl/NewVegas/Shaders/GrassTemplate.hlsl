@@ -16,6 +16,8 @@ float4 TESR_ViewSpaceLightDir;
 float4x4 TESR_ProjectionTransform;
 float4 TESR_ReciprocalResolution;
 float4 TESR_GrassLight;			// x translucency, y balance (share going through), z canopy occlusion
+float4 TESR_GrassFoliage;		// Includes/Foliage.hlsl
+#include "includes/Foliage.hlsl"
 
 #ifdef POINTLIGHT
 	float4 PointLightColor : register(c2);
@@ -55,6 +57,9 @@ struct VS_OUTPUT {
 
 float4 main(VS_OUTPUT IN) : COLOR0 {
 	float4 base = tex2D(DiffuseMap, IN.uv);
+	// grass is always alpha tested
+	const float2 uvDx = ddx(IN.uv), uvDy = ddy(IN.uv);
+	[flatten] if (TESR_GrassFoliage.z > 0.5f) base.a = FoliageMipAlpha(base.a, uvDx, uvDy, TESR_GrassFoliage);
 
 	float3 shadow = 1.0;
 #ifdef SHADOW
@@ -96,7 +101,14 @@ float4 main(VS_OUTPUT IN) : COLOR0 {
 #ifdef TMS
 	float alpha = saturate(base.a * 1.75) * IN.sun.a;
 #else
-	float alpha = (base.a > AlphaTestRef.x) ? IN.sun.a : 0.0;
+	// Hashed: the game's vertex shaders give no position, so the pattern is fixed to the texture (it moves with the blade)
+	float threshold = AlphaTestRef.x;
+	bool keep = base.a > threshold;
+	[flatten] if (TESR_GrassFoliage.z > 1.5f) {
+		const float footprint = max(length(uvDx), length(uvDy)) * TESR_GrassFoliage.y;
+		keep = base.a >= FoliageHashThreshold(float3(IN.uv * TESR_GrassFoliage.y, 0.0), footprint, TESR_GrassFoliage.w);
+	}
+	float alpha = keep ? IN.sun.a : 0.0;
 #endif
 	return float4(color, alpha);
 }

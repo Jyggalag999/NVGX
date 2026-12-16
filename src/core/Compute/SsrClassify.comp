@@ -1,0 +1,95 @@
+// Hi-Z SSR, step 2 of 3: which half-res texels need a reflection ray, and which 8x8 tiles hold one.
+// Every texel of Rays is written: x = -2 (trace me) or -1 (no ray, a miss), y = how far the water stands above the
+// bed, zw = the full-res pixel the ray starts from (the first of the 2x2 that can be water).
+//
+// The water test is WetWorld.fx's puddle test (Wet, "Water depth here"), made generous: the patch noise of the flat
+// puddles is taken at its highest, and roof, slope, water plane and weapon tests are left out. A texel too many costs a ray,
+// a texel too few loses a reflection. A change to the puddle depth in the shader must be copied here.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std140) uniform Constants {
+	mat4 Ortho;				// camera-relative world to the ortho map (v * M of the D3D9 shader is Ortho * v here)
+	vec4 Forward, Right, Up;	// camera-relative position of a pixel: depth * (Forward + x * Right + y * Up)
+	vec4 Camera;			// xyz camera position, w puddle draw distance
+	vec4 Level;				// TESR_WetWorldLevel: flat depth, -, -, highest rim
+	ivec4 Size;				// xy full res, zw half res
+	vec2 ViewScale;			// 1 / projection [0][0], 1 / projection [1][1]
+	float FarZ, Fill;
+};
+layout(set = 0, binding = 1) uniform texture2D Depth;	// x: linear depth 0-1
+layout(set = 0, binding = 2) uniform texture2D Mask;	// puddle levels in ortho UV space
+layout(set = 0, binding = 3, rgba32f) uniform writeonly image2D Rays;
+layout(set = 0, binding = 4, std430) buffer TileList { uint GroupsX, GroupsY, GroupsZ, Count; uint Tiles[]; };
+
+const float NOGROUND = 1e9;
+shared uint anyRay;
+
+float orthoHeight(vec2 uv, float depthValue) {
+	vec2 jx = vec2(0.5 * Ortho[0][0], -0.5 * Ortho[0][1]);
+	vec2 jy = vec2(0.5 * Ortho[1][0], -0.5 * Ortho[1][1]);
+	float det = jx.x * jy.y - jx.y * jy.x;
+	float a = (Ortho[0][2] * jy.y - jx.y * Ortho[1][2]) / det;
+	float b = (jx.x * Ortho[1][2] - jy.x * Ortho[0][2]) / det;
+	float cz = Ortho[2][2] - a * 0.5 * Ortho[2][0] + b * 0.5 * Ortho[2][1];
+	return (depthValue - a * uv.x - b * uv.y) / cz;
+}
+
+// How deep the water may stand on the pixel; -NOGROUND: none for sure.
+float waterDepth(ivec2 q) {
+	float depth = texelFetch(Depth, q, 0).x * FarZ;
+	if (depth > Camera.w || depth >= FarZ * 0.9961) return -NOGROUND;
+	vec2 uv = (vec2(q) + 0.5) / vec2(Size.xy);
+	vec3 rel = depth * (Forward.xyz + (2.0 * uv.x - 1.0) * ViewScale.x * Right.xyz - (2.0 * uv.y - 1.0) * ViewScale.y * Up.xyz);
+	vec4 ortho = Ortho * vec4(rel, 1.0);
+	ortho.xyz /= ortho.w;
+	vec2 at = vec2(ortho.x * 0.5 + 0.5, ortho.y * -0.5 + 0.5);
+	if (any(greaterThanEqual(abs(at - 0.5), vec2(0.49)))) return -NOGROUND;
+	float height = orthoHeight(at, ortho.z) - depth * 0.0006;	// the pixel shader corrects for the TAA jitter: room for it here
+
+	ivec2 last = textureSize(Mask, 0) - 1;
+	vec2 texel = at * vec2(last + 1) - 0.5;
+	vec2 f = fract(texel);
+	ivec2 corner = ivec2(floor(texel));
+	vec4 a = texelFetch(Mask, clamp(corner, ivec2(0), last), 0);
+	vec4 b = texelFetch(Mask, clamp(corner + ivec2(1, 0), ivec2(0), last), 0);
+	vec4 c = texelFetch(Mask, clamp(corner + ivec2(0, 1), ivec2(0), last), 0);
+	vec4 d = texelFetch(Mask, clamp(corner + ivec2(1, 1), ivec2(0), last), 0);
+	vec4 levels = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	// the level as BrimAt reads it: the lowest of the four texels that has water
+	vec4 r = vec4(a.r, b.r, c.r, d.r);
+	r = mix(vec4(NOGROUND), r, greaterThan(r, vec4(-NOGROUND * 0.5)));
+	float low = min(min(r.x, r.y), min(r.z, r.w));
+	levels.r = low < NOGROUND * 0.5 ? low : -NOGROUND;
+	if (any(greaterThanEqual(abs(levels.gb), vec2(NOGROUND * 0.5)))) return -NOGROUND;
+
+	float brim = levels.r - 0.7 - height - (1.0 - Fill) * Level.w;
+	float flatDepth = levels.g + Level.x * (1.3 - (1.0 - clamp(Fill * 2.0 - 1.0, 0.0, 1.0)) * 2.0) - height - levels.a * 20.0
+		- float(levels.g - height > 6.0) * 100.0;
+	float water = max(brim, flatDepth);
+	return water < 100.0 ? water : -NOGROUND;
+}
+
+void main() {
+	if (gl_LocalInvocationIndex == 0u) anyRay = 0u;
+	barrier();
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (all(lessThan(p, Size.zw))) {
+		vec4 ray = vec4(-1.0, 0.0, -1.0, 0.0);
+		for (int i = 0; i < 4 && Fill > 0.0; i++) {
+			ivec2 q = min(p * 2 + ivec2(i & 1, i >> 1), Size.xy - 1);
+			float water = waterDepth(q);
+			if (water <= -0.5) continue;
+			ray = vec4(-2.0, clamp(water, 0.0, 60.0), vec2(q));
+			atomicOr(anyRay, 1u);
+			break;
+		}
+		imageStore(Rays, p, ray);
+	}
+	memoryBarrierShared();
+	barrier();
+	if (gl_LocalInvocationIndex == 0u && anyRay != 0u) {
+		uint at = atomicAdd(GroupsX, 1u);
+		Tiles[at] = gl_WorkGroupID.x | (gl_WorkGroupID.y << 16);
+	}
+}

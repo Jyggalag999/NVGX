@@ -15,9 +15,17 @@ public:
 	};
 	RainStruct	Constants;
 	bool		hideDrops = false;
+	float		mistLight = 1.0f;
 
-	void	UpdateConstants();
+	void	UpdateWeatherState();
 	void	RegisterConstants();
 	void	UpdateSettings();
 	bool	ShouldRender();
+
+	// The mist of the Honest Hearts / 3D Rain rain models follows the scene's light. Called every frame before the world is drawn,
+	// also with the effect off.
+	void	UpdateMistLight(bool enabled);
+
+private:
+	double lastWeatherUpdate = -1.0;
 };

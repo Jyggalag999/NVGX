@@ -21,6 +21,8 @@ float4 TESR_ShadowLodCenter; // x,y,z: center (world space), w: radius
 float4 TESR_SunDirection;
 float4 TESR_CloudsShape; // x: cloud base (m)
 float4 TESR_CloudsShadow; // x: cloud shadow strength (0 = off), y: map range (m), z: map size
+float4 TESR_ContactData; // x: 1 = Bend contact march (0 = old march), y: samples, z: ray length, w: surface thickness (of depth)
+float4 TESR_ContactData2; // x: hard samples, y: fade samples, z: TAA frame index, w: debug view
 
 sampler2D TESR_DepthBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_ShadowAtlas : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
@@ -31,6 +33,15 @@ sampler2D TESR_CloudShadow : register(s5) = sampler_state { ADDRESSU = CLAMP; AD
 sampler2D TESR_DepthBufferViewModel : register(s6) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
 // forward mark (Shaders/Includes/ForwardShadow.hlsl): r = camera distance of the pixel a forward shader drew (0 = none), g = its sun share
 sampler2D TESR_ForwardMarkBuffer : register(s7) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+
+// the same depth texture as TESR_DepthBuffer, unfiltered, for the contact march
+sampler2D TESR_DepthBufferPoint : register(s8) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+
+// the light mask Core/Compute/Contact.comp marched this frame (techniques 2 and 3, our DXVK build)
+sampler2D TESR_ContactLight : register(s9) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = POINT; MINFILTER = POINT; MIPFILTER = NONE; };
+
+// the march's result after DxvkExt::DepthBlur (techniques 4 and 5, our DXVK build)
+sampler2D TESR_SunBlurred : register(s10) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = NONE; };
 
 #define SSS_STEPNUM 5
 
@@ -182,7 +193,73 @@ float GetLightAmount(float4 positionWS, float4 samplePos, float3 gx, float3 gy)
 // tailored to return a different value for each uv coord of the screen.
 float3 random(float2 seed)
 {
-	return tex2D(TESR_NoiseSampler, (seed/256 + 0.5) / TESR_ReciprocalResolution.xy).xyz;
+	return tex2Dlod(TESR_NoiseSampler, float4((seed/256 + 0.5) / TESR_ReciprocalResolution.xy, 0.0f, 0.0f)).xyz;
+}
+
+// Core/Compute/Contact.comp repeats this march's test: change both together.
+// Contact shadows after Bend Studio (Aldridge, Days Gone): a short ray towards the sun, walked in evenly spaced screen
+// steps, its depth interpolated as 1/z. The first samples give a hard shadow; the rest are collected in four interleaved
+// groups (partial coverage reads as a soft edge) and fade out towards the end of the ray. A surface counts as a thin slab,
+// its thickness relative to its depth, so the test behaves the same near and far. Returns the light left (1 = lit).
+float ContactShadow(float2 uv, float3 pos)
+{
+	float samples = TESR_ContactData.y;
+	float3 light = normalize(TESR_ViewSpaceLightDir.xyz);
+	float3 end = pos + light * (TESR_ContactData.z * (1.0f + pos.z / 2000.0f)); // a longer ray far away, or it shrinks to nothing
+	float minZ = nearZ * 1.01f;
+	if (end.z < minZ) end = lerp(pos, end, saturate((pos.z - minZ) / max(pos.z - end.z, 0.001f)));
+
+	float2 delta = projectPosition(end).xy - uv;
+	float lengthPx = length(delta / TESR_ReciprocalResolution.xy);
+	float occlusion = 0.0f;
+
+	[branch] if (lengthPx >= 1.0f) {
+		// clip the line to the screen, and cap it in pixels so the steps stay a few pixels apart close to the camera
+		float2 toEdge = (delta > 0.0f ? 1.0f - uv : uv) / max(abs(delta), 0.000001f);
+		float maxPx = samples * 4.0f / (TESR_ReciprocalResolution.y * 1080.0f);
+		float tEnd = min(min(1.0f, maxPx / lengthPx), min(toEdge.x, toEdge.y));
+		float dt = max(tEnd / (samples + 1.0f), 1.0f / lengthPx);
+
+		float jitter = tex2Dlod(TESR_NoiseSampler, float4(uv / TESR_ReciprocalResolution.xy / 256.0f, 0.0f, 0.0f)).r;
+		jitter = frac(jitter + TESR_ContactData2.z * 0.618034f); // moves every frame under TAA
+
+		float invStart = 1.0f / pos.z;
+		float invEnd = 1.0f / end.z;
+		float hard = 0.0f;
+		float4 soft = 0.0f;
+
+		// four samples at a time, so their depth fetches overlap. Sample i of a group belongs to the i-th soft group.
+		[loop]
+		for (float g = 0.0f; g < samples; g += 4.0f) {
+			float4 i = g + float4(1.0f, 2.0f, 3.0f, 4.0f);
+			float4 t = (i + jitter) * dt; // starts one step out: no self-shadow from the pixel itself
+			if (t.x > tEnd) break;
+			float4 x = uv.x + delta.x * t;
+			float4 y = uv.y + delta.y * t;
+			float4 sceneZ = float4(
+				tex2Dlod(TESR_DepthBufferPoint, float4(x.x, y.x, 0.0f, 0.0f)).x,
+				tex2Dlod(TESR_DepthBufferPoint, float4(x.y, y.y, 0.0f, 0.0f)).x,
+				tex2Dlod(TESR_DepthBufferPoint, float4(x.z, y.z, 0.0f, 0.0f)).x,
+				tex2Dlod(TESR_DepthBufferPoint, float4(x.w, y.w, 0.0f, 0.0f)).x) * farZ;
+			float4 behind = 1.0f / lerp(invStart, invEnd, t) - sceneZ;
+			float4 thickness = TESR_ContactData.w * sceneZ;
+			float4 hit = (behind > sceneZ * 0.0005f) * saturate((thickness - behind) / (thickness * 0.25f));
+			hit *= (t <= tEnd) * (i <= samples);
+			hit *= saturate(min(min(x, 1.0f - x), min(y, 1.0f - y)) * 20.0f);
+			[unroll] for (int k = 0; k < 4; k++) {
+				// the weapon casts no screen-space shadow onto the world (halos)
+				[branch] if (hit[k] > 0.0f) { if (isViewModel(float2(x[k], y[k]))) hit[k] = 0.0f; }
+			}
+			float4 first = i <= TESR_ContactData2.x;
+			float4 near = hit * first;
+			hard = max(hard, max(max(near.x, near.y), max(near.z, near.w)));
+			float4 fade = saturate((samples - i + 1.0f) / max(TESR_ContactData2.y, 1.0f));
+			soft = max(soft, hit * fade * (1.0f - first));
+		}
+		occlusion = max(hard, dot(soft, 0.25f));
+	}
+
+	return 1.0f - occlusion;
 }
 
 float4 ScreenSpaceShadow(VSOUT IN) : COLOR0
@@ -200,12 +277,22 @@ float4 ScreenSpaceShadow(VSOUT IN) : COLOR0
 
 	float bias = 0.01;
 	if (pos.z > SSS_MAXDEPTH) return float4(1.0, color.g, 0, 1); // early out for pixels further away than the max render distance
+
+	// DebugView 1: the old march on the left half of the screen, the contact march on the right
+	bool contact = TESR_ContactData.x > 0.5f && !(TESR_ContactData2.w > 0.5f && TESR_ContactData2.w < 1.5f && uv.x < 0.5f);
+	[branch] if (contact) {
+		if (pos.z < farZ * 0.9961f) // not the sky
+			color.r = lerp(ContactShadow(uv, pos), 1.0f, smoothstep(SSS_MAXDEPTH * 0.8, SSS_MAXDEPTH, pos.z));
+		else
+			color.r = 1.0f;
+		return color;
+	}
 	
     float3 random3 = random(uv);
     float rand = lerp(min(0.8f, pos.z / SSS_MAXDEPTH), 1.0f, random3.r); // some noise to vary the ray length
 
 	// scale the step with distance, and randomize length
-	float depth = getHomogenousDepth(uv) / farZ;
+	float depth = length(toWorld(uv) * readDepthLod(uv)) / farZ;
 	float3 step = pows(depth, 0.6) * (SSS_DIST / SSS_STEPNUM) * TESR_ViewSpaceLightDir.xyz * rand;
 	float thickness = pows(depth, 0.6) * SSS_THICKNESS;
 
@@ -224,8 +311,8 @@ float4 ScreenSpaceShadow(VSOUT IN) : COLOR0
 		// if (screen_pos.x > 0 && screen_pos.x < 1.0 && screen_pos.y > 0 && screen_pos.y <1){
 		float2 depth = {pos1.z, pos2.z};
 		float2 depthCompare = {
-			readDepth(projectPosition(pos1).xy),
-			readDepth(projectPosition(pos2).xy),
+			readDepthLod(projectPosition(pos1).xy),
+			readDepthLod(projectPosition(pos2).xy),
 		};
 
 		float2 depthDelta = depth - depthCompare;
@@ -242,6 +329,18 @@ float4 ScreenSpaceShadow(VSOUT IN) : COLOR0
     // save result of SSS in red channel, and fade contribution with distance
     color.r = lerp(1.0f - occlusion, 1.0, smoothstep(SSS_MAXDEPTH * 0.8, SSS_MAXDEPTH, pos.z));
     return color;
+}
+
+// ScreenSpaceShadow with the march already done: the same early outs and distance fade around the compute mask.
+float4 ContactApply(VSOUT IN) : COLOR0
+{
+	float2 uv = IN.UVCoord;
+	float4 color = tex2D(TESR_PointShadowBuffer, uv);
+	if (!TESR_ShadowScreenSpaceData.x || isViewModel(uv)) return float4(1.0, color.g, 0, 1);
+	float depth = readDepthLod(uv);
+	if (depth > SSS_MAXDEPTH) return float4(1.0, color.g, 0, 1);
+	color.r = depth < farZ * 0.9961f ? lerp(tex2Dlod(TESR_ContactLight, float4(uv, 0.0f, 0.0f)).r, 1.0f, smoothstep(SSS_MAXDEPTH * 0.8, SSS_MAXDEPTH, depth)) : 1.0f;
+	return color;
 }
 
 // UNOFFICIAL cloud shadows: sunlight let through by the volumetric clouds at a world point (game units, absolute: the map's
@@ -264,7 +363,7 @@ float CloudShadowAt(float3 worldPos)
 }
 
 // returns a shadow value from darkness setting value (full shadow) to 1 (full light)
-float4 Shadow(VSOUT IN) : COLOR0
+float4 Shadow(VSOUT IN, uniform sampler2D mask) : COLOR0
 {
 	float2 uv = IN.UVCoord;
 
@@ -272,8 +371,13 @@ float4 Shadow(VSOUT IN) : COLOR0
     float4 worldPos = reconstructWorldPosition(uv, viewDepth);
 
 	// Sample Screen Space shadows
-	float4 Shadow = tex2D(TESR_PointShadowBuffer, IN.UVCoord);
+	float4 Shadow = tex2D(mask, IN.UVCoord);
     Shadow = pow(Shadow, TESR_ShadowScreenSpaceData.w);
+	// ContactShadow DebugView: only the screen-space mask (no shadow maps, no clouds)
+	[branch] if (TESR_ContactData2.w > 0.5f) {
+		if (TESR_ContactData2.w < 1.5f && abs(uv.x - 0.5f) < TESR_ReciprocalResolution.x) return float4(0.0f, 0.0f, 0.0f, 1.0f); // divider
+		return float4(Shadow.r, 0.0f, 0.0f, 1.0f);
+	}
 	float cloud = 1.0;
 	// reconstructWorldPosition is relative to the camera (the view matrix has no translation): add the camera for the map.
 	// Not on the sky: its far-plane points under a cloud would take the cloud's shadow (a dark column in the sky).
@@ -341,7 +445,90 @@ technique {
 
     pass {
         VertexShader = compile vs_3_0 FrameVS();
-        PixelShader = compile ps_3_0 Shadow();
+        PixelShader = compile ps_3_0 Shadow(TESR_PointShadowBuffer);
     }
+
+}
+
+// The contact march without the blur: under TAA its noise moves every frame and TAA averages it.
+technique {
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 ScreenSpaceShadow();
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Shadow(TESR_PointShadowBuffer);
+	}
+
+}
+
+// Techniques 2 and 3: techniques 0 and 1 with the contact march done in compute.
+technique {
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 ContactApply();
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+	 	PixelShader = compile ps_3_0 DepthBlur(TESR_PointShadowBuffer, OffsetMaskH, TESR_ShadowScreenSpaceData.y, 3500, SSS_MAXDEPTH);
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+	 	PixelShader = compile ps_3_0 DepthBlur(TESR_PointShadowBuffer, OffsetMaskV, TESR_ShadowScreenSpaceData.y, 3500, SSS_MAXDEPTH);
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Shadow(TESR_PointShadowBuffer);
+	}
+
+}
+
+technique {
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 ContactApply();
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Shadow(TESR_PointShadowBuffer);
+	}
+
+}
+
+// Techniques 4 and 5: techniques 0 and 2 with the blur done in compute between the two passes.
+technique {
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 ScreenSpaceShadow();
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Shadow(TESR_SunBlurred);
+	}
+
+}
+
+technique {
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 ContactApply();
+	}
+
+	pass {
+		VertexShader = compile vs_3_0 FrameVS();
+		PixelShader = compile ps_3_0 Shadow(TESR_SunBlurred);
+	}
 
 }

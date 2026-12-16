@@ -189,7 +189,7 @@ ShaderRecord* ShaderRecord::LoadShader(const char* Name, const char* SubPath, Sh
 					Logger::Log("Shader loaded: %s", job.BinPath.c_str());
 				}
 				else {
-					Logger::Log("ERROR: Failed to create DirectX shader for %s", Name);
+					Logger::Log("ERROR: Failed to create DirectX shader for %s (profile %s, HRESULT 0x%08X); the game's own shader is used instead", Name, job.Profile, (unsigned)createResult);
 #ifdef NVR_DEV
 					ShaderCov::Error("create", Name, job.SrcPath.c_str());
 #endif
@@ -291,7 +291,7 @@ void ShaderRecord::CreateCT(ID3DXBuffer* ShaderSource, ID3DXConstantTable* Const
 			TextureShaderValues[TextureIndex].GetTextureRecord();
 
 			// mark this shader as needing to render depth/a buffer of the scene before the object can be rendered
-			if (!memcmp(ConstantDesc.Name, "TESR_DepthBuffer", 17)) HasDepthBuffer = true;
+			if (!memcmp(ConstantDesc.Name, "TESR_DepthBuffer", 17) || !strcmp(ConstantDesc.Name, "TESR_DepthBufferWorld")) HasDepthBuffer = true;
 			if (!memcmp(ConstantDesc.Name, "TESR_RenderedBuffer", 20)) HasRenderedBuffer = true;
 			if (!strcmp(ConstantDesc.Name, "TESR_TerrainBlendDepth")) HasTerrainBlendDepth = true;
 	
@@ -607,7 +607,7 @@ ShaderRecordVertex::ShaderRecordVertex(const char* shaderName) {
 
 ShaderRecordVertex::~ShaderRecordVertex() {
 
-	ShaderHandle->Release();
+	if (ShaderHandle) ShaderHandle->Release();
 
 }
 
@@ -620,7 +620,7 @@ ShaderRecordPixel::ShaderRecordPixel(const char* shaderName) {
 
 ShaderRecordPixel::~ShaderRecordPixel() {
 
-	ShaderHandle->Release();
+	if (ShaderHandle) ShaderHandle->Release();
 
 }
 

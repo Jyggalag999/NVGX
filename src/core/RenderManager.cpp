@@ -1,3 +1,6 @@
+#include "DxvkKind.h"
+#include "DxvkExt.h"
+
 #define RESZ_CODE 0x7FA05000
 
 void RenderManager::CreateD3DMatrix(D3DMATRIX* Matrix, NiTransform* Transform) {
@@ -358,6 +361,50 @@ bool getDXVKPresent() {
 	return false;
 }
 
+struct DxvkRuntime {
+	DxvkKind	Kind = DxvkKind::None;
+	uint32_t	Caps = 0;		// bit 0: sharpenAlphaToCoverage
+	char		Name[48] = "none";
+};
+
+static const DxvkRuntime& GetDxvkRuntime() {
+	static const DxvkRuntime runtime = [] {
+		DxvkRuntime r;
+		typedef void (__stdcall* GetInfoFunc)(uint32_t*, uint32_t*);
+		HMODULE module = GetModuleHandleA("d3d9.dll");
+		GetInfoFunc getInfo = module ? (GetInfoFunc)GetProcAddress(module, "NVGX_GetDxvkInfo") : NULL;
+		if (getInfo) {
+			uint32_t version = 0;
+			getInfo(&version, &r.Caps);
+			r.Kind = DxvkKind::Nvgx;
+			_snprintf_s(r.Name, sizeof(r.Name), _TRUNCATE, "NVGX DXVK %u.%u.%u", (version >> 16) & 0xFF, (version >> 8) & 0xFF, version & 0xFF);
+		}
+		else if (getDXVKPresent()) {
+			r.Kind = DxvkKind::Stock;
+			strcpy_s(r.Name, "stock DXVK");
+		}
+		return r;
+	}();
+	return runtime;
+}
+
+DxvkKind GetDxvkKind() { return GetDxvkRuntime().Kind; }
+const char* DxvkKindName() { return GetDxvkRuntime().Name; }
+bool DxvkSharpensCoverage() { return GetDxvkKind() == DxvkKind::Nvgx && (GetDxvkRuntime().Caps & 1); }
+
+// Our DXVK with the sharpened alpha-to-coverage keeps transparency multisampling: it does not dither.
+bool DxvkTMSAAOverridden() {
+	static const bool overridden = TheSettingManager->SettingsMain.Main.DisableTMSAAWithDXVK && GetDxvkKind() != DxvkKind::None && !DxvkSharpensCoverage();
+	return overridden;
+}
+
+std::string DxvkStatusText() {
+	std::string text = std::string("DXVK: ") + DxvkKindName();
+	if (DxvkTMSAAOverridden()) return text + ". Applied: transparency multisampling is off.";
+	if (DxvkSharpensCoverage()) return text + ". Not applied: this build keeps the edges smooth.";
+	return text + ". Not applied.";
+}
+
 const char* RenderManager::D3D9RuntimeDescription() {
 	static char text[MAX_PATH + 64] = {};
 	if (!text[0]) {
@@ -399,6 +446,8 @@ void RenderManager::Initialize() {
 	else
 		Logger::Log("ERROR: Cannot initialize the render manager. Graphics device not supported.");
 	Logger::Log("D3D9 runtime: %s", D3D9RuntimeDescription());
+	Logger::Log("DXVK: %s%s", DxvkKindName(), DxvkSharpensCoverage() ? " (sharpened alpha-to-coverage on)" : "");
+	DxvkExt::Initialize(device);
 	if (TheSettingManager->SettingsMain.Main.AnisotropicFilter >= 2) device->SetSamplerState(0, D3DSAMP_MAXANISOTROPY, TheSettingManager->SettingsMain.Main.AnisotropicFilter);
 	BackBuffer = CreateHDRRenderTarget();
 }

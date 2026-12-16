@@ -144,6 +144,9 @@ public:
 	};
 	PBRStruct	Constants;
 
+	D3DXVECTOR4	HairData = D3DXVECTOR4(0.1f, -0.1f, 80.0f, 20.0f);	// TESR_HairData (Includes/Hair.hlsl)
+	D3DXVECTOR4	HairData2 = D3DXVECTOR4(0.6f, 0.4f, 0.5f, 0.0f);	// w: 0 off, 1 strands along V, 2 along U, negative = debug
+
 	// Per-texture material rules (core/MaterialRules.h, NewVegasReloaded.dll.materials.txt), set per draw from the SetShaders hook.
 	struct MaterialRulesSettingsStruct {
 		bool Enabled = false;
@@ -152,6 +155,7 @@ public:
 		bool MetalOn = false;
 	};
 	MaterialRulesSettingsStruct	MaterialRulesSettings;
+	D3DXVECTOR4	Foliage = D3DXVECTOR4(0.0f, 1024.0f, 0.0f, 0.0f);	// TESR_Foliage (Includes/Foliage.hlsl)
 	float	SkinRoughness = 0.0f;	// least roughness of character skin drawn by the object shaders, 0 = off
 	D3DXVECTOR4	MaterialRule = D3DXVECTOR4(0.0f, 0.0f, 0.0f, 1.0f);	// x rule found, y metal strength, z 2 = full metal, w reflections
 	D3DXVECTOR4	MaterialRough = D3DXVECTOR4(-1.0f, -1.0f, 0.0f, 0.0f);	// x,y roughness range (x < 0: none), z debug view

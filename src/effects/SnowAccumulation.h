@@ -138,6 +138,13 @@ public:
 	void	UpdatePrints(float dHours, bool snowing, double frameTime);
 	void	TrackActor(UInt32 id, float x, float y, float heading, float size);
 
+	// The two blur passes in compute (DxvkExt::DepthBlur) on our DXVK build: technique 3, with the blur dispatched before its
+	// last pass.
+	bool	PrepareBlur();
+	bool	BlurSetting = false;	// [Shaders.SnowAccumulation.Main] BlurCompute
+	bool	ComputeBlur = false;	// this frame draws technique 3
+	void	BeforePass(IDirect3DDevice9* Device, UINT Pass);
+
 	void	UpdateConstants();
 	void	RegisterConstants();
 	void	RegisterTextures();
@@ -145,4 +152,11 @@ public:
 	bool	ShouldRender();
 	bool	DepthActive();
 	void	Render(IDirect3DDevice9* Device, IDirect3DSurface9* RenderTarget, IDirect3DSurface9* RenderedSurface, UINT techniqueIndex, bool ClearRenderTarget, IDirect3DSurface9* SourceBuffer) override;
+
+private:
+	void	ReleaseBlur();
+	IDirect3DTexture9*	BlurTemp = nullptr;	// G16R16F (the last pass reads red and green only), after the horizontal blur
+	IDirect3DTexture9*	Blurred = nullptr;	// G16R16F, after both; TESR_SnowBlurred
+	UInt32				blurWidth = 0, blurHeight = 0;
+	bool				blurFailed = false;
 };

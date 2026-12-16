@@ -148,6 +148,34 @@ void SkyShaders::UpdatePhysical() {
 	Constants.PhysSky.y = physSum > 1e-12f ? PhysicalSettings.Brightness * gameSum / physSum : 0.0f;
 }
 
+bool SkyShaders::PhysicalLight(D3DXVECTOR4& top, D3DXVECTOR4& horizon) {
+	const float share = Constants.PhysSky.x;
+	if (!Enabled || !PhysicalSettings.Enabled || share <= 0.0f) return false;
+	const auto& sc = TheShaderManager->ShaderConst;
+	const D3DXVECTOR3 sun(Constants.PhysSkySun.x, Constants.PhysSkySun.y, Constants.PhysSkySun.z);
+	// the horizon is sampled toward the sun, across and away (a quarter, a half, a quarter), a little above it (0.05 rad)
+	float sx = sun.x, sy = sun.y;
+	const float len = sqrtf(sx * sx + sy * sy);
+	if (len > 1e-4f) { sx /= len; sy /= len; }
+	else { sx = 1.0f; sy = 0.0f; }
+	const float ce = cosf(0.05f), se = sinf(0.05f), haze = PhysicalSettings.Haze;
+	const D3DXVECTOR3 zenith = PhysAtmosphere::Radiance(D3DXVECTOR3(0.0f, 0.0f, 1.0f), sun, 300.0f, haze);
+	const D3DXVECTOR3 low = PhysAtmosphere::Radiance(D3DXVECTOR3(sx * ce, sy * ce, se), sun, 300.0f, haze) * 0.25f
+		+ PhysAtmosphere::Radiance(D3DXVECTOR3(-sy * ce, sx * ce, se), sun, 300.0f, haze) * 0.5f
+		+ PhysAtmosphere::Radiance(D3DXVECTOR3(-sx * ce, -sy * ce, se), sun, 300.0f, haze) * 0.25f;
+	// the weather's hue, the sky tint and the sky strength, as on the drawn sky
+	auto drawn = [&](const D3DXVECTOR3& radiance, const D3DXVECTOR4& weatherColour, D3DXVECTOR4& out) {
+		const D3DXVECTOR3 sky = radiance * Constants.PhysSky.y, weather = SkyLinearize(weatherColour);
+		const D3DXVECTOR3 hue = weather / (std::max)(PhysAtmosphere::Luma(weather), 1e-6f);
+		const D3DXVECTOR3 mixed = sky + (hue * PhysAtmosphere::Luma(sky) - sky) * Constants.PhysSky.z;
+		out = D3DXVECTOR4(mixed.x * Constants.SkyTint.x, mixed.y * Constants.SkyTint.y, mixed.z * Constants.SkyTint.z, share);
+		out.x *= Constants.SunsetColor.w; out.y *= Constants.SunsetColor.w; out.z *= Constants.SunsetColor.w;
+	};
+	drawn(zenith, sc.skyColor, top);
+	drawn(low, sc.horizonColor, horizon);
+	return true;
+}
+
 void SkyShaders::UpdateConstants() {
 	if (TheShaderManager->Shaders.Tonemapping->Enabled)
 		Constants.SunsetColor.w = TheShaderManager->GetTransitionValue(Settings.SkyMultiplierDay, Settings.SkyMultiplierNight, 1.0);

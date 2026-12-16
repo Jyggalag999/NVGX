@@ -1,3 +1,8 @@
+MODIFIED VERSION. The d3d9.dll in this folder is DXVK 3.2.1 altered for NVGX (3.2.1-nvgx). It is not the original
+DXVK software. The changes are in the patches folder. The original DXVK license follows.
+
+----------------------------------------
+
                   Copyright (c) 2017 Philip Rebohle
                   Copyright (c) 2019 Joshua Ashton
                   Copyright (c) 2019 Robin Kertels

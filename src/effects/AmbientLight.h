@@ -1,7 +1,8 @@
 #pragma once
 
 // Ambient light: half-resolution GTAO-style occlusion, ported from NVR Unofficial Optimized (p84), GPL.
-// Native D3D9 path only; the light grid / bounce, interior balance, skylighting and ComputeGI were not ported.
+// The light grid, interior balance, skylighting and p84's ComputeGI were not ported; with our DXVK build the bounced light
+// can come from our own visibility bitmask shader (GICompute).
 class AmbientLightEffect : public EffectRecord
 {
 public:
@@ -25,6 +26,11 @@ public:
 	int					historyIndex = 0;
 	bool				historyValid = false;
 	bool				temporal = true;
+	float				giStrength = 0.0f;	// bounced light from the last frame's picture, 0 = off
+	bool				giCompute = false;	// bounced light by Compute/Ssgi.comp (our DXVK build)
+	IUnknown*			giShader = nullptr;
+	IDirect3DTexture9*	giTexture = nullptr;	// rgb bounced light, a the estimate's occlusion
+	bool				giFailed = false;
 	bool				noEdgeOutline = true;
 	int					normalSmoothing = 36;
 	float				normalSmoothingWorld = 0.0f;
@@ -35,6 +41,8 @@ public:
 	bool				prepared = false;
 
 	void	EnsureBuffers();
+	bool	EnsureComputeGI(UINT Width, UINT Height);
+	bool	DispatchComputeGI(UINT Width, UINT Height);
 	bool	RenderPrepare(IDirect3DDevice9* Device);
 	void	UpdateConstants() {};
 	void	RegisterConstants();

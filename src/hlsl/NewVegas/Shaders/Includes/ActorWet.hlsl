@@ -20,21 +20,36 @@ float ActorWetHash(float2 p) {
 	return frac((p3.x + p3.y) * p3.z);
 }
 
-// xy: the surface's tilt from a drop here (texture space), z: 1 inside a drop
+// xy: the surface's tilt from a drop here (texture space), z: 1 inside a drop. The tilt is for highlights only: water is
+// clear, and diffuse light on a tilted drop made it a solid bump, so wet faces looked diseased.
 float3 ActorWetDrop(float2 uv) {
 	float2 g = uv * ActorWetDraw.z;
 	float2 cell = floor(g);
 	float h = ActorWetHash(cell);
-	float2 offset = (float2(ActorWetHash(cell + 7.1), ActorWetHash(cell + 13.7)) - 0.5) * 0.4;
+	float2 offset = (frac(h * float2(57.3, 91.7)) - 0.5) * 0.4;
 	float2 d = (frac(g) - 0.5 - offset) / (0.16 + 0.14 * h);
-	float shown = step(ActorWetHash(cell + 29.3), ActorWetDraw.x * 0.45) * step(0.0001, ActorWetDraw.z);
+	float shown = step(ActorWetHash(cell + 29.3), ActorWetDraw.x * 0.45) * saturate(ActorWetDraw.z);	// z 0: no drops
+	shown *= saturate(2.0 - 3.0 * fwidth(g.x + g.y));	// gone before a drop is smaller than a few pixels: no sparkle in the distance
 	float cover = saturate(1.0 - dot(d, d)) * shown;
-	return float3(d * (shown * step(dot(d, d), 1.0) * 0.45), cover);
+	return float3(d * cover, cover);
 }
 
 float ActorWetRoughness(float roughness, float drop) {
 	float target = lerp(min(roughness, ActorWetDraw.w), min(roughness, 0.15), saturate(drop * 2.0));
 	return lerp(roughness, target, ActorWetDraw.x);
+}
+
+// Bare skin: a thin film of water, smoother than wet cloth.
+float ActorWetSkinRoughness(float roughness) {
+	return lerp(roughness, min(roughness, 0.3), ActorWetDraw.x);
+}
+
+// The film of water mirrors the light around it: a little everywhere, a lot where the surface turns away from the eye.
+// Rain mostly falls without sun, so without this there was nothing to make wet skin shine.
+float3 ActorWetSheen(float3 ambient, float NdotV, float drop, float strength) {
+	float edge = 1.0 - 0.5 * saturate(NdotV);
+	edge *= edge;	// the fourth power in all: 0.04 facing the eye, 0.65 at the rim
+	return ambient * (ActorWetDraw.x * strength * (0.65 * edge * edge + 0.15 * drop));
 }
 
 float3 ActorWetAlbedo(float3 albedo) {

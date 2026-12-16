@@ -10,6 +10,7 @@
 #include <vector>
 #include "GpuProfiler.h"
 #include "HiddenObjectCulling.h"
+#include "PlaceName.h"
 
 namespace Overdraw {
 	inline std::vector<IDirect3DQuery9*> Queries;
@@ -37,7 +38,7 @@ namespace Overdraw {
 				else sum += a;
 			}
 			char location[128];
-			PerfGov::LocationName(location, sizeof(location));
+			Place::Name(location, sizeof(location));
 			if (Used && Pixels > 0) Logger::Log("[Overdraw] opaque avg %.2f layers (%u depth-writing draws, %u junk answers left out) loc='%s'", sum / Pixels, (unsigned)Used, junk, location);
 			Waiting = false;
 		}

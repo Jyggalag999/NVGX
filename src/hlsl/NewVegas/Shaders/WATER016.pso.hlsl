@@ -39,6 +39,11 @@ sampler2D TESR_RippleSampler : register(s6) < string ResourceName = "Precipitati
 
 
 #include "Includes/Helpers.hlsl"
+float4 TESR_WaterFlow : register(c30); // xy: current (units/s), zw: where the wind blows to
+float4 TESR_WaterSwell : register(c31); // x: swell strength, y: swell size, z: caustics from above
+float4 TESR_WaterOcean : register(c32); // x: FFT ocean strength, y: foam, zw: drift
+
+#define WATER_FLOW
 #include "Includes/Water.hlsl"
 #include "Includes/WaterIce.hlsl"
 
@@ -98,6 +103,7 @@ PS_OUTPUT main(PS_INPUT IN) {
         color.rgb = lerp(color.rgb, under * getIceLight(linSunColor.rgb, smoothstep(0, 0.5, TESR_SunAmount.x)), ice.amount * 0.9);
     }
 
+    color.rgb = addOceanFoam(color.rgb, linSunColor.rgb, linearize(TESR_HorizonColor).rgb, smoothstep(0, 0.5, TESR_SunAmount.x), ice.amount);
     color = delinearize(color); //delinearise
     
     // Standard fog.

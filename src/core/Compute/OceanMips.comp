@@ -1,0 +1,13 @@
+// One level of the ocean map's mip chain (averaged slopes and foam), so distant water does not shimmer.
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D Source;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D Dest;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, imageSize(Dest)))) return;
+	ivec2 s = pixel * 2;
+	imageStore(Dest, pixel, 0.25 * (imageLoad(Source, s) + imageLoad(Source, s + ivec2(1, 0))
+		+ imageLoad(Source, s + ivec2(0, 1)) + imageLoad(Source, s + ivec2(1, 1))));
+}

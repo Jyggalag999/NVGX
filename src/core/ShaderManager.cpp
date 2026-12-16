@@ -78,6 +78,7 @@ void ShaderManager::Initialize() {
 	TheShaderManager->RegisterEffect<LowHFEffect>(&TheShaderManager->Effects.LowHF);
 	TheShaderManager->RegisterEffect<LutEffect>(&TheShaderManager->Effects.Lut);
 	TheShaderManager->RegisterEffect<VolumetricCloudsEffect>(&TheShaderManager->Effects.VolumetricClouds);
+	TheShaderManager->RegisterEffect<HorizonCloudsEffect>(&TheShaderManager->Effects.HorizonClouds);
 	TheShaderManager->RegisterEffect<MotionBlurEffect>(&TheShaderManager->Effects.MotionBlur);
 	TheShaderManager->RegisterEffect<NormalsEffect>(&TheShaderManager->Effects.Normals);
 	TheShaderManager->RegisterEffect<RainEffect>(&TheShaderManager->Effects.Rain);
@@ -94,9 +95,11 @@ void ShaderManager::Initialize() {
 	TheShaderManager->RegisterEffect<PointShadowsEffect>(&TheShaderManager->Effects.PointShadows);
 	TheShaderManager->RegisterEffect<PointShadows2Effect>(&TheShaderManager->Effects.PointShadows2);
 	TheShaderManager->RegisterEffect<SunShadowsEffect>(&TheShaderManager->Effects.SunShadows);
+	TheShaderManager->RegisterEffect<ScopeShadowsEffect>(&TheShaderManager->Effects.ScopeShadows);
 	TheShaderManager->RegisterEffect<SpecularEffect>(&TheShaderManager->Effects.Specular);
 	TheShaderManager->RegisterEffect<SnowEffect>(&TheShaderManager->Effects.Snow);
 	TheShaderManager->RegisterEffect<SnowAccumulationEffect>(&TheShaderManager->Effects.SnowAccumulation);
+	TheShaderManager->RegisterEffect<MaterialFootprintsEffect>(&TheShaderManager->Effects.MaterialFootprints);
 	TheShaderManager->RegisterEffect<UnderwaterEffect>(&TheShaderManager->Effects.Underwater);
 	TheShaderManager->RegisterEffect<VolumetricFogEffect>(&TheShaderManager->Effects.VolumetricFog);
 	TheShaderManager->RegisterEffect<WaterLensEffect>(&TheShaderManager->Effects.WaterLens);
@@ -277,6 +280,7 @@ void ShaderManager::UpdateConstants() {
 	if (TheLocationManager) TheLocationManager->Update(); // may change settings and weather values, before the flush below
 	TheSettingManager->FlushPendingReload(); // apply settings changed by scripts/Locations since the last frame, before anything reads them
 
+	if (Effects.Rain) Effects.Rain->UpdateMistLight(TheSettingManager->SettingsMain.Main.RenderEffects);
 	if (!TheSettingManager->SettingsMain.Main.RenderEffects) return; // Main toggle
 
 	auto timer = TimeLogger();
@@ -519,6 +523,13 @@ void ShaderManager::UpdateConstants() {
 	}
 	timer.LogTime("ShaderManager::UpdateConstants for shaders");
 
+	// Surface wetness and lighting use the rain fade even when drop rendering is disabled.
+	if (Effects.Rain->Enabled || Effects.WetWorld->Enabled || Effects.Specular->Enabled || Effects.VolumetricLight->Enabled) {
+		Effects.Rain->UpdateWeatherState();
+		if (Effects.Rain->Enabled && Effects.Rain->Effect && Effects.Rain->ShouldRender())
+			orthoRequired = true;
+	}
+
 	for (const auto [Name, effect] : EffectsNames) {
 		if ((*effect)->Enabled) {
 			(*effect)->UpdateConstants();
@@ -528,6 +539,9 @@ void ShaderManager::UpdateConstants() {
 			(*effect)->constantUpdateTime = 0;
 		}
 	}
+
+	// HorizonClouds in charge: VolumetricClouds draws nothing and the game's cloud layers hide for it (CloudCommon.h)
+	CloudCommon::HorizonActive = Effects.HorizonClouds->Enabled && Effects.HorizonClouds->Effect;
 
 	// Underwater effect uses constants from the water shader
 	if (Effects.Underwater->Enabled && !Shaders.Water->Enabled) Shaders.Water->UpdateConstants();
@@ -843,6 +857,7 @@ void ShaderManager::GetNearbyLights(ShadowSceneLight* ShadowLightsList[], NiPoin
 
 
 bool ShaderManager::ShouldRenderShadowMaps() {
+	if (Effects.Flashlight->WantsProjectedShadow()) return true;
 	if (GameState.isExterior)
 		return orthoRequired || (
 			Effects.ShadowsExteriors->Settings.Exteriors.Enabled &&
@@ -861,6 +876,13 @@ void ShaderManager::RenderEffectToRT(IDirect3DSurface9* RenderTarget, EffectReco
 };
 
 
+// PBR debug views 1-4 (roughness, F0, metallic, normal) are material values, not light: the screen passes that shade or
+// relight the frame (point/sun shadows, AO, ambient light, fog, exposure, grading) made them change with the camera.
+static bool PBRMaterialDebugView() {
+	PBRShaders* pbr = TheShaderManager->Shaders.PBR;
+	return pbr && pbr->Enabled && pbr->Settings.DebugView >= 1 && pbr->Settings.DebugView <= 4;
+}
+
 void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget) {
 	if (!TheSettingManager->SettingsMain.Main.RenderEffects) return; // Main toggle
 	if (!Player->parentCell) return;
@@ -878,7 +900,12 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 
 	// render post process normals for use by shaders
 	RenderEffectToRT(Effects.CombineDepth->Textures.CombinedDepthSurface, Effects.CombineDepth, false);
-	RenderEffectToRT(Effects.Normals->Textures.NormalsSurface, Effects.Normals, false);
+	Effects.Normals->RenderNormals(Device, RenderTarget);
+
+	if (PBRMaterialDebugView()) {
+		Device->SetRenderTarget(0, RenderTarget);
+		return;
+	}
 
 	// render a shadow pass for point lights
 	if ((GameState.isExterior && Effects.ShadowsExteriors->Enabled) || (!GameState.isExterior && Effects.ShadowsInteriors->Enabled)) {
@@ -892,7 +919,14 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 		if (morePointLights && !mergedPointShadows) RenderEffectToRT(pointShadowSurface, Effects.PointShadows2, false);
 		if (GameState.isExterior) {
 			Effects.VolumetricClouds->RenderShadowMap(Device);	// the clouds' shadow, read by SunShadows
-			RenderEffectToRT(Effects.ShadowsExteriors->Textures.ShadowPassSurface, Effects.SunShadows, false);
+			Effects.HorizonClouds->RenderShadowMap(Device);	// the same map from HorizonClouds' clouds, when it is the renderer
+			// contact shadows under TAA need no blur. It also smooths the point light term (g), so keep it while lamps cast shadows.
+			Effects.SunShadows->NoBlur = Effects.ShadowsExteriors->ContactTemporal && !Effects.ShadowsExteriors->Constants.ShadowFade.z;
+			const int compute = Effects.SunShadows->DispatchContact(Device) ? 2 : 0;	// techniques 2/3 read the compute mask
+			const bool blur = !Effects.SunShadows->NoBlur && Effects.SunShadows->PrepareBlur();	// techniques 4/5 blur in compute
+			if (!blur) Effects.SunShadows->ComputeBlur = false;
+			RenderEffectToRT(Effects.ShadowsExteriors->Textures.ShadowPassSurface, Effects.SunShadows, false,
+				blur ? 4 + compute / 2 : compute + (Effects.SunShadows->NoBlur ? 1 : 0));
 #ifdef NVR_DEV
 			Effects.ShadowsExteriors->ForwardReadback(Device);	// forward sun shadows: mark vs depth (log every 300 frames)
 #endif
@@ -915,13 +949,14 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 
 	// volumetric clouds first, so shadows, AO and fog apply on top (march and temporal into their own targets, then the composite)
 	Effects.VolumetricClouds->RenderClouds(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
+	Effects.HorizonClouds->RenderClouds(Device, RenderTarget, TheTextureManager->RenderedSurface, SourceSurface);
 
 	auto wouldRender = [](EffectRecord* effect) { return effect && effect->Enabled && effect->Effect && effect->ShouldRender(); };
 	AmbientOcclusionEffect* AO = Effects.AmbientOcclusion;
 	VolumetricFogEffect* Fog = Effects.VolumetricFog;
 	const bool shadowApplies = GameState.isExterior && wouldRender(Effects.ShadowsExteriors);
 	const bool aoApplies = wouldRender(AO);
-	const bool otherBetween = wouldRender(Effects.SnowAccumulation) ||
+	const bool otherBetween = wouldRender(Effects.SnowAccumulation) || wouldRender(Effects.MaterialFootprints) ||
 		wouldRender(Effects.Flashlight) || wouldRender(Effects.Specular) || wouldRender(Effects.Underwater);
 	const bool wetBetween = wouldRender(Effects.WetWorld);
 	// WetWorld only darkens (a multiply) and adds specular already masked by its own shadow term, so it can run before the fused
@@ -942,6 +977,7 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 		Effects.ShadowsInteriors->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, true, SourceSurface);
 
 	Effects.BloodStains->UpdateMap(Device, RenderTarget);	// the snow overlay and WetWorld read it
+	Effects.MaterialFootprints->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 	Effects.SnowAccumulation->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 
 	AO->deferCombine = composite && aoApplies;
@@ -958,8 +994,8 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 	Effects.AmbientLight->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 
 	Effects.WetWorld->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
-	Effects.Flashlight->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, Effects.Flashlight->selectedPass, true, SourceSurface);
-	Effects.Specular->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
+	Effects.Flashlight->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, Effects.Flashlight->CurrentTechnique(), true, SourceSurface);
+	Effects.Specular->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, Effects.Specular->PrepareBlur() ? 1 : 0, false, SourceSurface);	// technique 1 blurs in compute
 	Effects.Underwater->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 	// mesh seams, on the lit picture and before the fog and anti-aliasing
 	Effects.MeshBlend->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
@@ -990,6 +1026,11 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 		Effects.VolumetricLight->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
 	}
 
+	// keep this lit picture (shadows, occlusion, fog, light shafts) for next frame's wet reflections and bounced light
+	const bool wetHistory = wouldRender(Effects.WetWorld) && Effects.WetWorld->LitReflections();
+	if (wetHistory || (wouldRender(Effects.AmbientLight) && Effects.AmbientLight->giStrength > 0.0f && Effects.AmbientLight->Constants.Data2.w < 0.5f))
+		History.Capture(Device, TheTextureManager->RenderedSurface, wetHistory ? Effects.CombineDepth->Textures.CombinedDepthSurface : nullptr);
+
 	// sandstorm (weather-driven dust), before the god rays
 	if (wouldRender(Effects.Sandstorm))
 		Effects.Sandstorm->RenderStorm(Device, RenderTarget, SourceSurface);
@@ -1001,8 +1042,7 @@ void ShaderManager::RenderEffectsPreTonemapping(IDirect3DSurface9* RenderTarget)
 
 	// calculate average luma for use by shaders (held while a lightning flash is bright: the eye does not adapt to a tenth of a second)
 	if (avglumaRequired && !Effects.Lightning->FreezesExposure()) {
-		RenderEffectToRT(Effects.AvgLuma->Textures.AvgLumaSurface, Effects.AvgLuma, NULL);
-		Device->SetRenderTarget(0, RenderTarget); 	// restore device used for effects
+		Effects.AvgLuma->RenderMeter(Device, RenderTarget);
 	}
 
 	Effects.Exposure->Render(Device, RenderTarget, TheTextureManager->RenderedSurface, 0, false, SourceSurface);
@@ -1028,6 +1068,11 @@ void ShaderManager::RenderEffects(IDirect3DSurface9* RenderTarget) {
 	TheRenderManager->UpdateSceneCameraData();
 	TheRenderManager->SetupSceneCamera();
 
+	if (PBRMaterialDebugView()) {
+		GpuProfiler::EndFrame(TheRenderManager->device);
+		return;
+	}
+
 	IDirect3DDevice9* Device = TheRenderManager->device;
 	NiDX9RenderState* RenderState = TheRenderManager->renderState;
 	IDirect3DSurface9* SourceSurface = TheTextureManager->SourceSurface;
@@ -1039,18 +1084,23 @@ void ShaderManager::RenderEffects(IDirect3DSurface9* RenderTarget) {
 	// prepare device for effects
 	Device->SetRenderTarget(0, RenderTarget);
 
-	if (!Chain.Begin(RenderTarget))
-		Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_NONE);
 	struct ChainGuard { ~ChainGuard() { TheShaderManager->Chain.End(); } } chainGuard;
 
+	Effects.MotionBlur->PrepareFrame();
+
+	// P1: the last post effect that will draw this frame; with none, the frame copy and the chain's copy-in are skipped (nothing reads them)
+	EffectRecord* last = nullptr;
 	{
 		EffectRecord* const order[] = {
 			Effects.TAA, Effects.Rain, Effects.Snow, Effects.BloomLegacy, Effects.HeatHaze, Effects.Coloring, Effects.Lut, Effects.DepthOfField,
 			Effects.MotionBlur, Effects.BloodLens, Effects.WaterLens, Effects.SnowLens, Effects.LowHF,
 			Effects.SMAA, Effects.Sharpening, Effects.Cinema, Effects.ImageAdjust, Effects.SkyDither, Effects.Debug };
-		EffectRecord* last = nullptr;
 		for (EffectRecord* effect : order)
 			if (effect && effect->Enabled && effect->Effect && effect->ShouldRender()) last = effect;
+	}
+	if (last) {
+		if (!Chain.Begin(RenderTarget))
+			Device->StretchRect(RenderTarget, NULL, RenderedSurface, NULL, D3DTEXF_NONE);
 		Chain.SetFinalEffect(last);
 	}
 

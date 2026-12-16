@@ -39,8 +39,11 @@ float4 Exposure(VSOUT IN) : COLOR0
 	float4 color = linearize(tex2D(TESR_RenderedBuffer, IN.UVCoord));
 	float averageLuma = tex2D(TESR_AvgLumaBuffer, float2(0.5, 0.5)).g;
 
-	float negativeLumaDiff = max(log(minBrightness / averageLuma), 0) + 1;
-	float additiveLumaDiff = max(log(averageLuma / minBrightness), 0) + 1;
+	if (!(minBrightness > 0.0) || !(averageLuma > 0.0) || maxBrightness == 0.0)
+		return delinearize(float4(color.rgb, 1));
+	float logRatio = log(clamp(averageLuma, 0.000001, 65504.0)) - log(clamp(minBrightness, 0.000001, 65504.0));
+	float negativeLumaDiff = max(-logRatio, 0) + 1;
+	float additiveLumaDiff = max(logRatio, 0) + 1;
 
 	//float additiveLumaDiff = invlerps(maxBrightness, 1, averageLuma) * (1 - maxBrightness) * 2;
 	float lumaDiff = additiveLumaDiff / negativeLumaDiff;

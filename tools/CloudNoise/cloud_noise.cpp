@@ -794,7 +794,322 @@ static bool MakeCover(const std::string& mapFile, const std::string& outFile) {
 	return true;
 }
 
+
+// ==============================================================================================================
+// HorizonClouds noise set (cloud_noise --hzd <out root> <preview folder>): the textures of Effects\HorizonClouds.fx.hlsl, after
+// "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn" (Schneider & Vos, SIGGRAPH 2015). Written under <out root>\Textures\Effects\HorizonClouds\:
+//   Shape.dds    128^3 A8R8G8B8 + mips: R Perlin-Worley, G / B / A Worley cells at 1x / 2x / 4x of the base cell frequency (the shader weighs them .625 / .25 / .125)
+//   Detail.dds   64^3 A8R8G8B8 + mips: R / G / B Worley cells at increasing frequency (2, 4, 8 + 16 cells a tile; A unused)
+//   Curl.dds     128^2 A8R8G8B8 + mips: RGB curl of a tiling 3D Perlin field, packed 0..1 around 0.5
+//   Weather\<look>.dds  512^2 A8R8G8B8 + mips, from the look library's maps (Clouds\Maps): R coverage, G precipitation (0: the game's rain drives it), B cloud type
+//   High\alto_cells.dds, alto_sheet.dds   1024^2 L8 + mips: altocumulus cells and an altostratus sheet (the cirrus textures are copied from Clouds\Cirrus by the caller)
+// Everything is deterministic. <preview folder> gets PNG slices of each new texture.
+static float WorleyF(float u, float v, float w, int period, uint32_t seed) { return WorleyCells(u, v, w, period, seed); }
+
+static bool MakeHzdShape(const std::string& file, std::vector<uint8_t>* previewTop) {
+	const int n = 128;
+	std::vector<uint8_t> voxels((size_t)n * n * n * 4);
+	ParallelFor(n, [&](int z) {
+		for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+			const float u = (x + 0.5f) / n, v = (y + 0.5f) / n, w = (z + 0.5f) / n;
+			const float w1 = WorleyF(u, v, w, 4, 23), w2 = WorleyF(u, v, w, 8, 30), w3 = WorleyF(u, v, w, 16, 36);
+			const float fbm = w1 * 0.625f + w2 * 0.25f + w3 * 0.125f;
+			const float perlin = PerlinFbm(u, v, w, 4, 3, 11);
+			const float pw = Saturate(Remap(perlin, 0.0f, 1.0f, fbm, 1.0f));	// Worley dilates the Perlin: billows
+			uint8_t* t = &voxels[(((size_t)z * n + y) * n + x) * 4];
+			t[0] = Byte(w2); t[1] = Byte(w1); t[2] = Byte(pw); t[3] = Byte(w3);	// B, G, R, A in memory = A8R8G8B8
+		}
+	});
+	if (previewTop) *previewTop = voxels;
+	return WriteDds(file, n, n, n, 4, MipChain(voxels, n, n, n, 4));
+}
+static bool MakeHzdDetail(const std::string& file, std::vector<uint8_t>* previewTop) {
+	const int n = 64;
+	std::vector<uint8_t> voxels((size_t)n * n * n * 4);
+	for (int z = 0; z < n; z++) for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		const float u = (x + 0.5f) / n, v = (y + 0.5f) / n, w = (z + 0.5f) / n;
+		uint8_t* t = &voxels[(((size_t)z * n + y) * n + x) * 4];
+		t[2] = Byte(WorleyF(u, v, w, 2, 53)); t[1] = Byte(WorleyF(u, v, w, 4, 59)); t[0] = Byte(WorleyF(u, v, w, 8, 61) * 0.67f + WorleyF(u, v, w, 16, 67) * 0.33f); t[3] = 255;	// B: two octaves
+	}
+	if (previewTop) *previewTop = voxels;
+	return WriteDds(file, n, n, n, 4, MipChain(voxels, n, n, n, 4));
+}
+// 2D curl of a tiling 3D Perlin vector potential, sampled on one slice: the swirl the detail lookups are pushed along.
+static bool MakeHzdCurl(const std::string& file, std::vector<uint8_t>* previewTop) {
+	const int n = 128;
+	const float eps = 0.5f / n;
+	auto P = [](int k, float u, float v, float w) { return PerlinFbm(u, v, w, 4, 2, 211 + 17 * k) * 2.0f - 1.0f; };
+	std::vector<float> c((size_t)n * n * 3);
+	float peak = 1e-6f;
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		const float u = (x + 0.5f) / n, v = (y + 0.5f) / n, w = 0.5f;
+		const float dPz_dy = (P(2, u, v + eps, w) - P(2, u, v - eps, w)) / (2 * eps), dPy_dz = (P(1, u, v, w + eps) - P(1, u, v, w - eps)) / (2 * eps);
+		const float dPx_dz = (P(0, u, v, w + eps) - P(0, u, v, w - eps)) / (2 * eps), dPz_dx = (P(2, u + eps, v, w) - P(2, u - eps, v, w)) / (2 * eps);
+		const float dPy_dx = (P(1, u + eps, v, w) - P(1, u - eps, v, w)) / (2 * eps), dPx_dy = (P(0, u, v + eps, w) - P(0, u, v - eps, w)) / (2 * eps);
+		float* o = &c[((size_t)y * n + x) * 3];
+		o[0] = dPz_dy - dPy_dz; o[1] = dPx_dz - dPz_dx; o[2] = dPy_dx - dPx_dy;
+		for (int k = 0; k < 3; k++) peak = std::max(peak, std::fabs(o[k]));
+	}
+	std::vector<uint8_t> texels((size_t)n * n * 4);
+	for (int i = 0; i < n * n; i++) {
+		texels[i * 4 + 2] = Byte(c[i * 3 + 0] / peak * 0.5f + 0.5f); texels[i * 4 + 1] = Byte(c[i * 3 + 1] / peak * 0.5f + 0.5f);
+		texels[i * 4 + 0] = Byte(c[i * 3 + 2] / peak * 0.5f + 0.5f); texels[i * 4 + 3] = 255;
+	}
+	if (previewTop) *previewTop = texels;
+	return WriteDds(file, n, n, 1, 4, MipChain2D(texels, n, n, 4));
+}
+
+// An uncompressed 32-bit DDS's top level (the look maps). Returns false for anything else.
+static bool ReadDds32(const std::string& path, std::vector<uint8_t>& out, int& w, int& h) {
+	FILE* f = std::fopen(path.c_str(), "rb");
+	if (!f) return false;
+	uint8_t head[128];
+	bool ok = std::fread(head, 1, 128, f) == 128 && !std::memcmp(head, "DDS ", 4);
+	if (ok) {
+		uint32_t bits; std::memcpy(&bits, head + 88, 4); std::memcpy(&h, head + 12, 4); std::memcpy(&w, head + 16, 4);
+		ok = bits == 32 && w > 0 && h > 0;
+		if (ok) { out.resize((size_t)w * h * 4); ok = std::fread(out.data(), 1, out.size(), f) == out.size(); }
+	}
+	std::fclose(f);
+	return ok;
+}
+// 512^2 weather map of a look map (memory order B, G, R, A; the look map's r = coverage, g = type, b = density). Coverage takes the density
+// (it has no slot in the talk's map): R = remap(coverage, 1 - share, 1, 0, 1) * lerp(0.6, 1, density), where share is the cover the look is
+// made for (the old shader cut the field at the weather's coverage; the talk's map holds the result, so it is cut here). Larger share = more sky covered. G = 0: precipitation comes from the game's rain. B = type.
+static bool ConvertWeather(const std::string& src, const std::string& dst, float share, std::vector<uint8_t>* previewTop) {
+	std::vector<uint8_t> in; int w = 0, h = 0;
+	if (!ReadDds32(src, in, w, h)) return false;
+	const int n = 512;
+	if (w % n != 0 || h % n != 0) return false;
+	const int fx = w / n, fy = h / n;
+	std::vector<uint8_t> out((size_t)n * n * 4);
+	for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+		float r = 0, g = 0, b = 0;
+		for (int dy = 0; dy < fy; dy++) for (int dx = 0; dx < fx; dx++) {
+			const uint8_t* p = &in[((size_t)(y * fy + dy) * w + (x * fx + dx)) * 4];
+			b += p[0]; g += p[1]; r += p[2];
+		}
+		const float k = 1.0f / (255.0f * fx * fy);
+		const float cov = r * k, type = g * k, dens = b * k;
+		uint8_t* o = &out[((size_t)y * n + x) * 4];
+		o[2] = Byte(Saturate(Remap(cov, 1.0f - share, 1.0f, 0.0f, 1.0f)) * (0.6f + 0.4f * dens)); o[1] = 0; o[0] = Byte(type); o[3] = 255;
+	}
+	if (previewTop) *previewTop = out;
+	return WriteDds(dst, n, n, 1, 4, MipChain2D(out, n, n, 4));
+}
+// High layers: altocumulus cells (little irregular cloudlets in a patchy deck) and an altostratus sheet (thin, stretched, nearly even).
+static std::vector<float> AltoImage(int kind, int n) {
+	std::vector<float> img((size_t)n * n);
+	ParallelFor(n, [&](int y) {
+		for (int x = 0; x < n; x++) {
+			const float u = (x + 0.5f) / n, v = (y + 0.5f) / n;
+			float d;
+			if (kind == 0) {
+				const float wu = u + 0.04f * (FbI(u, v, 4, 3, 301) - 0.5f), wv = v + 0.04f * (FbI(u, v, 5, 3, 302) - 0.5f);
+				const float cells = WorleyCells2(wu, wv, 14, 14, 303) * 0.65f + WorleyCells2(wu, wv, 28, 28, 304) * 0.35f;
+				const float patch = Smooth(0.38f, 0.62f, FbI(u, v, 3, 4, 305));
+				d = Smooth(0.35f, 0.8f, cells) * patch;
+			} else {
+				// stretched in u (a sheet drawn out along the wind), thin and even with soft holes
+				const float s = FbI(u * 1.0f, v, 2, 5, 311) * 0.6f + Fb(u, v, 6, 24, 4, 312) * 0.4f;
+				d = Smooth(0.30f, 0.75f, s) * 0.8f;
+			}
+			img[(size_t)y * n + x] = Saturate(d);
+		}
+	});
+	return img;
+}
+static bool MakeAlto(const std::string& file, int kind, std::vector<uint8_t>* previewTop) {
+	const int n = 1024;
+	const std::vector<float> img = AltoImage(kind, n);
+	std::vector<uint8_t> texels((size_t)n * n);
+	for (size_t i = 0; i < texels.size(); i++) texels[i] = Byte(img[i]);
+	if (previewTop) *previewTop = texels;
+	return WriteDds2D(file, n, n, 0, 1, 0, MipChain2D(texels, n, n, 1));
+}
+
+// ---- preview PNGs (the user looks at these) ----
+// Tiles of a volume's z slices side by side (R, G, B shown as colour); a 2D texture as it is.
+static void PreviewVolume(const std::string& png, const std::vector<uint8_t>& vox, int n, int slices, int channelMask /*bit i = channel i of R,G,B shown*/) {
+	const int cols = 4, rows = (slices + cols - 1) / cols, tile = std::min(n, 256), pad = 4;
+	const int W = cols * (tile + pad), H = rows * (tile + pad);
+	std::vector<uint8_t> rgb((size_t)W * H * 3, 20);
+	for (int s = 0; s < slices; s++) {
+		const int z = s * n / slices, ox = (s % cols) * (tile + pad), oy = (s / cols) * (tile + pad);
+		for (int y = 0; y < tile; y++) for (int x = 0; x < tile; x++) {
+			const uint8_t* p = &vox[(((size_t)z * n + y * n / tile) * n + x * n / tile) * 4];
+			uint8_t* o = &rgb[((size_t)(oy + y) * W + ox + x) * 3];
+			o[0] = (channelMask & 1) ? p[2] : 0; o[1] = (channelMask & 2) ? p[1] : 0; o[2] = (channelMask & 4) ? p[0] : 0;
+		}
+	}
+	WritePng(png, rgb, W, H);
+}
+// One channel of a volume's slices as grey (channel: 0 R, 1 G, 2 B, 3 A).
+static void PreviewVolumeGrey(const std::string& png, const std::vector<uint8_t>& vox, int n, int slices, int channel) {
+	const int mem[4] = { 2, 1, 0, 3 };
+	const int cols = 4, rows = (slices + cols - 1) / cols, tile = std::min(n, 256), pad = 4;
+	const int W = cols * (tile + pad), H = rows * (tile + pad);
+	std::vector<uint8_t> rgb((size_t)W * H * 3, 20);
+	for (int s = 0; s < slices; s++) {
+		const int z = s * n / slices, ox = (s % cols) * (tile + pad), oy = (s / cols) * (tile + pad);
+		for (int y = 0; y < tile; y++) for (int x = 0; x < tile; x++) {
+			const uint8_t v = vox[(((size_t)z * n + y * n / tile) * n + x * n / tile) * 4 + mem[channel]];
+			uint8_t* o = &rgb[((size_t)(oy + y) * W + ox + x) * 3]; o[0] = o[1] = o[2] = v;
+		}
+	}
+	WritePng(png, rgb, W, H);
+}
+static void Preview2D(const std::string& png, const std::vector<uint8_t>& px, int n, int channels, bool rgbShown) {
+	const int tile = std::min(n, 512);
+	std::vector<uint8_t> rgb((size_t)tile * tile * 3);
+	for (int y = 0; y < tile; y++) for (int x = 0; x < tile; x++) {
+		const size_t i = ((size_t)(y * n / tile) * n + x * n / tile) * channels;
+		uint8_t* o = &rgb[((size_t)y * tile + x) * 3];
+		if (channels == 1) o[0] = o[1] = o[2] = px[i];
+		else if (rgbShown) { o[0] = px[i + 2]; o[1] = px[i + 1]; o[2] = px[i + 0]; }
+		else o[0] = o[1] = o[2] = px[i + 2];
+	}
+	WritePng(png, rgb, tile, tile);
+}
+
+static int MakeHzd(const std::string& root, const std::string& preview) {
+	const std::string dir = root + "\\Textures\\Effects\\HorizonClouds";
+	std::system(("mkdir \"" + dir + "\\Weather\" \"" + dir + "\\High\" \"" + preview + "\" 2> nul").c_str());
+	std::vector<uint8_t> top;
+	if (!MakeHzdShape(dir + "\\Shape.dds", &top)) { std::puts("Shape.dds failed"); return 1; }
+	PreviewVolume(preview + "\\shape_R_G_B_slices.png", top, 128, 8, 1 | 2 | 4);
+	PreviewVolumeGrey(preview + "\\shape_R_perlin_worley.png", top, 128, 8, 0);
+	PreviewVolumeGrey(preview + "\\shape_G_worley_1x.png", top, 128, 8, 1);
+	PreviewVolumeGrey(preview + "\\shape_A_worley_4x.png", top, 128, 8, 3);
+	std::puts("Shape.dds");
+	if (!MakeHzdDetail(dir + "\\Detail.dds", &top)) { std::puts("Detail.dds failed"); return 1; }
+	PreviewVolume(preview + "\\detail_RGB_slices.png", top, 64, 8, 1 | 2 | 4);
+	PreviewVolumeGrey(preview + "\\detail_R_slices.png", top, 64, 8, 0);
+	std::puts("Detail.dds");
+	if (!MakeHzdCurl(dir + "\\Curl.dds", &top)) { std::puts("Curl.dds failed"); return 1; }
+	Preview2D(preview + "\\curl_rgb.png", top, 128, 4, true);
+	std::puts("Curl.dds");
+	const std::string lookDir = root + "\\Textures\\Effects\\Clouds\\Maps";
+	const std::string srcDir = root + "\\..\\..\\Source Code\\resource\\Textures\\Effects\\Clouds\\Maps";
+	(void)srcDir;
+	if (!MakeAlto(dir + "\\High\\alto_cells.dds", 0, &top)) { std::puts("alto_cells failed"); return 1; }
+	Preview2D(preview + "\\high_alto_cells.png", top, 1024, 1, false);
+	if (!MakeAlto(dir + "\\High\\alto_sheet.dds", 1, &top)) { std::puts("alto_sheet failed"); return 1; }
+	Preview2D(preview + "\\high_alto_sheet.png", top, 1024, 1, false);
+	std::puts("High");
+	return 0;
+}
+// cloud_noise --convert-weather <Clouds\Maps folder> <out Weather folder> <preview folder>
+static int ConvertAllWeather(const std::string& mapsDir, const std::string& outDir, const std::string& preview) {
+	struct Conv { const char* name; float share; };
+	static const Conv names[] = { { "broken_a", 0.6f }, { "broken_b", 0.55f }, { "frontal_edge_a", 0.5f }, { "overcast_low", 0.9f }, { "overcast_soft", 0.8f }, { "sat_cumulus_a", 0.4f }, { "sat_cumulus_b", 0.4f }, { "scattered_cells_a", 0.4f }, { "scattered_cells_b", 0.35f }, { "streets_a", 0.45f }, { "streets_b", 0.45f } };
+	std::system(("mkdir \"" + outDir + "\" \"" + preview + "\" 2> nul").c_str());
+	int made = 0;
+	for (const Conv& c : names) {
+		const char* name = c.name;
+		std::vector<uint8_t> top;
+		if (!ConvertWeather(mapsDir + "\\" + name + ".dds", outDir + "\\" + name + ".dds", c.share, &top)) { std::printf("skipped %s\n", name); continue; }
+		Preview2D(preview + "\\weather_" + name + ".png", top, 512, 4, true);
+		made++;
+	}
+	std::printf("%d weather maps\n", made);
+	return made > 0 ? 0 : 1;
+}
+
+// ==============================================================================================================
+// HorizonClouds pass 2: weather maps for a 16 km tile (cloud_noise --hzd-weather <out Weather folder> <preview folder>), after Nubis
+// (Schneider, SIGGRAPH 2017) and Nubis Evolved (2022). The cell sizes are in metres: 512 px = 16 km, one pixel = 31 m.
+//   R  Perlin coverage: connected sheets (clouds that join into decks)
+//   G  Perlin-Worley coverage: separate island clouds joined by thin bridges
+//   B  cloud type: 0 stratus, 0.5 stratocumulus, 1 cumulus
+// A slow low-frequency term decides where clouds may form at all; the footprint terms (a few km across) carve their shapes. R and G are
+// cut at the share of sky the map is made for, so each is the finished coverage. The shader's CoverageChannel key blends R and G.
+struct HzdWeatherRecipe { const char* name; uint32_t seed; float share; int footX, footY; int gate; float type, typeVar; float band; };
+static const HzdWeatherRecipe HzdWeatherTable[] = {
+	// name,               seed, share, footprint cells across the tile (x, y), gate, type mean, type variation, frontal band strength
+	{ "scattered_cells_a", 101, 0.38f, 6, 6, 3, 0.85f, 0.25f, 0.0f },	// ~2.7 km cumulus footprints, wide gaps
+	{ "scattered_cells_b", 102, 0.33f, 8, 8, 3, 0.80f, 0.25f, 0.0f },	// ~2 km, a little smaller and sparser
+	{ "sat_cumulus_a",     103, 0.42f, 5, 5, 2, 0.80f, 0.30f, 0.0f },
+	{ "sat_cumulus_b",     104, 0.40f, 7, 7, 2, 0.75f, 0.30f, 0.0f },
+	{ "streets_a",         105, 0.45f, 2, 9, 2, 0.65f, 0.25f, 0.0f },	// cloud streets: rows along x
+	{ "streets_b",         106, 0.45f, 3, 12, 2, 0.60f, 0.25f, 0.0f },
+	{ "broken_a",          107, 0.60f, 6, 6, 2, 0.50f, 0.30f, 0.0f },	// stratocumulus, broken
+	{ "broken_b",          108, 0.55f, 9, 9, 2, 0.45f, 0.30f, 0.0f },
+	{ "frontal_edge_a",    109, 0.55f, 4, 4, 1, 0.35f, 0.30f, 1.0f },	// thickening toward one side of the tile
+	{ "overcast_low",      110, 0.92f, 4, 4, 2, 0.12f, 0.15f, 0.0f },	// a stratus deck
+	{ "overcast_soft",     111, 0.85f, 3, 3, 2, 0.22f, 0.15f, 0.0f },
+	// pass 4: more per class (the same seed and settings give the same map every time; the older names above are unchanged)
+	{ "scattered_cells_c", 112, 0.45f, 7, 7, 3, 0.85f, 0.25f, 0.0f },
+	{ "scattered_cells_d", 113, 0.50f, 5, 6, 3, 0.80f, 0.25f, 0.0f },	// bigger, fuller fields
+	{ "sat_cumulus_c",     114, 0.55f, 6, 6, 2, 0.80f, 0.30f, 0.0f },
+	{ "streets_c",         115, 0.50f, 2, 7, 2, 0.70f, 0.25f, 0.0f },
+	{ "broken_c",          116, 0.70f, 7, 7, 2, 0.50f, 0.30f, 0.0f },
+	{ "broken_d",          117, 0.65f, 5, 8, 2, 0.40f, 0.30f, 0.0f },
+	{ "frontal_edge_b",    118, 0.60f, 4, 5, 1, 0.40f, 0.30f, 0.9f },
+	{ "rain_deck",         119, 0.97f, 3, 3, 2, 0.10f, 0.10f, 0.0f },	// a full grey deck
+	{ "rain_nimbo_broken", 120, 0.82f, 5, 5, 1, 0.20f, 0.30f, 0.0f },	// broken nimbostratus, darker cells with gaps
+	{ "rain_storm",        121, 0.72f, 3, 3, 1, 0.90f, 0.10f, 0.0f },	// cumulonimbus: big tall cells (anvil)
+	{ "rain_front_clear",  122, 0.62f, 3, 3, 1, 0.25f, 0.20f, 1.0f },	// a frontal edge with a clear side
+	{ "snow_deck",         123, 0.95f, 3, 4, 2, 0.10f, 0.10f, 0.0f },
+	{ "snow_soft_b",       124, 0.88f, 4, 3, 2, 0.20f, 0.15f, 0.0f },
+	{ "snow_flurry",       125, 0.75f, 6, 6, 2, 0.30f, 0.25f, 0.0f },
+};
+static bool MakeHzdWeather16(const HzdWeatherRecipe& r, const std::string& file, const std::string& previewFile) {
+	const int n = 512;
+	std::vector<float> sheet((size_t)n * n), island((size_t)n * n), typeMap((size_t)n * n);
+	ParallelFor(n, [&](int y) {
+		for (int x = 0; x < n; x++) {
+			const float u = (x + 0.5f) / n, v = (y + 0.5f) / n;
+			const float gate = Fb(u, v, r.gate, r.gate, 2, r.seed + 1);
+			float band = 1.0f;
+			if (r.band > 0.0f) band = (1.0f - r.band) + r.band * (0.5f + 0.5f * std::cos(6.2831853f * (v - 0.35f)));
+			const float mod = (0.6f + 0.4f * gate) * band;
+			const float perlin = Fb(u, v, r.footX, r.footY, 3, r.seed + 2);
+			const float cells = WorleyFbm2(u + 0.03f * (perlin - 0.5f), v + 0.03f * (perlin - 0.5f), r.footX, r.footY, r.seed + 3);
+			const float pw = Saturate(Remap(perlin, 0.0f, 1.0f, cells * 0.9f, 1.0f));
+			sheet[(size_t)y * n + x] = perlin * mod;
+			island[(size_t)y * n + x] = pw * mod;
+			typeMap[(size_t)y * n + x] = Saturate(r.type + r.typeVar * 2.0f * (Fb(u, v, 2, 2, 2, r.seed + 4) - 0.5f));
+		}
+	});
+	auto cut = [&](std::vector<float>& f) {
+		std::vector<float> sorted = f;
+		std::sort(sorted.begin(), sorted.end());
+		const float t = sorted[(size_t)(Saturate(1.0f - r.share) * (sorted.size() - 1))];
+		const float soft = std::max(sorted.back() - t, 1e-3f) * (r.share > 0.8f ? 0.9f : 0.55f);
+		for (float& v : f) v = Saturate((v - t) / soft);
+	};
+	cut(sheet); cut(island);
+	std::vector<uint8_t> out((size_t)n * n * 4);
+	for (int i = 0; i < n * n; i++) { out[i * 4 + 2] = Byte(sheet[i]); out[i * 4 + 1] = Byte(island[i]); out[i * 4 + 0] = Byte(typeMap[i]); out[i * 4 + 3] = 255; }
+	// preview: R | G | B as three grey panels
+	const int tile = 256;
+	std::vector<uint8_t> rgb((size_t)tile * 3 * tile * 3);
+	for (int y = 0; y < tile; y++) for (int x = 0; x < tile; x++) for (int c = 0; c < 3; c++) {
+		const uint8_t* px = &out[((size_t)(y * 2) * n + x * 2) * 4];
+		const uint8_t val = c == 0 ? px[2] : c == 1 ? px[1] : px[0];
+		uint8_t* o = &rgb[((size_t)y * tile * 3 + c * tile + x) * 3]; o[0] = o[1] = o[2] = val;
+	}
+	WritePng(previewFile, rgb, tile * 3, tile);
+	return WriteDds(file, n, n, 1, 4, MipChain2D(out, n, n, 4));
+}
+static int MakeAllHzdWeather16(const std::string& outDir, const std::string& preview) {
+	std::system(("mkdir \"" + outDir + "\" \"" + preview + "\" 2> nul").c_str());
+	int made = 0;
+	for (const HzdWeatherRecipe& r : HzdWeatherTable) {
+		if (MakeHzdWeather16(r, outDir + "\\" + r.name + ".dds", preview + "\\weather16_" + r.name + ".png")) made++;
+	}
+	std::printf("%d weather maps\n", made);
+	return made > 0 ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
+	// cloud_noise --hzd-detail <out.dds>   only HorizonClouds' Detail.dds
+	if (argc == 3 && !std::strcmp(argv[1], "--hzd-detail")) { const bool ok = MakeHzdDetail(argv[2], nullptr); std::puts(ok ? "done" : "write failed"); return ok ? 0 : 1; }
+	if (argc == 4 && !std::strcmp(argv[1], "--hzd-weather")) return MakeAllHzdWeather16(argv[2], argv[3]);
+
+	if (argc == 4 && !std::strcmp(argv[1], "--hzd")) return MakeHzd(argv[2], argv[3]);
+	if (argc == 5 && !std::strcmp(argv[1], "--convert-weather")) return ConvertAllWeather(argv[2], argv[3], argv[4]);
 	if (argc >= 3 && !std::strcmp(argv[1], "--cover")) {
 		std::string out = argc > 3 ? argv[3] : std::string(argv[2]);
 		if (argc <= 3) { const size_t dot = out.rfind('.'); if (dot != std::string::npos) out.resize(dot); out += ".cov"; }
