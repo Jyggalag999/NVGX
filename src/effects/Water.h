@@ -26,6 +26,7 @@ public:
 		D3DXVECTOR4		Ocean;		// x FFT ocean strength (0 = off), y foam, zw how far the current has carried it (patches)
 		D3DXVECTOR4		Sspr;		// screen-space reflections: x 1 = on this frame, y steps, z thickness, w farthest hit
 		D3DXVECTOR4		Sspr2;		// x edge fade, y cloud strength
+		D3DXVECTOR4		ShadowSink;	// x 1 = shadows sink into the water (SunShadows.fx), y share of a shadow that reaches the water's body, z depth it is seen at
 	};
 	WaterConstants		Constants;
 

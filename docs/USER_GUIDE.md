@@ -80,6 +80,7 @@ looks are off until you switch them on.
 9. [Light, fog and atmosphere](#9-light-fog-and-atmosphere)
    - [Shadows and ambient occlusion](#shadows-and-ambient-occlusion)
    - [Contact shadows](#contact-shadows)
+   - [Shadows on water](#shadows-on-water)
    - [Forward sun shadows](#forward-sun-shadows)
    - [Volumetric fog and the modern fog model](#volumetric-fog-and-the-modern-fog-model)
    - [Volumetric light](#volumetric-light)
@@ -993,6 +994,22 @@ Days Gone. The sun shadow maps are too coarse for this kind of detail.
 
 With TAA on and no lamps casting shadows outdoors, the blur pass is skipped and TAA smooths the shadows instead. If
 they look grainy, check that TAA is on.
+
+### Shadows on water
+
+**Where:** Shaders > Water (`[Shaders.Water.Shadows]`). **Default: on.** Works with or without DXVK.
+
+Shadows used to lie on the water's surface as if it were ground, darkening its reflection too. Real water doesn't take a
+shadow on its surface: what it mirrors (the sky, the far shore) stays lit, and the sun's light goes into the water. With
+`Sink` on, a shadow only darkens the light that comes up from below, and falls where that light was: on the bed and in
+the water under the surface, each point shadowed where its sunlight came in through the surface (bent by refraction). So
+the shadow sits under the water, shifted away from the object and a little softer. Looking straight down it shows
+clearly; at a shallow angle, where the water is mostly a mirror, it nearly disappears. The sun's glint still goes out in
+a shadow, as it should. Screen-space contact shadows no longer land on water.
+
+- `Strength` (1.0): how much of a shadow reaches the water's body.
+- `Depth` (80): how deep under the surface the shadow is seen, in game units. Deeper shifts and softens it more; lower
+  suits murky water.
 
 ### Forward sun shadows
 
