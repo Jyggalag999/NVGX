@@ -20,6 +20,7 @@ void WaterShaders::RegisterConstants() {
 	TheShaderManager->RegisterConstant("TESR_WaterOcean", &Constants.Ocean);
 	TheShaderManager->RegisterConstant("TESR_WaterSSPR", &Constants.Sspr);
 	TheShaderManager->RegisterConstant("TESR_WaterSSPR2", &Constants.Sspr2);
+	TheShaderManager->RegisterConstant("TESR_WaterShadowSink", &Constants.ShadowSink);
 	// the map: written by compute with our DXVK build, else a 1x1 stand-in no shader reads (the strength stays 0)
 	if (!OceanMap) {
 		INvgxDxvkExt* ext = DxvkExt::Get();
@@ -322,6 +323,13 @@ void WaterShaders::UpdateSettings() {
 	Sspr.Thickness = std::clamp(TheSettingManager->GetSettingF(ssprSection, "Thickness"), 1.0f, 500.0f);
 	Sspr.EdgeFade = std::clamp(TheSettingManager->GetSettingF(ssprSection, "EdgeFade"), 0.005f, 0.5f);
 	Sspr.MaxDistance = std::clamp(TheSettingManager->GetSettingF(ssprSection, "MaxDistance"), 500.0f, 100000.0f);
+
+	// shadows on water: off the surface, into the water (SunShadows.fx.hlsl WaterShadow). Set here, not in UpdateConstants:
+	// the shadow pass reads it with or without the water shaders.
+	const char* shadowSection = "Shaders.Water.Shadows";
+	Constants.ShadowSink = D3DXVECTOR4(TheSettingManager->GetSettingI(shadowSection, "Sink") != 0 && !TheSettingManager->Original() ? 1.0f : 0.0f,
+		std::clamp(TheSettingManager->GetSettingF(shadowSection, "Strength"), 0.0f, 1.0f),
+		std::clamp(TheSettingManager->GetSettingF(shadowSection, "Depth"), 5.0f, 500.0f), 0.0f);
 
 	const char* flowSection = "Shaders.Water.Default";
 	Flow.DirX = TheSettingManager->GetSettingF(flowSection, "FlowDirX");

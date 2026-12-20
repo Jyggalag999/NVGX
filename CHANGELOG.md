@@ -3,6 +3,11 @@
 
 NVGX: New Vegas Graphics Extender. Newest first. Dates are YYYY-MM-DD.
 
+<a id="unreleased"></a>
+## Unreleased
+
+- New: shadows sink into water instead of lying on its surface (`[Shaders.Water.Shadows]` `Sink`, on). What the water mirrors stays lit; the shadow shows on the bed and in the water below, shifted where the refracted sunlight would have gone, and fades at shallow viewing angles where water is mostly a mirror. `Strength` and `Depth` tune it.
+
 <a id="400-2026-12-16"></a>
 ## 4.0.0 (2026-12-16)
 

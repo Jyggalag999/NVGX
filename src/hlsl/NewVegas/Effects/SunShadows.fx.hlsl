@@ -23,6 +23,8 @@ float4 TESR_CloudsShape; // x: cloud base (m)
 float4 TESR_CloudsShadow; // x: cloud shadow strength (0 = off), y: map range (m), z: map size
 float4 TESR_ContactData; // x: 1 = Bend contact march (0 = old march), y: samples, z: ray length, w: surface thickness (of depth)
 float4 TESR_ContactData2; // x: hard samples, y: fade samples, z: TAA frame index, w: debug view
+float4 TESR_WaterSettings; // x: height of the water the camera faces, z: 1 = camera underwater
+float4 TESR_WaterShadowSink; // x: 1 = shadows sink into the water, y: how much of a shadow reaches the water's body, z: depth they are seen at (units)
 
 sampler2D TESR_DepthBuffer : register(s0) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
 sampler2D TESR_ShadowAtlas : register(s1) = sampler_state { ADDRESSU = CLAMP; ADDRESSV = CLAMP; MAGFILTER = LINEAR; MINFILTER = LINEAR; MIPFILTER = LINEAR; };
@@ -83,6 +85,10 @@ struct VSIN
 #include "Includes/Shadows.hlsl"
 #include "Includes/Normals.hlsl"
 #include "Includes/BlurDepth.hlsl"
+// the water plane list from a texture (s11, after every other sampler: effect samplers bind by declaration order): as 17
+// constants it pushed this effect past ps_3_0's 224 registers
+#define WATER_PLANE_MAP_REGISTER s11
+#include "Includes/WaterPlanes.hlsl"
 
 
 VSOUT FrameVS(VSIN IN)
@@ -362,6 +368,47 @@ float CloudShadowAt(float3 worldPos)
 	return lerp(1.0, tex2Dlod(TESR_CloudShadow, float4(suv, 0, 0)).r, inside);
 }
 
+// Shadows on water (TESR_WaterShadowSink). The surface itself takes no shadow: what it mirrors is lit as it is (a shadow
+// does not darken the sky's reflection), and the sun's light goes into the water. So a shadow only shows on the light
+// that comes up from below, the share the surface lets through (1 - Fresnel), and it falls where that light was: on the
+// bed and in the water under the surface, each point shadowed where its sunlight crossed the surface (bent by refraction).
+// rel: camera-relative surface point. gx, gy: screen derivatives of it (taken outside any branch).
+float WaterFresnel(float3 rel)
+{
+	return 0.02f + 0.98f * pow(max(1.0f - saturate(-normalize(rel).z), 1e-5f), 5.0f);
+}
+
+// jitter: 0..1 blue noise for this pixel: spreads the depths a little, for a softer shadow under water.
+// All the lookups go through one real loop: each inlined GetLightAmount brings its own set of precomputed shadow-format
+// constants, and five copies overflowed ps_3_0's 224 constant registers.
+float WaterShadow(float3 rel, float3 gx, float3 gy, float jitter)
+{
+	const float3 up = float3(0.0f, 0.0f, 1.0f);
+	float3 view = normalize(rel);
+	float3 down = refract(view, up, 0.75f);							// the line of sight, under the surface
+	float3 sunIn = refract(-normalize(TESR_SmoothedSunDir.xyz), up, 0.75f);	// sunlight, under the surface
+	float3 toEntry = -sunIn / max(-sunIn.z, 0.2f);					// from a point under water back to where its sunlight came in, per unit of depth
+	float3 alongView = down / max(-down.z, 0.2f);
+	float through = (1.0f - WaterFresnel(rel)) * saturate(TESR_WaterShadowSink.y);
+	// the sun's glint off the surface is the one reflected thing a shadow does put out
+	float3 sun = normalize(TESR_SmoothedSunDir.xyz);
+	float glint = saturate(pow(saturate(dot(reflect(view, up), sun)) + 1e-5f, 300.0f) * 4.0f) * (1.0f - through);
+
+	// steps 0-2: three depths along the line of sight, the nearer counting more (light from deeper is dimmed by the water);
+	// step 3: the surface itself, for the glint (only when there is one)
+	float lit = 0.0f, litSurface = 1.0f;
+	const int steps = glint > 0.01f ? 4 : 3;
+	[loop] for (int i = 0; i < steps; i++) {
+		float depth = i < 3 ? TESR_WaterShadowSink.z * (0.35f + 0.65f * i + 0.5f * jitter) : 0.0f;
+		float4 p = float4(rel + (alongView + toEntry) * depth, 1.0f);
+		float amount = GetLightAmount(p, p + float4(up * NormalBias, 0.0f), gx, gy);
+		if (i < 3) lit += (0.5f - 0.15f * i) * amount;
+		else litSurface = amount;
+	}
+	lit /= 1.05f;
+	return saturate(1.0f - through * (1.0f - lit) - glint * (1.0f - litSurface));
+}
+
 // returns a shadow value from darkness setting value (full shadow) to 1 (full light)
 float4 Shadow(VSOUT IN, uniform sampler2D mask) : COLOR0
 {
@@ -400,6 +447,16 @@ float4 Shadow(VSOUT IN, uniform sampler2D mask) : COLOR0
 	[branch] if (TESR_CloudsShadow.x > 0.0 && viewDepth < farZ * 0.9961)
 		cloud = lerp(1.0, CloudShadowAt(worldPos.xyz + TESR_CameraPosition.xyz), TESR_CloudsShadow.x); // clouds dim the sunlight only
 	if (!TESR_ShadowFade.y) { Shadow.r *= cloud; return Shadow; } // disable shadow maps if ShadowFade.y == 0 (setting for shadow map disabled)
+
+	// water seen from above: the shadow sinks into it (WaterShadow); the screen-space march has no say on a mirror
+	float3 waterGx = ddx(worldPos.xyz);
+	float3 waterGy = ddy(worldPos.xyz);
+	[branch] if (TESR_WaterShadowSink.x > 0.5f && TESR_WaterSettings.z < 0.5f && viewDepth < farZ * 0.9961f && worldPos.z < 0.0f) {
+		if (GetWorldNormal(uv).z > 0.9f && OnWaterPlane(worldPos.xyz, max(viewDepth / farZ * 500.0f, 3.0f)) > 0.5f && !isViewModel(uv)) {
+			Shadow.r = WaterShadow(worldPos.xyz, waterGx, waterGy, random(uv).x) * lerp(1.0f, cloud, 1.0f - WaterFresnel(worldPos.xyz));
+			return Shadow;
+		}
+	}
 
 	// Sample shadows from shadowmaps
 	// forward sun shadows ("sun share"): where the visible surface's mark matches the depth here, its shader said how much

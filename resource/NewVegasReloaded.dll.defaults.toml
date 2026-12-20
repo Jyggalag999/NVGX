@@ -2127,6 +2127,11 @@ Thickness = 24.0                    # [1-500] How far behind a surface (game uni
 EdgeFade = 0.1                      # [0.005-0.5] Share of the screen over which a reflection fades into the sky colour at the screen's edge.
 MaxDistance = 20000.0               # [500-100000] Farthest point (game units) a reflected ray is followed; beyond it the sky colour shows.
 
+[_Shaders.Water.Shadows]
+Sink = true                         # Shadows go into the water instead of lying on its surface like on ground: what the water mirrors stays lit, and the shadow shows on the bed and in the water below, where the sunlight would have gone (bent by the surface). Off = the old look.
+Strength = 1.0                      # [0-1] How much of a shadow shows in the water at a steep view (at a shallow angle the water is mostly a mirror and shows little either way).
+Depth = 80.0                        # [5-500] How deep under the surface the shadow is seen, in game units (70 = about 1 m). Deeper shifts and softens it more; murky water looks right lower.
+
 [_Shaders.Water.Interiors]
 choppiness = 0.5                    # Exponent for the waves normals. A higher value will create more defined wave crests.
 depthDarkness = 10.0                # How much light reaches the bottom of the water.
